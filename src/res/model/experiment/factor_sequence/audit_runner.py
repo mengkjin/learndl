@@ -10,7 +10,6 @@ import subprocess
 import traceback
 from datetime import datetime, timezone
 from uuid import uuid4
-from zipfile import ZipFile, ZIP_DEFLATED
 import numpy as np
 import pandas as pd
 from src.data.preprocess.factor_sequence.context_audit import (
@@ -34,7 +33,6 @@ __all__ = [
     'append_csv',
     'read_factor',
     'run_server',
-    'deliver',
     'new_run_id',
 ]
 
@@ -499,85 +497,6 @@ def run_server(folder, start=20110101, end=None, model_roots=None):
             report["diagnostics"] = dict(status="failed", error=traceback.format_exc())
         write_json(folder / "summary.json", report)
     return report
-
-
-def deliver(folder, recipient=None):
-    """Normal task publication precedes mail; ZIP always contains the daily CSVs."""
-    from src.ops.artifact_exchange.core import ArtifactSpec
-    from src.ops.artifact_exchange.research import publish_safe, defer_mail
-
-    folder = Path(folder)
-    report = json.loads((folder / "summary.json").read_text())
-    from src.res.model.experiment.factor_sequence.report_delivery import recover_reports
-    from src.res.model.analytic.factor_sequence.context_diagnostics import MODES
-    from src.proj import PATH
-
-    recovered = recover_reports(
-        {m: PATH.model_nn / f"factorseq_residual@factorseq_v2_{m}@2" for m in MODES},
-        folder.name,
-    )
-    write_json(folder / "report_recovery.json", recovered)
-    package = folder / "daily_results.zip"
-    with ZipFile(package, "w", ZIP_DEFLATED) as z:
-        for path in sorted(folder.rglob("*")):
-            if (
-                path.is_file()
-                and path.suffix in (".csv", ".json", ".md")
-                and "mail" not in path.relative_to(folder).parts
-            ):
-                z.write(path, path.relative_to(folder))
-    transfers = publish_safe(
-        "factor_sequence_audit",
-        folder.name,
-        [
-            ArtifactSpec(
-                folder,
-                category="factor_sequence",
-                experiment="contextual_audit",
-                run_id=folder.name,
-                members=(
-                    "summary.json",
-                    "feature_dictionary.json",
-                    "daily_results.zip",
-                ),
-            )
-        ],
-        report["status"],
-    )
-
-    def mail():
-        from src.proj import MACHINE
-        from src.proj.util.web.task_mail import TaskResultMail
-
-        if not MACHINE.emailable:
-            result: dict[str, Any] = dict(
-                status="skipped", reason="machine email disabled"
-            )
-        else:
-            try:
-                ok = TaskResultMail(folder / "mail")(
-                    "Contextual audit [" + report["status"] + "] " + folder.name,
-                    json.dumps(report, ensure_ascii=False, indent=2)
-                    + "\nPublication: "
-                    + json.dumps(
-                        [
-                            {k: r.get(k) for k in ("id", "status", "reason", "error")}
-                            for r in transfers
-                        ],
-                        default=str,
-                    ),
-                    recipient=recipient,
-                    attachments=[folder / "summary.json", package],
-                )
-                result = dict(status="sent" if ok else "failed")
-            except Exception:
-                result = dict(
-                    status="failed", error=traceback.format_exc()
-                )
-        write_json(folder / "mail_status.json", result)
-        return result
-
-    return defer_mail(mail) or mail()
 
 
 def new_run_id():

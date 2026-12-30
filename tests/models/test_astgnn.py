@@ -14,7 +14,7 @@ from src.data import DataBlock
 from src.data.preprocess import PrePros
 from src.res.algo import AlgoModule
 from src.res.model.callback.specific.astgnn import AstgnnStandardizedReturnDiagnostics
-from src.res.model.workflow import worklists
+from src.ops.scheduling import worklists
 from src.res.algo.nn.model.gnn import Astgnn, AstgnnLegacy, _AsymmetricStockGraph
 from src.res.algo.nn.api import get_nn_module
 from src.res.model.config.config import ModelConfig

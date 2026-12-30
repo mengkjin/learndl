@@ -7,10 +7,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from src.proj import PATH
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
 from src.res.model.lifecycle.manager import ModelLifecycle
-from src.res.model.workflow import worklists
+from src.ops.scheduling import worklists
 
 __all__ = []
 
@@ -35,8 +36,8 @@ class AstgnnBaseSchedulesTest(unittest.TestCase):
             self.assertEqual((opts['stage'], opts['short_test'], opts['resume'], opts['force']),
                              (0, False, False, False))
             self.assertNotIn('after', opts)
-            cfg = ModelConfig(schedule_name=source['reference'], stage=opts['stage'], resume=0,
-                              selection=0, short_test=False, lifecycle_options=opts['lifecycle'], vb_level='never').start_model()
+            cfg = start_model(ModelConfig(schedule_name=source['reference'], stage=opts['stage'], resume=0,
+                                          selection=0, short_test=False, lifecycle_options=opts['lifecycle'], vb_level='never'))
             self.assertTrue(cfg.base_path.base.is_relative_to(root))
             self.assertEqual(cfg.queue_of_stages, ['data', 'fit', 'test'])
             self.assertEqual(ModelLifecycle.selected_nodes(cfg, [20170103, 20170630, 20171226]),

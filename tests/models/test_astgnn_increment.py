@@ -156,13 +156,13 @@ class AstgnnIncrementTest(unittest.TestCase):
 
         from src.proj import PATH
         from src.res.model.config.config import ModelConfig
-        from src.res.model.workflow import worklists
-        from src.res.model.workflow.worklist_state import WorklistState
+        from src.ops.scheduling import worklists
+        from src.res.model.workflow.worklist_spec import WorklistSpec
 
         merged, _, errors = worklists.load()
         self.assertFalse(errors)
         archived = PATH.sched_worklists / 'archive' / 'astgnn_day_increment.yaml'
-        entries = WorklistState.entries(yaml.safe_load(archived.read_text()))
+        entries = WorklistSpec.entries(yaml.safe_load(archived.read_text()))
         fits = ['neu10', 'res10', 'neu10_delta5', 'res10_delta5', 'z5_control', 'z5_gate', 'z5_gate_l2']
         readouts = ['base', 'z5', *fits]
         self.assertEqual(list(entries),

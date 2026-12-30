@@ -20,7 +20,7 @@ from src.proj.db.interface.db_path import DBPath
 from src.proj.db.io.dataframe import dfIOHandler
 from src.proj.db.io.output_lock import output_lock
 from src.res.universe.prepared_universe import PreparedUniverse
-from src.res.universe.universe import Universe, UniverseExclusions
+from src.res.universe.universe import UniverseMembers, UniverseExclusions
 from src.res.portfolio.construction import annual_inputs as annual
 from src.shared.file_ops import atomic_bytes, fsync_dir
 
@@ -32,7 +32,7 @@ def _stage(book: Repair, name: str, execute: Callable[[Repair, set[int]], None])
         dates = book.read('scope', 'dates')
         if not dates:
             raise ValueError('Missing verified ST scope')
-        Universe._cache_universes.clear()
+        UniverseMembers._cache_universes.clear()
         UniverseExclusions._cache_exclusions.clear()
         UniverseExclusions._block_cache.clear()
         execute(book, set(dates))

@@ -49,7 +49,7 @@ class PackageBoundaryTest(unittest.TestCase):
             ('src/data/util/prices', ('src.data.loader', 'src.data.preprocess', 'src.data.update')),
             ('src/ops/artifact_exchange', ('src.res.rl_experimental',)),
             ('src/shared', ('src.proj', 'src.data', 'src.res', 'src.ops', 'src.api')),
-            ('src/res/model/workflow/model_management', ('src.api',)),
+            ('src/ops/model_management', ('src.api',)),
         ]
         violations = []
         for directory, forbidden in rules:
@@ -147,7 +147,7 @@ for namespace in ('numpy', 'torch', 'pandas', 'scipy', 'statsmodels', 'psutil',
     def test_model_operations_do_not_import_api(self):
         subprocess.run([sys.executable, '-c', """
 import sys
-import src.res.model.workflow.model_management.ticket_service
+import src.ops.model_management.ticket_service
 assert 'src.api' not in sys.modules
 """], cwd=ROOT, check=True, timeout=60)
 

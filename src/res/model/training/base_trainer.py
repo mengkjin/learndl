@@ -171,10 +171,8 @@ class BaseTrainer(BasePipeline, TrainerBinding):
         try:
             if not automatic_resume and schedule_resume and not linear_schedule and self._config.boost_head_config:
                 validate_saved_configs(self._config.base_path, boost_head=self._config.boost_head_config.model_module)
-            if before_prepare is None:
-                self._config.start_model()
-            else:
-                self._config.start_model(before_prepare=before_prepare)
+            from src.res.model.lifecycle.preparation import start_model
+            start_model(self._config, before_prepare=before_prepare)
         finally:
             if self.training_run is not None:
                 selected_path = self._config.base_path.base

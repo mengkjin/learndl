@@ -182,7 +182,7 @@ class ModelUpdateTest(TestCase):
             blocked = scan()
             self.assertIn('20201214/best/state_dict.pt', blocked['reason'])
             self.assertEqual(blocked.get('input_issues', [])[0]['code'], 'incomplete_checkpoint')
-            self.assertEqual(model_update.advance_model_update(blocked, automatic=True)['status'], 'blocked')
+            self.assertEqual(model_update_work.advance_model_update(blocked, automatic=True)['status'], 'blocked')
             earlier = model_update._scan(model, None, dates[-1], 20201210, 20261231, None)
             self.assertEqual(earlier['reason'], 'due')
             self.assertNotIn('input_issues', earlier)
@@ -212,7 +212,7 @@ class ModelUpdateTest(TestCase):
         issue = HiddenSourceIssue('retired', 'boost@lgbm@old', 'original', 'fit',
                                   'Build retired', 'Create a new build')
         request = {'id': 'run', 'model_plan': {'model': 'nn@gru@downstream'}}
-        with (patch.object(model_update, 'advance_model_update', side_effect=HiddenSourceError(issue)),
+        with (patch.object(model_update_work, 'advance_model_update', side_effect=HiddenSourceError(issue)),
               patch.object(recovery, 'record') as record):
             self.assertEqual(model_update_work.execute(request, Mock()), 75)
         evidence = record.call_args.kwargs
@@ -254,7 +254,7 @@ class ModelUpdateTest(TestCase):
             with (patch.object(training_maintenance, 'runtime_dir', return_value=root),
                   patch.object(model_update_work, 'enabled', return_value=True),
                   patch.object(model_update, 'scan_model_updates', return_value=[due]),
-                  patch.object(model_update, 'advance_model_update') as advance,
+                  patch.object(model_update_work, 'advance_model_update') as advance,
                   patch.object(recovery, 'record') as event):
                 store = RunStore(root / 'runs.sqlite')
                 self.assertIsNone(model_update_work.candidate(store, 'unified', selected=due['model']))
@@ -265,7 +265,7 @@ class ModelUpdateTest(TestCase):
                 self.assertIsNotNone(model_update_work.candidate(store, 'unified', selected=due['model']))
 
     def test_worker_reopens_absolute_path_from_test_ticket(self):
-        from src.ops.scheduling.model_update_health import AutomaticUpdateWaiting
+        from src.shared.model_update_activity import AutomaticUpdateWaiting
         from src.proj import PATH
         from src.res.model.training.trainer import ModelTrainer
         from src.res.model.core.model_path import ModelPath
@@ -297,12 +297,12 @@ class ModelUpdateTest(TestCase):
                                        limiting_dates={}, ready_through=20261204, missing_nodes=[],
                                        missing_tests=[20261204], pending_metrics=[], gap_sessions=1, reason='due')
         model = Mock(base=Path('test'), full_name=plan['model'], is_short_test=False)
-        with (patch.object(model_update, 'ModelPath', return_value=model),
+        with (patch('src.res.model.core.model_path.ModelPath', return_value=model),
               patch.object(model_update.ModelLifecycle, 'lock', return_value=nullcontext()),
               patch.object(model_update, 'scan_model_updates', return_value=[plan]),
               patch.object(training_scheduler, 'admit', return_value=nullcontext()),
               patch.object(ModelTrainer, 'GO') as go):
-            self.assertEqual(model_update.advance_model_update(plan, test_plot=True)['status'], 'success')
+            self.assertEqual(model_update_work.advance_model_update(plan, test_plot=True)['status'], 'success')
         self.assertIs(go.call_args.kwargs['test_plot'], False)
         self.assertEqual(go.call_args.kwargs['stage'], 2)
 

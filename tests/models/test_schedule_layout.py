@@ -12,8 +12,8 @@ from src.proj import PATH
 from src.proj.env.schedules import available_schedules, find_schedule_path
 from src.res.model.config.schedule_output import save_model_source, validate_model_source
 from src.res.model.workflow.schedule_revision import schedule_revision
-from src.res.model.workflow.worklist_state import WorklistState
-from src.res.model.workflow.worklists import load
+from src.ops.scheduling.worklist_state import WorklistState
+from src.ops.scheduling.worklists import load
 from src.res.model.lifecycle.training_history import file_revision
 
 
@@ -72,7 +72,7 @@ class ScheduleLayoutTest(unittest.TestCase):
         self.write(PATH.sched_worklists / 'main.yaml', 'fit: [model]\n')
         self.write(PATH.sched_worklists / 'other.yaml', 'fit: [nested/model]\n')
         self.assertEqual(WorklistState('nested/model').path, WorklistState('model').path)
-        with patch('src.res.model.workflow.worklists.git_time', return_value=1):
+        with patch('src.ops.scheduling.worklists.git_time', return_value=1):
             worklist, _, errors = load(automatic=True)
         self.assertEqual(WorklistState.entries(worklist), {})
         self.assertIn('nested/model', errors[0])

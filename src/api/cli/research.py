@@ -9,7 +9,7 @@ from src.shared.python_script import as_script_main
 
 __all__ = ['ScheduleModel']
 
-from src.res.model.workflow.execution import ScheduleWorklist
+from src.ops.scheduling.worklist_execution import ScheduleWorklist
 
 class ScheduleModel(DirectCall):
     """Train a single schedule model."""

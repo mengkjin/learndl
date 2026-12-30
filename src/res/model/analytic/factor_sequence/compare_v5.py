@@ -526,21 +526,8 @@ def main():
     report = compare_v5 if mode == "market" else compare_learning_rate
     report(**args, output=output)
     if publish:
-        from src.ops.artifact_exchange import ArtifactSpec
-        from src.ops.artifact_exchange.research import publish_safe
-
-        publish_safe(
-            "factorseq_v5_compare",
-            run_id,
-            [
-                ArtifactSpec(
-                    output.resolve(),
-                    category="factor_sequence",
-                    experiment=f"v5/{mode}",
-                )
-            ],
-            status="success",
-        )
+        from src.res.model.bindings import factories
+        factories.experiments().publish_comparison(output, run_id, mode)
     Logger.stdout(str(output))
 
 

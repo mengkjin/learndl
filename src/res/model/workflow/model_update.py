@@ -1,4 +1,4 @@
-"""Read model update gaps and advance selected builds through the normal trainer."""
+"""Plan update gaps and eligibility without loading the trainer or scheduler."""
 from __future__ import annotations
 
 from bisect import bisect_left
@@ -20,10 +20,11 @@ from src.res.model.lifecycle.hidden_provenance import checkpoint
 from src.res.model.lifecycle.hidden_source import HiddenSourceError, HiddenSourceIssue, resolve_hidden_sources
 from src.res.model.lifecycle.resume_validation import resume_weight_paths
 from src.res.model.lifecycle.model_properties import has_completed_fit
+from src.shared.model_update_activity import AutomaticUpdateWaiting
 from src.shared.model_provenance import metadata_path, read_properties
 from src.shared.model_report import BASIC_REPORT, DETAIL_REPORT, resolve_report
 
-__all__ = ['ModelUpdate', 'scan_model_updates', 'advance_model_update', 'automatic_model_eligible',
+__all__ = ['ModelUpdate', 'scan_model_updates', 'automatic_model_eligible',
            'automatic_model_policy', 'model_update_session', 'update_paused']
 
 
@@ -332,7 +333,6 @@ def scan_model_updates(models: Iterable[str] | None = None, *, target: int | Non
                 if status in ('paused', 'excluded'):
                     continue
                 if status is None:
-                    from src.ops.scheduling.model_update_health import AutomaticUpdateWaiting
                     raise AutomaticUpdateWaiting(f'Cannot verify completed fit for {name}')
                 if status == 'no completed training':
                     # Keep the hourly candidate check alive across a successful formal resume.
@@ -353,57 +353,3 @@ def scan_model_updates(models: Iterable[str] | None = None, *, target: int | Non
                                        limiting_dates={}, ready_through=0, missing_nodes=[], missing_tests=[],
                                        pending_metrics=[], gap_sessions=0, reason=f'Cannot inspect model: {exc}'))
     return results
-
-
-def advance_model_update(plan: ModelUpdate, *, target: int | None = None,
-                         automatic: bool = False, test_plot: bool = False,
-                         test_only: bool = False) -> dict:
-    """Recheck the selected build under its lock, then advance only due work."""
-    from src.ops.scheduling import training_scheduler
-    from src.ops.scheduling.cuda_health import require_training_cuda
-    from src.proj import MACHINE
-    from src.res.model.training.trainer import ModelTrainer
-
-    if not plan['target']:
-        return plan | {'status': 'failed'}
-    if plan.get('input_issues'):
-        return plan | {'status': 'blocked'}
-    model = ModelPath(plan['model'])
-    manager = ModelLifecycle(model.base)
-    kind = 'production' if plan['production'] else 'non_production' if automatic else 'manual'
-
-    def fail_scan(_name, error):
-        raise error
-
-    with training_scheduler.admit(kind, model.full_name), manager.lock():
-        plans = scan_model_updates([model.full_name], target=target, automatic=automatic, on_error=fail_scan)
-        if not plans:
-            return {'model': model.full_name, 'status': 'skipped', 'reason': 'model no longer eligible'}
-        current = plans[0]
-        cutoff = 5 if automatic else 0
-        if current['build'] != plan['build'] or current['production'] != plan['production']:
-            return current | {'status': 'skipped', 'reason': 'build changed'}
-        if current.get('input_issues'):
-            return current | {'status': 'blocked'}
-        if current['reason'] != 'due' or current['gap_sessions'] <= cutoff:
-            return current | {'status': 'skipped'}
-        if test_only and current['missing_nodes']:
-            return current | {'status': 'skipped', 'reason': 'training now required'}
-        end = current['ready_through']
-        nodes_due = any(node <= end for node in current['missing_nodes'])
-        if current['production'] and nodes_due:
-            requests = ModelLifecycle.inspect_registered(only=model.full_name, end_override=end, on_error=fail_scan)
-            if requests:
-                changed = manager.repair(requests[0], ModelTrainer.GO)
-                return current | {'status': 'success' if changed else 'skipped'}
-            return current | {'status': 'skipped', 'reason': 'production repair has no executable request'}
-
-        stage = 0 if nodes_due else 2
-        if stage == 0 and MACHINE.cuda_server:
-            require_training_cuda()
-        ModelTrainer.GO(base_path=model, stage=stage, resume=1, selection=0, use_data='both',
-                        short_test=model.is_short_test, start=current.get('training_start'),
-                        end=end, override={'model.end_date': end},
-                        preserve_saved_config=True, test_plot=current['production'] and test_plot,
-                        html_catcher=True, operation='model_update')
-        return current | {'status': 'success'}

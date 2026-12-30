@@ -4,7 +4,7 @@ from __future__ import annotations
 from functools import cache
 from typing import TYPE_CHECKING
 
-from .bindings import ModelFactories
+from .bindings import ExperimentServices, ModelFactories, ModelServices
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -16,18 +16,35 @@ if TYPE_CHECKING:
 __all__ = ['DEFAULT_FACTORIES']
 
 
+@cache
+def _services() -> ModelServices:
+    from src.ops.model_services import ManagedModelServices
+    return ManagedModelServices()
+
+
+@cache
+def _experiments() -> ExperimentServices:
+    from src.ops.model_services import ManagedExperiments
+    return ManagedExperiments()
+
+
+def _non_production_end(config: ModelConfig) -> int | None:
+    from .lifecycle.preparation import non_production_end
+    return non_production_end(config)
+
+
 def _load_config(path: Path):
     from .config.config import ModelConfig
     return ModelConfig(path, stage=0, resume=1)
 
 
 def _archive(model: ModelPath):
-    from .workflow.model_management.archive import move_to_archive
+    from src.ops.model_management.archive import move_to_archive
     move_to_archive(model)
 
 
 def _restore(cls: type[ModelPath], name: str):
-    from .workflow.model_management.archive import resume_from_archive
+    from src.ops.model_management.archive import resume_from_archive
     return resume_from_archive(cls, name)
 
 
@@ -59,6 +76,7 @@ def _managed_training_context():
 
 
 DEFAULT_FACTORIES = ModelFactories(
+    services=_services, experiments=_experiments, non_production_end=_non_production_end,
     managed_training_context=_managed_training_context,
     load_config=_load_config, archive=_archive, restore=_restore, sample_batch=_sample_batch,
     predictor=_predictor, build_predictor=_build_predictor, component=_component,

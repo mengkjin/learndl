@@ -54,7 +54,8 @@ class ModelAPI:
         """Advance selected models; only production updates honor the plotting option."""
         from src.proj import Logger
 
-        from src.res.model.workflow.model_update import advance_model_update, scan_model_updates
+        from src.res.model.workflow.model_update import scan_model_updates
+        from src.ops.scheduling.model_update_work import advance_model_update
 
         results = []
         for plan in scan_model_updates(models, target=target):

@@ -13,7 +13,9 @@ import numpy as np
 
 from src.proj import PATH
 from tests.calendar_fixture import historical_calendar
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
+from src.res.model.config.training_options import TrainingOptions
 from src.res.model.core.model_path import ModelPath
 from src.shared.model_manifest import ModelManifest, json_digest as _digest
 from src.res.model.lifecycle.manager import ModelLifecycle
@@ -21,16 +23,33 @@ from src.res.model.lifecycle.state import LifecycleState, _read, _write, _target
 
 
 class ModelUpdateOutcomeTest(unittest.TestCase):
+    def test_standalone_config_does_not_load_build_or_scheduling_services(self):
+        import subprocess
+        import sys
+
+        subprocess.run([sys.executable, '-B', '-c', """
+import sys
+from src.res.model.config.config import ModelConfig
+from src.res.model.config.training_options import TrainingOptions
+cfg = ModelConfig(module='gru', stage=1, resume=0, selection=0, short_test=True,
+                  training_mode='quick', vb_level='never')
+assert cfg.lifecycle_options == {'mode': 'quick'}
+assert 'src.res.model.lifecycle' not in sys.modules
+assert 'src.ops' not in sys.modules
+"""], cwd=Path(__file__).resolve().parents[2], check=True, timeout=60)
+
     def test_unavailable_cuda_defers_fit_before_model_preparation(self):
         from src.proj import MACHINE
         from src.proj.util.script.result import TrainingCudaUnavailable
         config = Mock(queue_of_stages=['data', 'fit'])
         with (patch.object(MACHINE, 'cuda_server', True),
               patch('src.res.model.lifecycle.hidden_source.check_retired'),
+              patch('src.res.model.lifecycle.preparation._prepare_model') as prepare,
               patch('src.ops.scheduling.cuda_health._probe', return_value=(False, 'driver unavailable'))):
             with self.assertRaisesRegex(TrainingCudaUnavailable, 'driver unavailable'):
-                ModelConfig.start_model(config)
-            config._prepare_model.assert_not_called()
+                start_model(config)
+            config.process_parser.assert_called_once_with()
+            prepare.assert_not_called()
 
     def test_production_entrypoint_defers_if_data_is_stale(self):
         import runpy
@@ -151,8 +170,43 @@ class ModelLifecycleTest(unittest.TestCase):
             'model.module: gru\ninput.data.types: day\ntrain.max_epoch: 200\nmodel.window: 2400\n')
 
     def config(self, **kwargs):
-        return ModelConfig(schedule_name='lifecycle_test', stage=1, resume=0,
-                           selection=0, short_test=False, vb_level='never', **kwargs).start_model()
+        return start_model(ModelConfig(schedule_name='lifecycle_test', stage=1, resume=0,
+                                       selection=0, short_test=False, vb_level='never', **kwargs))
+
+    def test_admission_sees_selected_path_before_any_build_writes(self):
+        config = ModelConfig(schedule_name='lifecycle_test', stage=1, resume=0,
+                             selection=0, short_test=False, vb_level='never')
+        self.assertFalse(config.base_path.base.exists())
+        selected = []
+
+        def deny(candidate: ModelConfig) -> None:
+            self.assertIs(candidate, config)
+            self.assertIn('fit', candidate.queue_of_stages)
+            selected.append(candidate.base_path.base)
+            raise RuntimeError('fit denied')
+
+        with self.assertRaisesRegex(RuntimeError, 'fit denied'):
+            start_model(config, before_prepare=deny)
+        self.assertEqual(selected, [config.base_path.base])
+        self.assertFalse(config.base_path.base.exists())
+
+    def test_end_date_policy_distinguishes_live_and_promoted_builds(self):
+        from src.proj import Const
+
+        def parsed(**options):
+            return ModelConfig(schedule_name='lifecycle_test', stage=1, resume=0, selection=0,
+                               short_test=False, vb_level='never', **options)
+
+        limit = int(Const.Model.non_production_updates['end_date'])
+        with patch.object(LifecycleState, 'is_registered', return_value=False):
+            config = parsed()
+            self.assertEqual(config.non_production_end, limit)
+            self.assertFalse(config.base_path.base.exists())
+            LifecycleState(config.base_path.base).save(promotion_stage='production')
+            self.assertIsNone(parsed(lifecycle_promotion='requested').non_production_end)
+            self.assertEqual(parsed().non_production_end, limit)
+        with patch.object(LifecycleState, 'is_registered', return_value=True):
+            self.assertIsNone(parsed().non_production_end)
 
     def test_quick_preserves_full_target_and_resume(self):
         config = self.config()
@@ -161,7 +215,7 @@ class ModelLifecycleTest(unittest.TestCase):
         self.assertEqual(config.window, 1200)
         self.assertEqual(_read(manager.target_file)['model']['train.max_epoch'], 200)
         self.assertEqual(_read(config.base_path.conf_file('model'))['train.max_epoch'], 200)
-        resumed = ModelConfig(config.base_path, stage=2, resume=1, selection=0, vb_level='never').start_model()
+        resumed = start_model(ModelConfig(config.base_path, stage=2, resume=1, selection=0, vb_level='never'))
         self.assertEqual(resumed.max_epoch, 20)
         self.assertEqual(resumed.window, 1200)
 
@@ -173,7 +227,7 @@ class ModelLifecycleTest(unittest.TestCase):
         config = self.config()
         manager = ModelLifecycle(config.base_path.base)
         manager.save(budget={'enabled': True, 'max_epoch': 12, 'window': 600, 'step': 3})
-        resumed = ModelConfig(config.base_path, stage=2, resume=1, selection=0, vb_level='never').start_model()
+        resumed = start_model(ModelConfig(config.base_path, stage=2, resume=1, selection=0, vb_level='never'))
         self.assertEqual((resumed.max_epoch, resumed.window), (12, 600))
 
     def test_invalid_budget_rejected(self):
@@ -526,7 +580,7 @@ class ModelLifecycleTest(unittest.TestCase):
         candidates = []
 
         def run(**kwargs):
-            candidate_config = ModelConfig(**kwargs, vb_level='never').start_model()
+            candidate_config = start_model(ModelConfig(**kwargs, vb_level='never'))
             candidates.append(candidate_config.base_path.base)
             self.assertEqual(kwargs['use_data'], 'both')
             self.assertEqual(candidate_config.base_path.base, manager.base)
@@ -624,7 +678,7 @@ class ModelLifecycleTest(unittest.TestCase):
 
             def run(**kwargs):
                 self.assertEqual(kwargs['use_data'], 'both')
-                resumed = ModelConfig(**kwargs, vb_level='never').start_model()
+                resumed = start_model(ModelConfig(**kwargs, vb_level='never'))
                 ModelLifecycle.configured(resumed)
                 trainer = SimpleNamespace(base_path=model, config=resumed,
                                           data=SimpleNamespace(model_date_list=request['nodes']))
@@ -640,8 +694,8 @@ class ModelLifecycleTest(unittest.TestCase):
 
     def test_boost_keeps_training_parameters_and_samples_nodes(self):
         (PATH.sched / 'boost_lifecycle.yaml').write_text('model.module: lgbm\nmodel.window: 240\n')
-        config = ModelConfig(schedule_name='boost_lifecycle', stage=1, resume=0, selection=0,
-                             short_test=False, vb_level='never').start_model()
+        config = start_model(ModelConfig(schedule_name='boost_lifecycle', stage=1, resume=0, selection=0,
+                                         short_test=False, vb_level='never'))
         self.assertEqual(config.window, 240)
         config.options.start = 20200101
         config.options.end = 20201231
@@ -689,7 +743,7 @@ class ModelLifecycleTest(unittest.TestCase):
         def run(**kwargs):
             candidate = kwargs['base_path']
             self.assertTrue(candidate.full_path(0, 20200102, 'best').joinpath('state_dict.pt').is_file())
-            candidate_config = ModelConfig(**kwargs, vb_level='never').start_model()
+            candidate_config = start_model(ModelConfig(**kwargs, vb_level='never'))
             ModelLifecycle.configured(candidate_config)
             self.assertEqual(ModelLifecycle.semantic(ModelLifecycle.snapshot(config)),
                              ModelLifecycle.semantic(candidate_config.value_dict['lifecycle_effective']))
@@ -728,7 +782,7 @@ class ModelLifecycleTest(unittest.TestCase):
             path = kwargs['base_path']
             self.assertNotEqual(path.base, model.base)
             self.assertNotEqual(path.base, serving.base)
-            config = ModelConfig(**kwargs, vb_level='never').start_model()
+            config = start_model(ModelConfig(**kwargs, vb_level='never'))
             ModelLifecycle.configured(config)
             self.assertEqual(ModelLifecycle.selected_nodes(config, request['nodes']), request['nodes'])
             self.assertTrue(ModelLifecycle(path.base).compatible(config, 0, 20200102))
@@ -773,7 +827,7 @@ class ModelLifecycleTest(unittest.TestCase):
         registration = {'base': str(manager.base), 'name': config.base_path.full_name, 'stage': 'production'}
 
         def run(**kwargs):
-            candidate_config = ModelConfig(**kwargs, vb_level='never').start_model()
+            candidate_config = start_model(ModelConfig(**kwargs, vb_level='never'))
             ModelLifecycle.configured(candidate_config)
             self.artifact(candidate_config, 20200102)
             return SimpleNamespace(config=candidate_config, data=SimpleNamespace(model_date_list=[20200102]))
@@ -814,7 +868,7 @@ class ModelLifecycleTest(unittest.TestCase):
         self.assertEqual(request['nodes'], [20200102, 20200103])
 
         def run(**kwargs):
-            candidate = ModelConfig(**kwargs, vb_level='never').start_model()
+            candidate = start_model(ModelConfig(**kwargs, vb_level='never'))
             self.artifact(candidate, 20200102)
             return SimpleNamespace(config=candidate, data=SimpleNamespace(model_date_list=[20200102]))
 
@@ -849,8 +903,8 @@ class ModelLifecycleTest(unittest.TestCase):
         folder = config.base_path.snapshot('pred_recorder')
         folder.mkdir(parents=True)
         (folder / 'old-prediction').write_text('old')
-        resumed = ModelConfig(config.base_path, stage=1, resume=1, selection=0, short_test=False,
-                              training_mode='sparse', vb_level='never').start_model()
+        resumed = start_model(ModelConfig(config.base_path, stage=1, resume=1, selection=0, short_test=False,
+                                          training_mode='sparse', vb_level='never'))
         self.assertEqual((resumed.max_epoch, resumed.window), (200, 2400))
         manager = ModelLifecycle(config.base_path.base)
         self.assertFalse(manager.compatible(resumed, 0, 20200102))
@@ -860,8 +914,8 @@ class ModelLifecycleTest(unittest.TestCase):
         with tarfile.open(archives[0]) as archive:
             self.assertIn('snapshot/pred_recorder/old-prediction', archive.getnames())
         self.assertTrue(config.base_path.full_path(0, 20200102, 'best').joinpath('state_dict.pt').exists())
-        inherited = ModelConfig(config.base_path, stage=2, resume=1, selection=0, short_test=False,
-                                vb_level='never').start_model()
+        inherited = start_model(ModelConfig(config.base_path, stage=2, resume=1, selection=0, short_test=False,
+                                            vb_level='never'))
         self.assertEqual((inherited.max_epoch, inherited.window), (200, 2400))
         self.assertEqual(len(list(config.base_path.snapshot().glob('lifecycle_previous_evaluation.*.tar'))), 1)
 
@@ -869,7 +923,7 @@ class ModelLifecycleTest(unittest.TestCase):
         config = self.config(lifecycle_options={'mode': 'quick', 'max_epoch': 11, 'window': 700})
         self.assertEqual((config.max_epoch, config.window), (11, 700))
         ModelLifecycle(config.base_path.base).save(stage='validation')
-        config.lifecycle_options = {'mode': 'quick'}
+        config.lifecycle_options = TrainingOptions(mode='quick')
         with self.assertRaisesRegex(ValueError, 'cannot modify'):
             ModelLifecycle.prepare(config)
 

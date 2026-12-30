@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from yaml import YAMLError
 
 from src.proj import Logger
+from src.shared.model_update_activity import AutomaticUpdateWaiting
 from src.shared.file_ops import atomic_json
 
 from .config import installed_config, runtime_dir
@@ -22,13 +23,9 @@ if TYPE_CHECKING:
     from src.res.model.workflow.model_update_graph import UpdateGraph
 
 __all__ = ['FILENAME', 'read_health', 'inspect_health', 'check_admission',
-           'pending_updates', 'refresh_dependencies', 'ordered_models', 'failed_upstream', 'verify_scheduled_build', 'AutomaticUpdateWaiting', 'production_update', 'production_checkpoint']
+           'pending_updates', 'refresh_dependencies', 'ordered_models', 'failed_upstream', 'verify_scheduled_build', 'production_update', 'production_checkpoint']
 
 _production: ContextVar[bool] = ContextVar('production_model_update_active', default=False)
-
-
-class AutomaticUpdateWaiting(ValueError):
-    """An automatic run can safely retry after its dependency is ready."""
 
 
 @contextmanager

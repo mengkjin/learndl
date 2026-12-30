@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 from pathlib import Path
-from src.ops.scheduling.config import resolve_entrypoint
+from .config import resolve_entrypoint
 from src.proj import MACHINE, Logger
 from src.shared.python_script import as_script_main
 from .worklists import load as load_worklists, reference_for
@@ -24,7 +24,7 @@ class ScheduleWorklist:
     SCHEDULE_SCRIPT = _ScheduleScript()
     @classmethod
     def get_schedules(cls) -> list[str]:
-        from src.res.model.workflow.worklist_state import WorklistState
+        from .worklist_state import WorklistState
         worklist, _, _ = load_worklists()
         ret = list(dict.fromkeys([*WorklistState.entries(worklist),
                                  *(n for n in WorklistState.requested_schedules() if n not in worklist['_blocked'])]))
@@ -35,7 +35,7 @@ class ScheduleWorklist:
         return ret if MACHINE.platform_server else ret[:cls.max_test_schedules]
     @staticmethod
     def _unavailable(worklist, names):
-        from src.res.model.config.config import ScheduleConfig
+        from src.res.model.config.schedule import ScheduleConfig
 
         missing = []
         for name in names:
@@ -53,7 +53,7 @@ class ScheduleWorklist:
         return ', '.join(schedules) if schedules else '(none)'
     @classmethod
     def get_schedule_resume_param(cls) -> bool:
-        from src.res.model.workflow.worklist_state import WorklistState
+        from .worklist_state import WorklistState
         return WorklistState.options(load_worklists()[0], '')['resume']
     @classmethod
     def get_description(cls , **kwargs) -> str:
@@ -102,7 +102,7 @@ class ScheduleWorklist:
             Logger.note(f'Schedule [{schedule_name}] finished; GPU memory released')
 
     def run(self) -> Any:
-        from src.ops.scheduling.training_maintenance import TrainingPaused, enqueue
+        from .training_maintenance import TrainingPaused, enqueue
 
         try:
             return self._run()
@@ -114,9 +114,9 @@ class ScheduleWorklist:
         import portalocker
 
         from src.proj.util.script.result import TrainingCudaUnavailable
-        from src.res.model.workflow.worklist_state import AutomaticDeferred, WorklistState
+        from .worklist_state import AutomaticDeferred, WorklistState
         from src.res.model.lifecycle.training_history import collect_training_runs
-        from src.ops.scheduling.training_maintenance import TrainingPaused, continuation, worklist_entry
+        from .training_maintenance import TrainingPaused, continuation, worklist_entry
 
         automatic = bool(self.kwargs.get('automatic'))
         ticket = self.kwargs.get('maintenance_ticket')
@@ -219,7 +219,7 @@ class ScheduleWorklist:
                             raise AutomaticDeferred('Waiting for maintenance continuation')
                         continue
                     if automatic and self.kwargs.get('expected_version'):
-                        from src.ops.scheduling.idle_worklist import version
+                        from .worklists import version
                         if version(revisions) != self.kwargs['expected_version']:
                             raise AutomaticDeferred('Configuration changed before training')
                     effective_force = force and not (automatic and previous and previous.get('status') == 'success' and previous.get('revisions') == revisions)
@@ -233,8 +233,8 @@ class ScheduleWorklist:
                     if resume_ticket:
                         effective_resume, reason = True, 'maintenance continuation'
                     if automatic and (recovery_run_id := self.kwargs.get('recovery_run_id')):
-                        from src.ops.scheduling.recovery import validate_recovery_request
-                        from src.ops.scheduling.runtime import RunStore
+                        from .recovery import validate_recovery_request
+                        from .runtime import RunStore
                         store = RunStore()
                         validate_recovery_request(store, store.get(recovery_run_id), schedule_name,
                                                  self.kwargs['expected_version'])
@@ -249,7 +249,7 @@ class ScheduleWorklist:
                     def record_progress(run):
                         import os
                         if automatic and (managed_id := os.environ.get('LEARNDL_MANAGED_RUN')):
-                            from src.ops.scheduling.recovery import child_progress
+                            from .recovery import child_progress
                             child_progress(managed_id, run)
                         # Persist the chosen directory before training, including hard-kill recovery.
                         if run['run_id'] not in details['training_run_ids']:

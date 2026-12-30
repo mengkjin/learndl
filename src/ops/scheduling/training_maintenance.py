@@ -13,9 +13,10 @@ import time
 from typing import Literal, TYPE_CHECKING
 import uuid
 
+from src.shared.training_pause import TrainingPaused
 from src.shared.file_ops import atomic_json
 from src.shared.model_provenance import metadata_path
-from .config import installed_config, resolve_entrypoint, runtime_dir
+from .config import installed_config, runtime_dir
 
 if TYPE_CHECKING:
     from .rollback_control import RollbackRequest
@@ -25,9 +26,9 @@ __all__ = [
     'worklist_entry', 'remote_worklist_active', 'continuation', 'checkpointed_script', 'checkpoint_group', 'checkpoint',
     'enqueue', 'candidate', 'cancel', 'record_pause', 'configure_resume', 'validate_checkpoint', 'model_update_entry',
     'allows_empty_fit_resume',
-    'validate_active_checkpoint', 'previous_training_run', 'validate_remaining_nodes', 'execute',
+    'validate_active_checkpoint', 'previous_training_run', 'validate_remaining_nodes',
     'quarantine_rollback_checkpoints', 'held_rollback_builds',
-    'promotion_entry', 'candidates',
+    'promotion_entry', 'candidates', 'ticket_path',
 ]
 
 TASK = 'maintenance_resume'
@@ -37,14 +38,6 @@ _worklist: ContextVar[dict | None] = ContextVar('maintenance_training_worklist',
 _resume: ContextVar[dict | None] = ContextVar('maintenance_training_resume', default=None)
 _promotion: ContextVar[dict | None] = ContextVar('maintenance_promotion', default=None)
 _model_update: ContextVar[bool] = ContextVar('maintenance_model_update', default=False)
-
-
-class TrainingPaused(BaseException):
-    """Unwind the fit pipeline and ScriptTool without completing the training."""
-
-    def __init__(self, ticket):
-        self.ticket = ticket
-        super().__init__(f'Training paused for {ticket["maintenance"]["kind"]}')
 
 
 def available():
@@ -323,8 +316,12 @@ def enqueue(pause):
     _save_ticket(pause.ticket, ready=True)
 
 
+def ticket_path(ticket_id: str) -> Path:
+    return runtime_dir() / 'maintenance-resumes' / f'{ticket_id}.json'
+
+
 def _save_ticket(ticket, *, ready):
-    atomic_json(runtime_dir() / 'maintenance-resumes' / f'{ticket["id"]}.json', dict(ticket, ready=ready))
+    atomic_json(ticket_path(ticket['id']), dict(ticket, ready=ready))
 
 
 def quarantine_rollback_checkpoints(rollback: RollbackRequest) -> None:
@@ -383,7 +380,8 @@ def _update_ticket_model(ticket):
 
 
 def candidates(store):
-    from .idle_worklist import OWNER, settings, version
+    from .idle_worklist import OWNER, settings
+    from .worklists import version
     from .recovery import evidence, recovery_plan
     from .model_update_health import read_health
 
@@ -497,7 +495,7 @@ def cancel(store, ticket_id):
     if len(ticket_id) != 32 or any(c not in '0123456789abcdef' for c in ticket_id):
         raise ValueError('Expected a maintenance resume ID')
     with queue_lock():
-        path = runtime_dir() / 'maintenance-resumes' / f'{ticket_id}.json'
+        path = ticket_path(ticket_id)
         ticket = json.loads(path.read_text())
         run = store.get(ticket_id)
         if not ticket['ready'] or (run and (run.get('started_at') or run['phase'] == 'cancelled')):
@@ -562,57 +560,3 @@ def validate_remaining_nodes(nodes, pending):
         completed = {tuple(node) for node in ticket['completed']}
         if completed.difference(nodes) or completed.intersection(pending):
             raise ValueError('Saved training nodes no longer match the model configuration or data')
-
-
-def execute(request):
-    """Run under the normal idle training admission and supervision."""
-    from src.ops.paths import ROOT
-    from src.shared.python_script import as_script_main
-    from src.res.model.workflow.execution import ScheduleWorklist
-    from src.shared.dynamic_import import dynamic_modules
-
-    ticket_id = request.get('resume_ticket_id', request['id'])
-    ticket = json.loads((runtime_dir() / 'maintenance-resumes' / f'{ticket_id}.json').read_text())
-    if (rollback_id := ticket.get('blocked_by_data_rollback')):
-        from src.res.model.workflow.worklist_state import AutomaticDeferred
-
-        raise AutomaticDeferred(f'Training checkpoint {ticket_id} overlaps data rollback {rollback_id}')
-    if ticket['entry'] == 'model_update':
-        from .model_update_work import resume
-
-        return resume(ticket)
-    if ticket['entry'] == 'promotion':
-        from . import model_lifecycle
-        from .runtime import RunStore
-        from src.res.model.lifecycle.lifecycle_promotion import still_requested
-        from src.res.model.workflow.worklist_state import AutomaticDeferred
-        if not still_requested(ticket['promotion_request']):
-            raise AutomaticDeferred('Paused lifecycle declaration or target was superseded')
-        validate_checkpoint(ticket, 'config_files')
-        validate_checkpoint(ticket)
-        with continuation(ticket):
-            return model_lifecycle.execute(
-                request | {'promotion_request': ticket['promotion_request']}, RunStore(),
-                expected_candidate=Path(ticket['model_path']))
-    if ticket['worklist']:
-        sys.argv = [str(ScheduleWorklist.SCHEDULE_SCRIPT)]
-        return ScheduleWorklist(automatic=True, maintenance_ticket=ticket).run()
-    with continuation(ticket):
-        script = resolve_entrypoint(ENTRIES[ticket['entry']], ROOT)
-        sys.argv = [str(script)]
-        with as_script_main(script):
-            main = next(iter(dynamic_modules(script))).main
-            options = {'email': ticket['email'], 'short_test': ticket['short_test']}
-            if 'mail_sync' in ticket:
-                options['mail_sync'] = ticket['mail_sync']
-            if ticket['entry'] == 'schedule':
-                options.update(schedule_name=ticket['schedule_name'], resume=True,
-                               base_path=ticket['model_path'])
-            try:
-                result = main(**options)
-            except TrainingPaused as pause:
-                enqueue(pause)
-                return pause
-        if not (result.success and result.execution_success):
-            raise RuntimeError(f'Maintenance continuation failed: {ticket["model_path"]}')
-        return None

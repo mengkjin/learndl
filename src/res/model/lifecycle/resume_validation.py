@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from src.res.model.bindings import factories
 from src.proj import Load
 
 __all__ = ['resume_weight_paths', 'validate_resume']
@@ -35,9 +36,7 @@ def validate_resume(config) -> None:
         raise FileNotFoundError(f'Cannot resume: model configuration is missing: {base.conf_file("model")}')
     paths = resume_weight_paths(base.archive(), config)
     if not paths:
-        from src.ops.scheduling.training_maintenance import allows_empty_fit_resume
-
-        if allows_empty_fit_resume():
+        if factories.services().allows_empty_fit_resume():
             return
         raise FileNotFoundError(f'Cannot resume: no saved models in {base.archive()}')
     for path in paths:

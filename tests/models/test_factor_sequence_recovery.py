@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch, Mock
 import pandas as pd
+from src.ops.artifact_exchange import factor_sequence as delivery
 from src.res.model.experiment.factor_sequence import training_mail
 from src.res.model.experiment.factor_sequence import resume
 from src.res.model.experiment.factor_sequence import server_suite
@@ -108,7 +109,7 @@ class RecoveryTests(unittest.TestCase):
                 machine.emailable = True
                 mail.return_value.return_value = True
                 self.assertEqual(
-                    training_mail.send_training_result(folder, run)["status"], "sent"
+                    delivery.send_training_result(folder, run)["status"], "sent"
                 )
                 self.assertIn(
                     folder / "one.log",
@@ -117,13 +118,13 @@ class RecoveryTests(unittest.TestCase):
                 ledger = folder / "training_mail/one/delivery.json"
                 ledger.write_text("{}")
                 self.assertEqual(
-                    training_mail.send_training_result(folder, run)["status"], "sent"
+                    delivery.send_training_result(folder, run)["status"], "sent"
                 )
                 self.assertEqual(mail.return_value.call_count, 1)
                 retry.assert_called_once()
                 retry.side_effect = RuntimeError("SMTP ambiguous")
                 self.assertEqual(
-                    training_mail.send_training_result(folder, run)["status"], "failed"
+                    delivery.send_training_result(folder, run)["status"], "failed"
                 )
 
     def test_old_training_data_receipt_accepts_only_the_verified_relocation(self):
@@ -255,7 +256,7 @@ class RecoveryTests(unittest.TestCase):
                     recovery, "original_inactive", return_value=False
                 ) as inactive,
                 patch(
-                    "src.res.model.experiment.factor_sequence.server_suite.send_result",
+                    "src.ops.artifact_exchange.factor_sequence.send_result",
                     return_value={"status": "failed"},
                 ) as summary,
                 patch(
@@ -313,10 +314,10 @@ class RecoveryTests(unittest.TestCase):
                 patch(
                     "src.proj.util.web.task_mail.retry_delivery", return_value=True
                 ) as retry,
-                patch.object(server_suite, "report_package") as package,
+                patch.object(delivery, "report_package") as package,
             ):
                 machine.emailable = True
-                self.assertEqual(server_suite.send_result(folder)["status"], "sent")
+                self.assertEqual(delivery.send_result(folder)["status"], "sent")
                 retry.assert_called_once()
                 package.assert_not_called()
 

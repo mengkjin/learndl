@@ -20,7 +20,8 @@ from unittest.mock import Mock, patch
 
 import yaml
 
-from src.res.model.workflow.worklist_state import WorklistState
+from src.ops.scheduling.worklists import version
+from src.ops.scheduling.worklist_state import WorklistState
 from src.ops.scheduling import idle_worklist as idle, recovery, runtime
 from src.ops.scheduling.config import load_config
 from src.ops.scheduling.installer import build_plan, validate_unit
@@ -160,7 +161,7 @@ class RecoveryTest(unittest.TestCase):
         self.worklist.parent.mkdir()
         self.worklist.write_text('fit: [first, second]\nresume: false\nforce: true\n')
         self.enterContext(patch.object(PATH, 'sched_worklists', self.worklist.parent))
-        self.enterContext(patch('src.res.model.workflow.worklists.git_time', return_value=1))
+        self.enterContext(patch('src.ops.scheduling.worklists.git_time', return_value=1))
         self.schedule = self.root / 'schedule.yaml'
         self.schedule.write_text('model.module: gru\n')
         self.enterContext(patch.object(ScheduleConfig, 'find_path', return_value=self.schedule))
@@ -169,7 +170,7 @@ class RecoveryTest(unittest.TestCase):
         self.store = runtime.RunStore()
         revisions = WorklistState.revisions('first')
         self.parent_run: dict[str, Any] = dict(id='parent', owner=idle.OWNER, task='first', phase='error',
-                        revisions=revisions, version=idle.version(revisions), returncode=-9,
+                        revisions=revisions, version=version(revisions), returncode=-9,
                         boot_id='boot', started_at=1, finished_at=100, pid=os.getpid(),
                         invocation_id='invocation', timeout_seconds=None, script_email_enabled=True)
         self.store.put(self.parent_run)

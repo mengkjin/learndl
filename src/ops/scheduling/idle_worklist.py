@@ -7,7 +7,6 @@ __all__ = [
     'DEFERRED',
     'settings',
     'queue_lock',
-    'version',
     'gpu_memory_percent',
     'idle_reason',
     'worklist_schedules',
@@ -21,7 +20,6 @@ __all__ = [
 ]
 
 import argparse
-import hashlib
 import json
 import os
 import subprocess
@@ -34,11 +32,12 @@ import portalocker
 import psutil
 
 from .config import installed_config, runtime_dir
+from .worklists import version
 from .runtime import RunStore, members, process_cgroup, boot_id, finish_idle_event
 
 from src.ops import version_patch
 from src.ops.console import logger
-from src.shared.model_update_activity import MODEL_UPDATE, is_model_update
+from src.shared.model_update_activity import AutomaticUpdateWaiting, MODEL_UPDATE, is_model_update
 
 OWNER = 'idle_worklist'
 ACTIVE = {'queued', 'starting', 'running', 'terminating', 'finalizing'}
@@ -54,10 +53,6 @@ def queue_lock():
     directory = runtime_dir()
     directory.mkdir(parents=True, exist_ok=True)
     return portalocker.Lock(str(directory / 'idle_queue.lock'), timeout=0)
-
-
-def version(revisions: dict) -> str:
-    return hashlib.sha256(json.dumps(revisions, sort_keys=True).encode()).hexdigest()
 
 
 def gpu_memory_percent(*, releasing: set[int] | None = None) -> float:
@@ -110,8 +105,8 @@ def idle_reason(options: dict, *, continuation: bool = False, releasing: set[int
 def worklist_schedules(store: RunStore) -> tuple[dict, dict, list[str]]:
     """Validate every name and durably report missing configs, even while busy."""
     from src.proj import MACHINE, PATH
-    from src.res.model.workflow.worklist_state import WorklistState
-    from src.res.model.workflow.worklists import load, revision_for
+    from .worklist_state import WorklistState
+    from .worklists import load, revision_for
     worklist, _, errors = load(automatic=True)
     for error in errors:
         key = version({'error': error})
@@ -157,8 +152,8 @@ def candidate(store: RunStore, *, only: str | None = None, options: dict | None 
 
 def _candidate(store: RunStore, worklist: dict, schedules: dict, *, only: str | None = None,
                options: dict | None = None, queued_id: str | None = None) -> dict | None:
-    from src.res.model.workflow.worklist_state import WorklistState
-    from src.res.model.workflow.worklists import reference_for
+    from .worklist_state import WorklistState
+    from .worklists import reference_for
     from .recovery import recovery_plan, record
     from .research_pause import blocks_kind
 
@@ -346,7 +341,7 @@ def _continuation(store, mode, *, omit=frozenset(), include_updates=True):
 def _blocked_update_resumes(store):
     """Preflight pending tickets outside the scheduler queue lock."""
     from . import training_maintenance as maintenance
-    from .model_update_health import AutomaticUpdateWaiting, inspect_health, pending_updates
+    from .model_update_health import inspect_health, pending_updates
     from src.res.model.workflow.model_update import scan_model_updates
 
     queued = [row for row in store.owned(OWNER) if row['phase'] == 'queued']
@@ -592,12 +587,12 @@ def _run_child(run_id: str) -> int:
 
     if request.get('task_kind') == maintenance.TASK:
         from src.res.model.lifecycle.hidden_source import HiddenSourceError
-        from .model_update_health import AutomaticUpdateWaiting
-        from src.res.model.workflow.worklist_state import AutomaticDeferred
+        from .worklist_state import AutomaticDeferred
         try:
             from .model_update_notifications import collect
+            from . import training_resume
             with collect(store, request):
-                paused = maintenance.execute(request)
+                paused = training_resume.execute(request)
         except HiddenSourceError as exc:
             outcome = 'waiting_for_model_input' if request.get('model_update_work_id') else 'superseded'
             record(store, run_id, script_outcome=outcome, reason=str(exc), input_issues=exc.payload())
@@ -647,8 +642,8 @@ def _run_child(run_id: str) -> int:
         except BaseException as exc:
             record(store, run_id, script_outcome='error', error=f'{type(exc).__name__}: {exc}')
             raise
-    from src.res.model.workflow.execution import ScheduleWorklist
-    from src.res.model.workflow.worklist_state import AutomaticDeferred
+    from .worklist_execution import ScheduleWorklist
+    from .worklist_state import AutomaticDeferred
     try:
         sys.argv = [str(ScheduleWorklist.SCHEDULE_SCRIPT)]
         paused = ScheduleWorklist(only_schedule=request['task'], automatic=True,
@@ -673,7 +668,7 @@ def reset_worklist(store: RunStore | None = None) -> str:
     Refuse queued/active automatic work or a locked worklist schedule.
     """
     from src.proj import PATH
-    from src.res.model.workflow.worklist_state import WorklistState
+    from .worklist_state import WorklistState
     from src.res.model.lifecycle.records import now, write_json
     store = store or RunStore()
     with queue_lock(), ExitStack() as locks:
@@ -713,9 +708,9 @@ def main() -> int:
     parser.add_argument('schedule_or_run', nargs='?')
     args = parser.parse_args()
     if args.command == 'worklist-status':
-        from src.res.model.workflow.worklists import load
+        from .worklists import load
         from src.proj import Logger
-        from src.res.model.workflow.worklist_state import WorklistState
+        from .worklist_state import WorklistState
         worklist, docs, errors = load(automatic=True)
         files = []
         for doc in docs:

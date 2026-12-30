@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from contextlib import nullcontext
 from pathlib import Path
 
+from src.res.model.bindings import factories
 from src.shared.model_provenance import metadata_path
 from src.shared.model_manifest import ModelManifest, json_digest as _digest
 
@@ -93,9 +94,7 @@ def _new_candidate(source, request, target):
     registered = ModelLifecycle.production_names()
     while path.full_name in registered or path.base.exists():
         path.with_new_index(path.model_name_index + 1)
-    from src.ops.scheduling.model_dependency_changes import dependency_change
-
-    with dependency_change(path.base):
+    with factories.services().dependency_change(path.base):
         return _prepare_candidate(source, request, target, path)
 
 
@@ -151,8 +150,7 @@ def _copy_weights(source, staged, request, target):
 
 
 def execute(request, run, *, expected_candidate=None):
-    from src.ops.artifact_exchange.research import final_model_delivery
-    from src.ops.scheduling.training_maintenance import TrainingPaused
+    from src.shared.training_pause import TrainingPaused
 
     source = ModelLifecycle(Path(request['base']))
     with source.lock():
@@ -171,7 +169,7 @@ def execute(request, run, *, expected_candidate=None):
         if fresh:
             staged = _new_candidate(source, request, target)
         assert staged is not None
-        with staged.lock(), final_model_delivery():
+        with staged.lock(), factories.services().final_model_delivery():
             if staged.is_registered():
                 raise ValueError(f'Candidate was registered before acceptance: {staged.base}')
             staged.save(status='upgrading')

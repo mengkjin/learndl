@@ -68,7 +68,7 @@ def guard_model_source(model, reference: str | None):
 
 
 def save_model_source(model, source: Path) -> None:
-    from src.res.model.lifecycle.records import write_json
+    from src.shared.file_ops import atomic_json
 
     identity = schedule_source(source)
-    write_json(_marker(model), {'source': identity, 'reference': identity.split('/', 1)[1]})
+    atomic_json(_marker(model), {'source': identity, 'reference': identity.split('/', 1)[1]})

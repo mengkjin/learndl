@@ -9,7 +9,7 @@ from functools import cached_property
 from typing import Any  , Self
 from collections.abc import Generator
 
-from src.ops.artifact_exchange.production import batched
+from src.res.model.bindings import factories
 from src.proj import CALENDAR , Base , Dates
 from src.res.core.alpha import AlphaModel
 from src.res.factor.core.classes.stock_factor import StockFactor
@@ -116,7 +116,7 @@ class ModelPortfolioBuilder(Base.BoundLogger):
             self.logger.skipping(f'Model portfolios for {self.pred_path.pred_name} is up to date')
             return Base.UpdateFlag.SKIPPED
 
-    @batched
+    @factories.batch_outputs
     def build_fmps(self , dates : Base.intDates , deploy = True) -> None:
         for date in Dates(dates):
             self.fmp_tables[date] = self.build_day(date)
@@ -148,7 +148,7 @@ class ModelPortfolioBuilder(Base.BoundLogger):
         default_date = self.pred_path.start
         return {name:last_dates.get(name , default_date) for name in self.iter_fmp_names(fmp_names)}
 
-    @batched
+    @factories.batch_outputs
     def accounting(self , resume = True , deploy = True) -> Base.UpdateFlag:
         if resume:
             last_end_dates   = self.account_last_end_dates()

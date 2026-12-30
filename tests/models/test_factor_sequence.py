@@ -542,7 +542,7 @@ class ServerSuiteTests(unittest.TestCase):
                     return_value=(folder, {"status": "passed"}),
                 ) as run,
                 patch(
-                    "src.res.model.experiment.factor_sequence.server_suite.send_result",
+                    "src.ops.artifact_exchange.factor_sequence.send_result",
                     return_value={"status": "sent"},
                 ) as mail,
                 patch.object(sys, "argv", ["host-cli", "--unrelated-host-option"]),
@@ -733,7 +733,7 @@ class ServerSuiteTests(unittest.TestCase):
             split.assert_called_once_with(dataset, 20170101, None)
 
     def test_mail_packaging_without_sending(self):
-        from src.res.model.experiment.factor_sequence import server_suite as suite
+        from src.ops.artifact_exchange import factor_sequence as suite
         from src.data.preprocess.factor_sequence.bundle import write_json
 
         with TemporaryDirectory() as tmp:

@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from src.ops.scheduling import idle_worklist, training_maintenance as maintenance
+from src.ops.scheduling import idle_worklist, training_maintenance as maintenance, training_resume
 from src.ops.scheduling.runtime import RunStore, idle_exit_needs_email
 from src.proj.util.script.fit_lock import FitLock, FitLockNN
 
@@ -34,14 +34,14 @@ class TrainingMaintenanceTest(TestCase):
 
     def test_paused_training_reopens_the_renumbered_entrypoint(self):
         from src.ops.scheduling.config import resolve_entrypoint
-        from src.res.model.workflow.execution import ScheduleWorklist
+        from src.ops.scheduling.worklist_execution import ScheduleWorklist
 
         scripts = self.root / 'scripts/4_train'
         scripts.mkdir(parents=True)
         tickets = self.root / 'maintenance-resumes'
         tickets.mkdir()
         self.enterContext(patch('src.ops.paths.ROOT', self.root))
-        self.enterContext(patch('src.res.model.workflow.execution.resolve_entrypoint',
+        self.enterContext(patch('src.ops.scheduling.worklist_execution.resolve_entrypoint',
                                 side_effect=lambda name: resolve_entrypoint(name, self.root)))
         self.enterContext(patch.object(sys, 'argv', []))
         for kind, name in [('model', 'train_model'), ('schedule', 'schedule_model')]:
@@ -57,7 +57,7 @@ class TrainingMaintenanceTest(TestCase):
                               schedule_name='example', model_path=str(self.root / 'saved-model'))
                 (tickets / f'{kind}.json').write_text(json.dumps(ticket))
                 renamed = old.rename(scripts / f'093_{name}.py')
-                maintenance.execute({'id': kind})
+                training_resume.execute({'id': kind})
                 self.assertEqual(sys.argv, [str(renamed)])
                 options = renamed.with_suffix('.called').read_text()
                 if kind == 'schedule':
@@ -191,12 +191,12 @@ class TrainingMaintenanceTest(TestCase):
         with (patch.object(sys, 'argv', []),
               patch('src.shared.dynamic_import.dynamic_modules', return_value=[SimpleNamespace(main=entry)])):
             for name in ('old', 'new'):
-                maintenance.execute({'id': name})
+                training_resume.execute({'id': name})
             self.assertEqual(entry.call_count, 2)
             current.write_text('state: changed\n')
             for name in ('old', 'new'):
                 with self.assertRaisesRegex(ValueError, 'metadata/lifecycle.yaml'):
-                    maintenance.execute({'id': name})
+                    training_resume.execute({'id': name})
 
     def test_daily_waits_for_active_fit_and_takes_priority_over_queued_nn_fit(self):
         production_started, production_done, research_started, research_queued = (Event() for _ in range(4))
@@ -485,7 +485,7 @@ with guard:
         self.assertEqual(AsyncSaver.wait_all('daily-test'), [])
 
     def test_temporary_source_lock_preserves_resume_identity(self):
-        from src.ops.scheduling.model_update_health import AutomaticUpdateWaiting
+        from src.shared.model_update_activity import AutomaticUpdateWaiting
         from src.ops.scheduling.recovery import record
 
         identity = 'b' * 32
@@ -505,7 +505,7 @@ with guard:
             request = next(maintenance.candidates(self.store))
             self.store.put(request | dict(owner='idle_worklist', phase='running', started_at=time.time() - 120))
             with (patch.object(idle_worklist, 'RunStore', return_value=self.store),
-                  patch.object(maintenance, 'execute', side_effect=AutomaticUpdateWaiting('source busy'))):
+                  patch.object(training_resume, 'execute', side_effect=AutomaticUpdateWaiting('source busy'))):
                 self.assertEqual(idle_worklist._run_child(identity), 75)
             self.store.put(self.store.get(identity) | dict(phase='deferred', finished_at=time.time() - 61))
             record(self.store, identity, script_outcome='waiting_for_model_input')

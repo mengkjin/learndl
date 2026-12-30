@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-__all__ = ['atomic_bytes', 'atomic_json', 'fsync_dir', 'real_tree']
+__all__ = ['atomic_bytes', 'atomic_json', 'fsync_dir', 'real_tree', 'file_stat_fingerprint']
 
 
 @contextmanager
@@ -58,3 +58,13 @@ def real_tree(path):
         if p.is_symlink():
             raise ValueError(f'Symbolic link refused: {p}')
     return path
+
+
+def file_stat_fingerprint(path: str | Path) -> list[str | int | None]:
+    """Include absent inputs and retain the positional metadata of existing snapshot manifests."""
+    path = Path(path)
+    try:
+        stat = path.stat()
+        return [str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+    except FileNotFoundError:
+        return [str(path), None]

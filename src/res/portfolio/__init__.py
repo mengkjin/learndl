@@ -7,6 +7,7 @@ from src.shared.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
     from .port import Port as Port
+    from .universe import Universe as Universe
     from .portfolio import Portfolio as Portfolio, Benchmark as Benchmark
     from .portfolio_accountant import (
         AccountConfig as AccountConfig,
@@ -20,6 +21,7 @@ __getattr__, __dir__, __all__ = lazy_exports(
     globals(),
     {
         '.port': ('Port',),
+        '.universe': ('Universe',),
         '.portfolio': ('Portfolio', 'Benchmark'),
         '.portfolio_accountant': ('AccountConfig', 'PortfolioAccount', 'PortfolioAccountant'),
         '.portfolio_conditioner': ('BaseConditioner',),

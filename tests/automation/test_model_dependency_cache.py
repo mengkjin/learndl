@@ -16,6 +16,7 @@ from src.ops.scheduling.runtime import RunStore
 from src.res.model.workflow.model_update import ModelUpdate
 from src.res.model.workflow.model_update_graph import UpdateGraph, resolve_dependencies
 from src.shared.file_ops import atomic_json
+from src.shared.model_update_activity import AutomaticUpdateWaiting
 
 __all__ = []
 
@@ -89,7 +90,7 @@ class SnapshotTest(TestCase):
             self.assertTrue(current.cycle())
             self.assertEqual(health.read_health()['weekly_error'], 'transient')
             atomic_json(changes.change_path(), {'new': {'paths': ['nn/b']}})
-            with self.assertRaises(health.AutomaticUpdateWaiting):
+            with self.assertRaises(AutomaticUpdateWaiting):
                 health.inspect_health()
 
     def test_active_mutation_defers_and_interrupted_mutation_is_recovered(self):
@@ -101,7 +102,7 @@ class SnapshotTest(TestCase):
             atomic_json(changes.change_path(), {
                 'started': {'paths': ['nn/b'], 'pid': os.getpid(), 'started': psutil.Process().create_time()},
             })
-            with self.assertRaises(health.AutomaticUpdateWaiting):
+            with self.assertRaises(AutomaticUpdateWaiting):
                 health.inspect_health()
             collect.assert_called_once()
             atomic_json(changes.change_path(), {
@@ -131,7 +132,7 @@ class SnapshotTest(TestCase):
         from src.res.model.training.trainer import ModelTrainer
 
         factor = SimpleNamespace(base=self.root / 'factor', full_name='factor')
-        with (patch.object(health, 'inspect_health', side_effect=health.AutomaticUpdateWaiting('invalid graph')),
+        with (patch.object(health, 'inspect_health', side_effect=AutomaticUpdateWaiting('invalid graph')),
               patch.object(ModelTrainer, 'resumable_models') as models,
               patch.object(ModelTrainer, 'resumable_factors', return_value=[factor]),
               patch.object(ModelTrainer, 'GO') as run, patch('src.proj.Proj.exit_files.ban')):

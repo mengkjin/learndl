@@ -23,13 +23,18 @@ from typing import Any, Protocol, TYPE_CHECKING
 from uuid import uuid4
 
 from src.ops.tasks.task import TaskDatabase, TaskItem
+from src.shared.model_update_activity import AutomaticUpdateWaiting
 from src.proj import MACHINE, PATH, Logger
 from src.proj.util.script.script_lock import ScriptLock
 
 if TYPE_CHECKING:
     from src.api.task_monitor.output import OutputCache
 
-__all__ = ['WatchdogJob', 'run_watchdog']
+__all__ = [
+    'WatchdogJob', 'JobResult', 'default_jobs', 'run_watchdog', 'main',
+    'STATE_VERSION', 'TASK_LIFECYCLE_INTERVAL', 'UNIT_PROBE_INTERVAL', 'MONITOR_CACHE_INTERVAL',
+    'MAX_CACHE_SOURCES_PER_RUN', 'MAX_CACHE_SECONDS_PER_RUN',
+]
 
 STATE_VERSION = 2
 TASK_LIFECYCLE_INTERVAL = 60
@@ -209,7 +214,7 @@ def _run_email_outbox(context: _WatchdogContext) -> JobResult:
 
     if MACHINE.cuda_server and MACHINE.updatable:
         from src.ops.scheduling.model_update_health import (
-            AutomaticUpdateWaiting, inspect_health, read_health, refresh_dependencies,
+            inspect_health, read_health, refresh_dependencies,
         )
         from src.ops.scheduling.config import installed_config
         from src.api.pkgs.notification import NotificationAPI

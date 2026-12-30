@@ -13,7 +13,7 @@ from src.res.portfolio.construction import annual_inputs as annual
 from src.res.portfolio.construction.generator_array import Inputs
 from src.res.portfolio.construction.market_inputs import CURRENT
 from src.res.factor.core.classes.analysis_inputs import return_label_scope, return_labels, risk_industry_labels
-from src.res.universe.universe import Universe
+from src.res.portfolio.universe import Universe
 
 
 class AnnualInputsTest(TestCase):
@@ -112,6 +112,16 @@ class AnnualInputsTest(TestCase):
         source = Universe('top-1000', prepared_root=self.interim / 'absent', prepared_mode='required')
         with self.reader(self.dates) as reader, self.assertRaisesRegex(FileNotFoundError, 'no prepared universe'):
             reader.universe(self.dates, source)
+
+    def test_other_pools_never_consume_top_membership(self):
+        annual.rebuild()
+        source = Universe('csi500')
+        day = self.dates[0]
+        with (self.reader([day]) as reader,
+              patch.object(source, 'get_universe_df', return_value=self.membership([day]).assign(secid=2)) as raw):
+            portfolio = reader.universe([day], source)
+            self.assertEqual(portfolio.item().secid.tolist(), [2])
+            raw.assert_called_once_with(day, write_cache=False)
 
     def test_missing_prices_are_not_fabricated_as_zero(self):
         with patch.object(annual, '_market', side_effect=lambda ds: self.market(ds).assign(return_close=np.nan)):

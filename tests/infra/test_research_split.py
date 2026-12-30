@@ -148,8 +148,8 @@ for package in ('src.res.model.callback.test.detail', 'src.res.factor', 'src.res
             ('core', ('src.res.factor', 'src.res.model', 'src.res.portfolio', 'src.res.risk',
                       'src.res.derived', 'src.res.universe', 'src.ops')),
             ('factor', ('src.res.model', 'src.res.model.identity.names')),
-            ('model/training', ('src.ops',)),
-            ('model/config', ('src.res.model.experiment', 'src.res.model.training')),
+            ('universe', ('src.res.portfolio',)),
+            ('model/config', ('src.res.model.experiment', 'src.res.model.training', 'src.res.model.lifecycle')),
             ('model/data', ('src.res.model.experiment', 'src.res.model.training')),
             ('model', ('src.res.model.runtime', 'src.res.model.model_module')),
         ):
@@ -159,11 +159,21 @@ for package in ('src.res.model.callback.test.detail', 'src.res.factor', 'src.res
                         self.assertFalse(any(name == x or name.startswith(x + '.') for x in forbidden),
                                          f'{path.relative_to(ROOT)} imports {name}')
 
+    def test_model_operations_are_bound_only_at_composition(self):
+        model = ROOT / 'src/res/model'
+        for path in model.rglob('*.py'):
+            if path == model / 'composition.py':
+                continue
+            for node in runtime_imports(ast.parse(path.read_bytes())):
+                for name in imported_modules(path, node):
+                    self.assertFalse(name == 'src.ops' or name.startswith('src.ops.'),
+                                     f'{path.relative_to(ROOT)} imports {name}')
+
     def test_research_root_contains_only_domain_packages(self):
         root = ROOT / 'src/res'
         self.assertEqual([p.name for p in root.glob('*.py')], ['__init__.py'])
         for folder in ('model/runtime', 'model/model_module', 'factor/fmp', 'factor/risk',
-                       'factor/core/agency', '../data/update/custom'):
+                       'factor/core/agency', 'model/workflow/model_management', '../data/update/custom'):
             self.assertFalse(list((root / folder).rglob('*.py')), folder)
 
     def test_research_imports_are_acyclic_including_function_bodies(self):
@@ -173,6 +183,7 @@ for package in ('src.res.model.callback.test.detail', 'src.res.factor', 'src.res
             for p in (ROOT / 'src/res').rglob('*.py')
         }
         graph: TopologicalSorter[str] = TopologicalSorter()
+        domains: TopologicalSorter[str] = TopologicalSorter()
         for module, path in files.items():
             graph.add(module)
             for node in runtime_imports(ast.parse(path.read_bytes())):
@@ -183,5 +194,11 @@ for package in ('src.res.model.callback.test.detail', 'src.res.factor', 'src.res
                             child if (child := f'{base}.{name.name}') in files else base
                             for name in node.names
                         }
-                    graph.add(module, *(target for target in targets if target in files))
+                    for target in targets.intersection(files):
+                        graph.add(module, target)
+                        source_domain = module.split('.')[2:3]
+                        target_domain = target.split('.')[2:3]
+                        if source_domain and target_domain and source_domain != target_domain:
+                            domains.add(source_domain[0], target_domain[0])
         graph.prepare()
+        domains.prepare()

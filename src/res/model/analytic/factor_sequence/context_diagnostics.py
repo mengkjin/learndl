@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from src.res.model.bindings import factories
 from src.shared.model_provenance import metadata_path
 
 __all__ = [
@@ -16,7 +17,6 @@ __all__ = [
     'paired_days',
     'residual_snapshot',
     'film_probe',
-    'inspect_delivery',
     'diagnose_roots',
     'archived_probes',
     'epoch_curves',
@@ -172,38 +172,6 @@ def film_probe(model, streams, labels=None, event_indices=()):
     return result
 
 
-def inspect_delivery(roots):
-    from src.ops.artifact_exchange.core import Config
-
-    c = Config.load()
-    records = []
-    names = {Path(p).name for p in roots.values()}
-    for directory in (c.state / "outbox", c.state / "received", c.results):
-        if not directory.exists():
-            continue
-        pattern = "source.json" if directory == c.results else "*.json"
-        for p in directory.rglob(pattern):
-            try:
-                text = p.read_text()
-                if any(n in text for n in names):
-                    records.append(dict(path=str(p), record=json.loads(text)))
-            except (OSError, ValueError):
-                continue
-    return dict(
-        enabled=c.enabled,
-        role=c.role,
-        shared=str(c.shared_root),
-        state=str(c.state),
-        records=records,
-        shared_packets=[
-            str(p)
-            for p in (c.shared_root / "artifact_exchange").rglob("*.transfer.zip")
-            if any(n in str(p) for n in names)
-        ],
-        note="Only published records prove local publication. Receiver receipts are local to the receiver; absence here does not prove delivery failure.",
-    )
-
-
 def diagnose_roots(roots, folder):
     """Explicit actual roots including @2; never substitute another experiment."""
     folder = Path(folder)
@@ -318,7 +286,7 @@ def diagnose_roots(roots, folder):
             result["comparisons"].append(pair)
         except Exception as exc:
             result["pending"].append(f"{candidate}-{base}: {exc}")
-    result["delivery"] = inspect_delivery(roots)
+    result["delivery"] = factories.experiments().inspect_delivery(roots)
     if "contextual" in configs:
         try:
             result["weight_probes"] = archived_probes(

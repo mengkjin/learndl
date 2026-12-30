@@ -1032,7 +1032,7 @@ class ExchangeTest(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock
         from src.ops.artifact_exchange.research import CURRENT_TASK, finalize_task_artifacts, run_deferred_mail
-        from src.res.model.experiment.factor_sequence.training_mail import send_training_result
+        from src.ops.artifact_exchange.factor_sequence import send_training_result
         owner = SimpleNamespace(_artifact_results=[], _artifacts=[], logger=Mock())
         token = CURRENT_TASK.set(owner)
         try:

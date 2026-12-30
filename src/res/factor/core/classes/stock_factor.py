@@ -29,8 +29,7 @@ from src.data import DataBlock , DATAVENDOR
 
 from src.res.core.alpha import AlphaModel
 from src.res.risk.risk_model import RISK_MODEL
-from src.res.portfolio import Benchmark
-from src.res.universe import Universe
+from src.res.portfolio import Benchmark, Universe
 
 __all__ = [
     'StockFactor', 'CacheFactorStats', 'FactorStats', 'dfAny', 'seriesAny', 'DirectionType',

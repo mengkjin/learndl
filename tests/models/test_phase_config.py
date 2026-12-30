@@ -10,6 +10,7 @@ from src.proj import PATH
 from src.res.model.callback import ConsolidateCallBack
 from src.res.model.callback.fit import BadAttemptRetrain, EarlyStoppage, PhaseController
 from src.res.model.callback.specific.global2top import SpecificCB_Global2Top
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
 
@@ -99,17 +100,17 @@ class PhaseConfigTest(unittest.TestCase):
             self.config(short_test=True, override={'train.phases': [joint | {'max_epochs': 201}]})
 
     def test_quick_and_short_budgets_keep_all_phases_without_changing_target(self):
-        short = self.config(short_test=True).start_model()
+        short = start_model(self.config(short_test=True))
         self.assertEqual(short.max_epoch, 3)
         self.assertEqual([p['max_epochs'] for p in short.training_phases], [1, 1, 1])
-        quick = self.config().start_model()
+        quick = start_model(self.config())
         self.assertEqual(quick.max_epoch, 20)
         self.assertEqual([p['max_epochs'] for p in quick.training_phases], [4, 6, 10])
         target = PATH.read_yaml(quick.base_path.conf_file('model'))
         self.assertEqual([p['max_epochs'] for p in target['train.phases']], [40, 60, 100])
         for source in (short, quick):
-            restored = ModelConfig(source.base_path, schedule_name=source.model_config.schedule_name,
-                                   stage=2, resume=1, selection=0, vb_level='never').start_model()
+            restored = start_model(ModelConfig(source.base_path, schedule_name=source.model_config.schedule_name,
+                                               stage=2, resume=1, selection=0, vb_level='never'))
             self.assertEqual(restored.max_epoch, source.max_epoch)
             self.assertEqual(restored.training_phases, source.training_phases)
 
@@ -119,7 +120,7 @@ class PhaseConfigTest(unittest.TestCase):
             {'name': 'joint', 'max_epochs': 9, 'optimizer': 'keep', 'init_from': 'last'},
         ]
         for variant, plan in [('b', None), ('c', adjusted)]:
-            config = self.config(f'astgnn/astgnn_day_base_{variant}', override={'train.phases': plan}).start_model()
+            config = start_model(self.config(f'astgnn/astgnn_day_base_{variant}', override={'train.phases': plan}))
             self.assertEqual(config.training_phases, plan or [])
             restored = ModelConfig(config.base_path, schedule_name=config.model_config.schedule_name,
                                    stage=2, resume=1, selection=0, short_test=False, vb_level='never')

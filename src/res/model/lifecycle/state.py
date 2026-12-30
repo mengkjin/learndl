@@ -15,6 +15,7 @@ from collections.abc import Iterator, Mapping, Sequence
 import portalocker
 import yaml
 
+from src.res.model.bindings import factories
 from src.shared.model_manifest import json_digest as _digest
 from src.shared.model_provenance import METADATA_PATHS, metadata_path
 from src.res.model.config.status_logger import rename_status_callback
@@ -128,9 +129,7 @@ class LifecycleState:
     @classmethod
     def validate_entry(cls, config) -> None:
         manager = cls(config.base_path.base)
-        from src.ops.scheduling.training_maintenance import remote_worklist_active
-
-        if remote_worklist_active() and (manager.is_registered() or manager.state.get('origin')
+        if factories.services().remote_worklist_active() and (manager.is_registered() or manager.state.get('origin')
                                          or manager.state.get('promotion_version')):
             raise ValueError('Remote research cannot use a production model or promotion candidate')
         if config.lifecycle_promotion:
@@ -174,26 +173,6 @@ class LifecycleState:
         """Last inclusive sample day, measured from the model day on the trading calendar."""
         from src.proj import CALENDAR
         return int(CALENDAR.td(model_date, -1 - config.skip_horizon))
-
-    @staticmethod
-    def training_options(mode: str | None = None, options: Mapping | None = None) -> dict[str, Any]:
-        """Validate exploration controls shared by scripts, worklists and configuration."""
-        if options is not None and not isinstance(options, Mapping):
-            raise ValueError('lifecycle options must be a mapping')
-        result = dict(options or {})
-        unknown = set(result) - {'mode', 'step', 'max_epoch', 'window'}
-        if unknown:
-            raise ValueError(f'Unknown lifecycle training options: {sorted(unknown)}')
-        if mode is not None and mode != 'auto':
-            if 'mode' in result and result['mode'] != mode:
-                raise ValueError('Conflicting training_mode and lifecycle.mode')
-            result['mode'] = mode
-        if 'mode' in result and result['mode'] not in ('auto', 'quick', 'sparse', 'full'):
-            raise ValueError('Training mode must be auto, quick, sparse or full')
-        for key in ('step', 'max_epoch', 'window'):
-            if key in result and (isinstance(result[key], bool) or not isinstance(result[key], int) or result[key] < 1):
-                raise ValueError(f'lifecycle.{key} must be a positive integer')
-        return result
 
     @staticmethod
     def budget_mode(budget: Mapping) -> str:

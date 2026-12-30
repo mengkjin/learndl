@@ -36,6 +36,7 @@ from src.proj import CALENDAR, DB, MACHINE, PATH
 from src.proj.db.interface.db_path import DBPath
 from src.res.algo import AlgoModule
 from src.res.portfolio.construction import annual_inputs as annual
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.storage.checkpoint import Checkpoint
 from src.res.model.storage.deposition import Deposition
@@ -149,7 +150,7 @@ def _environment(base: Path):
         patches.enter_context(patch.object(rollback_affiliated.CustomIndex, 'iter_custom_indices', return_value=iter(())))
         patches.enter_context(patch.object(rollback_affiliated.Alpha158Updater, 'START_DATE', _DAYS[-1] + 1))
         patches.enter_context(patch.object(rollback_affiliated, 'min_dates', return_value=[]))
-        patches.enter_context(patch.object(rollback_affiliated.Universe, 'get_universe_df', return_value=_FRAME))
+        patches.enter_context(patch.object(rollback_affiliated.UniverseMembers, 'get_universe_df', return_value=_FRAME))
         patches.enter_context(patch.object(annual.UniverseExclusions, 'append_exclusions'))
         patches.enter_context(patch.object(annual.UniverseExclusions, 'prepare_warnst'))
         patches.enter_context(patch.object(annual.DATAVENDOR.INFO, 'iter_daily_industry', side_effect=lambda dates: (
@@ -298,8 +299,8 @@ def _verify_recovered_model_checkpoint(base: Path) -> None:
             patches.enter_context(patch.object(PATH, key, folder))
         source = PATH.sched / 'stage5_fixture.yaml'
         source.write_text('model.module: gru\ninput.data.types: day\n')
-        original = ModelConfig(schedule_name=source.stem, stage=1, resume=0, selection=0,
-                               short_test=False, vb_level='never').start_model()
+        original = start_model(ModelConfig(schedule_name=source.stem, stage=1, resume=0, selection=0,
+                                           short_test=False, vb_level='never'))
         path = PATH.datablock / 'fit' / 'Y.mmap'
         fit = rollback_preprocess._open_mmap(path)
         assert fit.values[0, 1, 0, 0].item() == 12.
@@ -315,8 +316,8 @@ def _verify_recovered_model_checkpoint(base: Path) -> None:
         archived_bytes = model_file.read_bytes()
         source.write_text(source.read_text() + 'train.max_epoch: 888\n')
 
-        recovered = ModelConfig(original.base_path, schedule_name=source.stem, stage=1, resume=1, selection=0,
-                                short_test=False, vb_level='never').start_model()
+        recovered = start_model(ModelConfig(original.base_path, schedule_name=source.stem, stage=1, resume=1, selection=0,
+                                            short_test=False, vb_level='never'))
         recovered.update_data_param({'day': fit.values})
         assert recovered.is_resuming and recovered.max_epoch != 888
         assert archived_bytes == model_file.read_bytes()

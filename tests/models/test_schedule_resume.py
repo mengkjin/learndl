@@ -18,6 +18,7 @@ from src.api.cli import resume as cli_resume
 from src.proj import PATH
 from src.res.model.lifecycle import schedule_resume as recovery
 from src.res.model.lifecycle import training_history as history
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
 from src.res.model.training.base_trainer import BaseTrainer
@@ -60,8 +61,8 @@ class LegacyScheduleTest(unittest.TestCase):
         self.enterContext(patch.object(ModelPath, 'log_operation'))
         self.enterContext(patch.object(history, 'git', return_value=None))
         self.enterContext(patch.object(history.Save, 'async_wait_all'))
-        config = ModelConfig(schedule_name='gru_day_new_rtn', stage=1, resume=0, selection=0,
-                             short_test=False, vb_level='never').start_model()
+        config = start_model(ModelConfig(schedule_name='gru_day_new_rtn', stage=1, resume=0, selection=0,
+                                         short_test=False, vb_level='never'))
         self.original = config.base_path.base
         self.expected_algo = dict(config.algo_config.Param)
         self.expected_model = dict(config.model_config.Param)
@@ -102,8 +103,8 @@ class LegacyScheduleTest(unittest.TestCase):
             with self.subTest(module=module):
                 name = 'astgnn_day_z5_no_graph' if module == 'astgnn' else 'astgnn_day_base_a'
                 shutil.copyfile(PATH.conf / 'schedule/current/astgnn' / f'{name}.yaml', PATH.sched / f'{name}.yaml')
-                cfg = ModelConfig(schedule_name=name, stage=1, resume=0, selection=0,
-                                  short_test=False, vb_level='never').start_model()
+                cfg = start_model(ModelConfig(schedule_name=name, stage=1, resume=0, selection=0,
+                                              short_test=False, vb_level='never'))
                 weight = cfg.base_path.base / 'archive/0/20240101/best/state_dict.pt'
                 weight.parent.mkdir(parents=True)
                 torch.save({'weight': torch.ones(1)}, weight)
@@ -135,7 +136,7 @@ class LegacyScheduleTest(unittest.TestCase):
         shutil.rmtree(renamed)
         chosen = self.auto_config()
         self.assertEqual(chosen.base_path.base, self.original)
-        chosen.start_model()
+        start_model(chosen)
         self.assertTrue(chosen.is_resuming)
 
     def test_automatic_skips_mismatch_and_corruption(self):
@@ -151,7 +152,7 @@ class LegacyScheduleTest(unittest.TestCase):
         chosen = self.auto_config()
         self.assertEqual(chosen.options.resume, 0)
         self.assertFalse(chosen.base_path.base.exists())
-        chosen.start_model()
+        start_model(chosen)
         self.assertNotEqual(chosen.base_path.base, other)
         self.assertEqual(file.read_text(), 'invalid: [')
 
@@ -217,7 +218,7 @@ class LegacyScheduleTest(unittest.TestCase):
         chosen = self.auto_config()
         self.assertEqual(chosen.options.resume, 0)
         self.assertFalse(chosen.base_path.base.exists())
-        chosen.start_model()
+        start_model(chosen)
         self.assertTrue(chosen.base_path.base.is_dir())
         self.assertFalse(chosen.is_resuming)
 
@@ -266,7 +267,7 @@ class LegacyScheduleTest(unittest.TestCase):
         shutil.copytree(self.original, other)
         with patch.object(cli_resume.sys.stdin, 'isatty', return_value=True), \
              patch('src.api.cli.AskFor.Options', return_value=SimpleNamespace(valid=False, result=None)), \
-             patch.object(ModelConfig, 'start_model') as start:
+             patch('src.res.model.lifecycle.preparation.start_model') as start:
             with self.assertRaises(InterruptedError):
                 LegacyTrainer().execute()
             start.assert_not_called()
@@ -367,8 +368,8 @@ class LegacyScheduleTest(unittest.TestCase):
     def test_lifecycle_budget_records_effective_value_and_original_source(self):
         source = PATH.sched / 'phase5_budget.yaml'
         source.write_text(self.source.read_text() + 'train.max_epoch: 60\nmodel.window: 2000\n')
-        cfg = ModelConfig(schedule_name='phase5_budget', stage=1, resume=0, selection=0,
-                          short_test=False, vb_level='never').start_model()
+        cfg = start_model(ModelConfig(schedule_name='phase5_budget', stage=1, resume=0, selection=0,
+                                      short_test=False, vb_level='never'))
         record = cfg.effective_configuration()['model']
         for key, capped in [('train.max_epoch', 20), ('model.window', 1200)]:
             self.assertEqual(record[key],

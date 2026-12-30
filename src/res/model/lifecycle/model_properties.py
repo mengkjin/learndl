@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from src.res.model.bindings import factories
 from src.shared.file_ops import fsync_dir, real_tree
 from src.shared.model_provenance import KINDS, metadata_path, read_properties
 from .records import now
@@ -116,12 +117,10 @@ def coverage(*ranges):
 
 class Phase:
     def __init__(self, trainer, kind):
-        from src.ops.scheduling.training_maintenance import allows_empty_fit_resume
-
         history = trainer.training_run
         self.path = metadata_path(trainer.base_path.base, 'property.jsonl')
         self.kind = kind
-        self.resume = trainer.config.is_resuming and not allows_empty_fit_resume()
+        self.resume = trainer.config.is_resuming and not factories.services().allows_empty_fit_resume()
         self.operation = getattr(trainer, 'run_operation', 'internal')
         self.dates = []
         self.members = []

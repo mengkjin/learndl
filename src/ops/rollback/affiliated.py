@@ -24,7 +24,7 @@ from src.res.derived.week_rank_loser import WeekRankLoserUpdater, calc_week_rank
 from src.data.util.prices.adjusted import atomic_frame
 from src.proj import CALENDAR, DB
 from src.proj.db.interface.db_path import DBPath
-from src.res.universe.universe import Universe
+from src.res.universe.universe import UniverseMembers
 
 from .transaction import RollbackStage
 
@@ -155,7 +155,7 @@ def affiliated_stages(
             stages.append(_dated(key, 'min_chars', key, minute_days, calculate))
     stages.append(_dated('week-rank-loser', WeekRankLoserUpdater.DB_SRC, WeekRankLoserUpdater.DB_KEY,
                          dates, calc_week_rank_loser))
-    universe = Universe('top-1000')
+    universe = UniverseMembers('top-1000')
     stages.append(_dated('annual-universe', 'universe', universe.name, dates,
                          lambda date: universe.get_universe_df(date, rebuild=True, write_cache=False)))
     return tuple(stages)

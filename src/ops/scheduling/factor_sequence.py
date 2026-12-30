@@ -42,7 +42,8 @@ def submit(request_id, resume_from=None, cleanup_legacy=False):
 
 
 def observe(store):
-    from .idle_worklist import OWNER, version
+    from .idle_worklist import OWNER
+    from .worklists import version
     for path in sorted(requests_dir().glob('*.json')):
         doc = json.loads(path.read_text())
         valid_v1=doc=={'id':path.stem,'schema_version':1}

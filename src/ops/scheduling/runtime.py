@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 __all__ = [
+    'OPERATOR_STOP_EVENT',
+    'OPERATOR_TASK_PREFIX',
     'CalendarExit',
     'RunStore',
     'calendar_exit',
@@ -403,8 +405,8 @@ def finish_idle_event(store: RunStore, run: dict, detail: str) -> None:
         return
     # Preserve the outcome context even if a later manual run replaces worklist state.
     try:
-        from src.res.model.workflow.worklist_state import WorklistState
-        state = WorklistState(run['task']).read() if run.get('training_priority') != 'promotion' and run.get('task_kind') not in {
+        from .worklist_records import WorklistRecord
+        state = WorklistRecord(run['task']).read() if run.get('training_priority') != 'promotion' and run.get('task_kind') not in {
             'rl_experiment', 'nn_metrics_ab', 'factor_sequence', 'model_promotion'
         } else None
         if state and state.get('revisions') == run.get('revisions'):

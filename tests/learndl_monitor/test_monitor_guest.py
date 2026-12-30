@@ -163,7 +163,7 @@ class GuestAccessTest(unittest.TestCase):
                                                    'open_locally': True}, guest=False)[0], 200)
             open_local.assert_called_once_with(fixture)
             open_folder.assert_called_once_with(fixture.parent)
-        with patch('src.res.model.workflow.model_management.manage', return_value=[]) as manage:
+        with patch('src.ops.model_management.manage', return_value=[]) as manage:
             operation = {'action': 'apply_models', 'operation': 'rename', 'items': [{'id': 'test'}]}
             for action in ('plan_models', 'apply_models', 'history_models', 'undo_models'):
                 self.assertEqual(model('/api/action', dict(operation, action=action))[0], 403)

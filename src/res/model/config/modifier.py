@@ -3,8 +3,10 @@ Model configs modifier for the project, use it to modify the config files
 """
 from __future__ import annotations
 
-from src.proj import PATH , Base
-from typing import TypeAlias , Callable
+from typing import Callable, TypeAlias
+
+from src.res.model.bindings import factories
+from src.proj import PATH, Base
 
 __all__ = ['ModelConfigModifier' , 'ModelConfigsBatchModifier', 'DictLoader']
 
@@ -233,11 +235,9 @@ class ModelConfigsBatchModifier:
 
     def dump_config(self , config : DictLoader):
         if isinstance(config, dict):
-            from src.ops.scheduling.model_dependency_changes import dependency_change
-
             path = self.current_path
             if path.parent.name == 'configs' and len(path.relative_to(self.root).parts) == 4:
-                with dependency_change(path.parent.parent):
+                with factories.services().dependency_change(path.parent.parent):
                     PATH.dump_yaml(config, path, overwrite=True)
             else:
                 PATH.dump_yaml(config, path, overwrite=True)

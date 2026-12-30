@@ -1,5 +1,6 @@
 """Stable identity for one incarnation of a source model directory."""
 from __future__ import annotations
+
 from datetime import datetime, timedelta, timezone
 import json
 import shutil
@@ -10,6 +11,7 @@ from uuid import uuid4
 
 import portalocker
 
+from src.res.model.bindings import factories
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree
 from src.shared.model_provenance import metadata_path, read_properties, validate_build
 from src.res.model.lifecycle.model_properties import write_properties
@@ -55,9 +57,7 @@ def build_identity(base, *, fresh=False, reset=False):
         atomic_json(ledger, names)
         props['build'] = {'kind': 'build', 'name': name, 'fingerprint': uuid4().hex,
                           'created_at': when.isoformat(), 'time_source': source}
-        from src.ops.scheduling.model_dependency_changes import dependency_change
-
-        with dependency_change(base):
+        with factories.services().dependency_change(base):
             write_properties(path, props)
         return props['build']
 

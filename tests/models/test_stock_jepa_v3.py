@@ -14,8 +14,8 @@ from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
 from src.res.model.config.config import ModelConfig
 from src.res.model.training.optimizer import Optimizer
 from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
-from src.res.model.workflow.worklist_state import WorklistState
-from src.res.model.workflow.worklists import load
+from src.ops.scheduling.worklist_state import WorklistState
+from src.ops.scheduling.worklists import load
 
 __all__ = []
 
@@ -45,7 +45,7 @@ class StockJEPAV3Test(unittest.TestCase):
         torch.manual_seed(42)
 
     def test_worklist_and_effective_variants(self):
-        with patch('src.res.model.workflow.worklists.git_time', return_value=1):
+        with patch('src.ops.scheduling.worklists.git_time', return_value=1):
             doc, _, errors = load(automatic=True)
         self.assertFalse(errors)
         sources = {k: v for k, v in doc['_sources'].items() if Path(v['path']).name == 'jepa_v3.yaml'}

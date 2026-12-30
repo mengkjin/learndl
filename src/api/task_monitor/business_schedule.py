@@ -117,8 +117,8 @@ def _training(path: Path, run: dict) -> _Training:
 
 
 def _planned_training(occupied: set[str]) -> list[str]:
-    from src.res.model.workflow.worklist_state import WorklistState
-    from src.res.model.workflow.worklists import load
+    from src.ops.scheduling.worklist_state import WorklistState
+    from src.ops.scheduling.worklists import load
 
     worklist, _, _ = load(automatic=True)
     names = dict.fromkeys([*WorklistState.entries(worklist), *WorklistState.requested_schedules()])

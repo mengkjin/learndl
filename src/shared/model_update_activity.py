@@ -1,7 +1,7 @@
 """Stable activity identity used by automatic updates, task records and mail."""
 from __future__ import annotations
 
-__all__ = ['MODEL_UPDATE', 'MODEL_UPDATE_COMMAND', 'is_model_update', 'task_command']
+__all__ = ['AutomaticUpdateWaiting', 'MODEL_UPDATE', 'MODEL_UPDATE_COMMAND', 'is_model_update', 'task_command']
 
 MODEL_UPDATE = 'non_production_model_update'
 MODEL_UPDATE_COMMAND = f'watchdog / idle_worklist / {MODEL_UPDATE}'
@@ -18,3 +18,7 @@ def task_command(run: dict, default: str) -> str:
     if is_model_update(run):
         return MODEL_UPDATE_COMMAND
     return f'watchdog / {run.get("owner", default)} / {run.get("task_kind", default)}'
+
+
+class AutomaticUpdateWaiting(ValueError):
+    """An automatic run can safely retry after its dependency is ready."""

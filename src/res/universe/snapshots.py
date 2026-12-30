@@ -22,6 +22,7 @@ import pandas as pd
 
 from src.proj import DB, Load
 from src.proj.db.io.dataframe import dfIOHandler
+from src.shared.file_ops import file_stat_fingerprint
 
 
 class UniverseBuildReport(TypedDict):
@@ -48,17 +49,8 @@ class UniverseSnapshots:
         self.root = Path(root) / hashlib.sha256(name.encode()).hexdigest()[:20]
         self.name = name
 
-    @staticmethod
-    def fingerprint(path):
-        path = Path(path)
-        try:
-            stat = path.stat()
-            return [str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
-        except FileNotFoundError:
-            return [str(path), None]
-
     def sources(self, dates):
-        return {str(d): self.fingerprint(DB.path('universe', self.name, d))
+        return {str(d): file_stat_fingerprint(DB.path('universe', self.name, d))
                 for d in sorted(set(map(int, dates)))}
 
     def dependencies(self, dates, *, file_fingerprints=None, exclude_info=()):
@@ -80,7 +72,7 @@ class UniverseSnapshots:
         def token(path):
             key = str(path)
             if key not in memo:
-                memo[key] = self.fingerprint(path)
+                memo[key] = file_stat_fingerprint(path)
             return memo[key]
         shared = [dbpath('information', key) for key in ('description', 'change_name')
                   if key not in exclude_info]
@@ -138,7 +130,12 @@ class UniverseSnapshots:
                 raise StaleUniverse(f'upstream revision at {date}: use prepare_from_sources')
         changed = [d for d in dates if not old or old['sources'].get(str(d)) != sources[str(d)]
                    or old['dependencies'].get(str(d)) != deps[str(d)]]
-        frames = {d: Load.df(Path(sources[str(d)][0])).assign(date=d) for d in changed}
+        frames = {}
+        for d in changed:
+            path = sources[str(d)][0]
+            if not isinstance(path, str):
+                raise ValueError(f'Invalid universe source path at {d}')
+            frames[d] = Load.df(Path(path)).assign(date=d)
         if any(frame.empty for frame in frames.values()):
             raise ValueError('empty source snapshot requires explicit coverage handling')
         read_seconds = time.perf_counter()-started

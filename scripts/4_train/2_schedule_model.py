@@ -64,7 +64,7 @@ def main(schedule_name : str | None = None , short_test : bool | None = None ,
          lifecycle_options: dict | None = None, stage: int = 0,
          resume_build : dict[str, str] | None = None, **kwargs):
     from src.api.pkgs.model import ModelAPI
-    from src.res.model.lifecycle.manager import ModelLifecycle
+    from src.res.model.config.training_options import training_options
     assert schedule_name is not None , 'schedule_name is required'
     options = dict(lifecycle_options or {})
     for key, value in (('step', training_step), ('max_epoch', quick_max_epoch), ('window', quick_window)):
@@ -72,11 +72,11 @@ def main(schedule_name : str | None = None , short_test : bool | None = None ,
             if key in options and options[key] != value:
                 raise ValueError(f'Conflicting lifecycle option: {key}')
             options[key] = value
-    options = ModelLifecycle.training_options(training_mode, options)
+    validated = training_options(training_mode, options)
     ModelAPI.schedule_model(schedule_name , short_test , 0 if resume is None else int(resume) , start = start , end = end , stage=stage,
                             resume_selection=resume_selection,
                             **({'resume_build': resume_build} if resume_build is not None else {}),
-                            **({'lifecycle_options': options} if options else {}),
+                            **({'lifecycle_options': validated} if validated else {}),
                             **({'base_path': Path(base_path)} if base_path else {}))
         
 if __name__ == '__main__':

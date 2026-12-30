@@ -7,7 +7,7 @@ from src.data import DATAVENDOR
 from src.proj import Save
 
 from .snapshots import UniverseSnapshots
-from .universe import Universe, UniverseExclusions
+from .universe import UniverseMembers, UniverseExclusions
 
 __all__ = ['PreparedUniverse']
 
@@ -36,10 +36,10 @@ class PreparedUniverse(UniverseSnapshots):
                 for date in changed:
                     cache.pop(date, None)
             UniverseExclusions.prepare_warnst(changed, refresh=True)
-            universe = Universe(self.name)
+            universe = UniverseMembers(self.name)
             for date in changed:
                 universe.get_universe_df(date, rebuild=True)
-                Universe._cache_universes.get(self.name, {}).pop(date, None)
+                UniverseMembers._cache_universes.get(self.name, {}).pop(date, None)
             Save.async_wait_all(caller_name='prepared_universe')
         source_seconds = time.perf_counter()-started
         report = self.prepare(dates, _regenerated=set(changed))

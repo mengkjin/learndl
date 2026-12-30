@@ -10,7 +10,7 @@ import re
 from threading import Lock
 from uuid import uuid4
 
-__all__ = ['ComparisonShelf', 'training_summary']
+__all__ = ['Source', 'ComparisonShelf', 'training_summary']
 
 from src.shared.model_report import DETAIL_REPORT, resolve_report
 
@@ -114,7 +114,7 @@ class ComparisonShelf:
         if extra and guest:
             raise PermissionError
         from .artifact_library import real_tree
-        from src.res.model.workflow.model_management import inventory
+        from src.ops.model_management import inventory
 
         records = inventory(self.catalog.management_context()) if selected else {}
         inventory_rows = {(row['model_id'], row['build']): row for row in records.values()}

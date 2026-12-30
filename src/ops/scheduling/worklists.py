@@ -1,17 +1,21 @@
 """Independent worklist documents, ordered by Git committer time."""
 from __future__ import annotations
+import hashlib
 import json
 import subprocess
 from collections import Counter
-from src.proj import PATH
-from src.proj.env.schedules import find_schedule_path, schedule_stem
-from src.res.model.lifecycle.training_history import file_revision
-from .worklist_spec import WorklistSpec
 
-__all__ = ['git_time', 'load', 'revision_for', 'reference_for']
+__all__ = ['version', 'git_time', 'load', 'revision_for', 'reference_for']
+
+
+def version(revisions: dict) -> str:
+    """Stable queue and continuation identity, including pre-split revision dictionaries."""
+    return hashlib.sha256(json.dumps(revisions, sort_keys=True).encode()).hexdigest()
 
 
 def git_time(path):
+    from src.proj import PATH
+
     result = subprocess.run(['git', '--no-optional-locks', '-C', str(PATH.main), 'log', '-1',
                              '--format=%ct', '--', str(path.resolve())],
                             capture_output=True, text=True, timeout=10, check=True)
@@ -20,6 +24,10 @@ def git_time(path):
 
 def load(*, automatic=False):
     import yaml
+    from src.proj import PATH
+    from src.proj.env.schedules import schedule_stem
+    from src.res.model.lifecycle.training_history import file_revision
+    from src.res.model.workflow.worklist_spec import WorklistSpec
     from src.ops.version_patch import MigrationError, version_key
     docs, errors, sources = [], [], {}
     for path in PATH.sched_worklists.glob('*.yaml'):
@@ -76,9 +84,12 @@ def revision_for(worklist, name):
 def reference_for(worklist, name):
     """Recover the selected reference from the stable stem used in the ledger."""
 
+    from src.proj.env.schedules import find_schedule_path, schedule_stem
+    from .worklist_records import WorklistRecord
+
     stem = schedule_stem(name)
     source = worklist['_sources'].get(stem)
-    state = WorklistSpec(stem)
+    state = WorklistRecord(stem)
     request = state.request_path
     marker = json.loads(request.read_text()) if request.is_file() else {}
     if source and 'remote' in marker and state.remote_request_ended(marker):

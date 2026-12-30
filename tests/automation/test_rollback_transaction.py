@@ -325,8 +325,9 @@ with (patch('src.ops.scheduling.channels.installed_config', return_value=config)
             pd.testing.assert_frame_equal(saved.loc[~within], before.loc[~within])
 
     def test_completed_rollback_holds_overlapping_training_checkpoints_before_releasing_queue(self):
-        from src.ops.scheduling.training_maintenance import candidates, execute
-        from src.res.model.workflow.worklist_state import AutomaticDeferred
+        from src.ops.scheduling.training_maintenance import candidates
+        from src.ops.scheduling.training_resume import execute
+        from src.ops.scheduling.worklist_state import AutomaticDeferred
 
         folder = self.runtime / 'maintenance-resumes'
         folder.mkdir(parents=True)

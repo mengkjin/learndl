@@ -5,9 +5,11 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable, Mapping
 
+from src.res.model.bindings import factories
 from src.shared.model_manifest import ModelManifest, json_digest as _digest
 from src.shared.model_provenance import metadata_path
 from src.res.model.config.status_logger import rename_status_callback
+from src.res.model.config.training_options import training_options
 
 from .state import LifecycleState, _read, _write, _target_digest
 
@@ -310,7 +312,7 @@ class ModelLifecycle(LifecycleState):
 
     def configure_budget(self, *, enabled: bool = True, max_epoch: int = 20,
                          window: int = 1200, step: int = 2, mode: str = 'quick') -> None:
-        self.training_options(mode, {'max_epoch': max_epoch, 'window': window, 'step': step})
+        training_options(mode, {'max_epoch': max_epoch, 'window': window, 'step': step})
         if any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in (max_epoch, window, step)):
             raise ValueError('Budget values must be positive integers')
         with self.lock():
@@ -328,9 +330,7 @@ class ModelLifecycle(LifecycleState):
         """Explicitly replace the full target; never implicitly follow a live schedule."""
         if not all(key in target for key in ('model', 'algo')):
             raise ValueError('Production target requires model and algo mappings')
-        from src.ops.scheduling.model_dependency_changes import dependency_change
-
-        with self.lock(), dependency_change(self.base):
+        with self.lock(), factories.services().dependency_change(self.base):
             _write(self.target_file, rename_status_callback(target))
             self.save(target_version=_target_digest(target), status='needs_training', accepted_request=None,
                       repair_generation=int(self.state.get('repair_generation', 0)) + 1, force_retrain=retrain, target_changed=True)
@@ -345,10 +345,9 @@ class ModelLifecycle(LifecycleState):
         """Update in place and report whether this attempt performed the repair."""
         from src.res.model.core.model_path import ModelPath
         from src.res.model.config.config import ModelConfig
-        from src.ops.artifact_exchange.research import final_model_delivery
-        from src.ops.scheduling.model_update_health import AutomaticUpdateWaiting
+        from src.shared.model_update_activity import AutomaticUpdateWaiting
 
-        with self.lock(), final_model_delivery():
+        with self.lock(), factories.services().final_model_delivery():
             target = _read(self.target_file)
             if _target_digest(target) != request['target_version']:
                 raise ValueError('Lifecycle target changed; repair request is stale')
@@ -356,8 +355,7 @@ class ModelLifecycle(LifecycleState):
             state = self.state
             if state.get('accepted_request') == request['version']:
                 return False
-            from src.ops.scheduling.cuda_health import require_training_cuda
-            require_training_cuda()
+            factories.services().require_training_cuda()
             if on_start is not None:
                 on_start()
             model = ModelPath(self.base)
@@ -382,9 +380,7 @@ class ModelLifecycle(LifecycleState):
                                                      'files': self.file_stats(number, date, submodel)}
                 manifest.write(self.manifest_file)
                 if state.get('target_changed') or not matches_target:
-                    from src.ops.scheduling.model_dependency_changes import dependency_change
-
-                    with dependency_change(self.base):
+                    with factories.services().dependency_change(self.base):
                         # The production snapshot is fully resolved. Keep the
                         # original schedule for provenance before removing its overrides.
                         schedule = model.conf_file('schedule')
@@ -415,8 +411,7 @@ class ModelLifecycle(LifecycleState):
             except BaseException as exc:
                 self.save(status='failed', error=f'{type(exc).__name__}: {exc}')
                 raise
-            from src.ops.artifact_exchange.production import publish_approved_model_safe
-            publish_approved_model_safe(self.base)
+            factories.services().publish_approved_model(self.base)
             return True
 
     def fit_and_validate(self, request, run, *, title, **kwargs):

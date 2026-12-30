@@ -20,8 +20,9 @@ class PortfolioDomainTest(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, '-B', '-c', """
 import sys
-from src.res.portfolio import Port, Portfolio, Benchmark
-from src.res.universe import Universe, PreparedUniverse
+from src.res.universe import PreparedUniverse, UniverseMembers
+assert 'src.res.portfolio' not in sys.modules
+from src.res.portfolio import Port, Portfolio, Benchmark, Universe
 assert 'src.res.risk.risk_model' not in sys.modules
 from src.res.portfolio import PortfolioAccountant, BaseConditioner
 assert issubclass(Benchmark, Portfolio)
@@ -31,6 +32,40 @@ for name in ('src.res.factor', 'src.res.model', 'src.res.derived', 'src.data.upd
             cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_index_members_are_filtered_before_weighting_and_keep_overlaps(self):
+        from tempfile import TemporaryDirectory
+        from src.proj import DB, Dates, Save
+        from src.res.portfolio import Benchmark, Universe
+        from src.res.universe import UniverseExclusions, UniverseMembers
+
+        day = 20240104
+        raw = {
+            'csi300': pd.DataFrame(dict(secid=[1, 2, 3], weight=[.2, .3, .5])),
+            'csi500': pd.DataFrame(dict(secid=[2, 4], weight=[.1, .9])),
+        }
+        with (TemporaryDirectory() as folder, patch.dict(Benchmark._instance_dict, clear=True),
+              patch.dict(UniverseMembers._cache_universes, clear=True),
+              patch.object(DB, 'path', return_value=Path(folder) / 'missing'),
+              patch.object(DB, 'dates', return_value=Dates(day)),
+              patch.object(DB, 'load', side_effect=lambda table, key, d, **kw: raw[key]),
+              patch.object(DB, 'save') as projected, patch.object(Save, 'df') as daily,
+              patch('src.res.portfolio.portfolio.exclude_inactive', side_effect=lambda df, *a, **kw: df),
+              patch('src.res.portfolio.portfolio.cached_listing_description'),
+              patch.object(UniverseExclusions, 'get_exclusion_list',
+                           side_effect=lambda key, d, **kw: [3] if key == 'st' else [])):
+            source = Universe('csi300+csi500')
+            members = source.members(day, 'st', write_cache=False)
+            self.assertEqual(members.columns.tolist(), ['date', 'secid'])
+            self.assertEqual(members.secid.tolist(), [1, 2, 2, 4])
+            port = source.get(day, 'st', write_cache=False).item()
+            self.assertEqual(port.secid.tolist(), [1, 2, 4])
+            self.assertEqual(port.weight.tolist(), [.25, .5, .25])
+            projected.assert_not_called()
+            daily.assert_not_called()
+            source.get(day, 'st')
+            self.assertEqual(projected.call_count, 2)
+            daily.assert_called_once()
 
     def test_accounts_read_from_portfolios_and_keep_frame_inputs(self):
         from src.res.portfolio import PortfolioAccount

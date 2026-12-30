@@ -16,7 +16,7 @@ __all__ = ['move_to_archive', 'resume_from_archive']
 def move_to_archive(model: ModelPath) -> None:
     """move model to archive"""
     from src.res.model.lifecycle.state import LifecycleState
-    from src.res.model.workflow.model_management.policy import check_downstream, check_references, check_restore
+    from .policy import check_downstream, check_references, check_restore
     from src.shared.model_provenance import metadata_path, read_properties
 
     source = model.base
@@ -62,7 +62,7 @@ def resume_from_archive(cls: type[ModelPath], start_with: str):
     from src.ops.scheduling.model_dependency_changes import dependency_change
 
     from src.res.model.lifecycle.state import LifecycleState
-    from src.res.model.workflow.model_management.policy import prepare_directory_restore
+    from .policy import prepare_directory_restore
 
     with LifecycleState(source).lock(existing_only=True), dependency_change(target):
         prepare_directory_restore(source, model_path.full_name)

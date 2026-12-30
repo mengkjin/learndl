@@ -13,9 +13,9 @@ from unittest.mock import patch
 
 from src.ops.artifact_exchange.core import ArtifactSpec, Config, publish_artifacts, receive
 from src.ops.artifact_exchange.model_builds import archived_builds
-from src.res.model.workflow.model_management import ModelManagementContext, inventory, manage
-from src.res.model.workflow.model_management.ticket_status import TicketPeer
-from src.res.model.workflow.model_management.tickets import TicketStore, service_tick
+from src.ops.model_management import ModelManagementContext, inventory, manage
+from src.ops.model_management.ticket_status import TicketPeer
+from src.ops.model_management.tickets import TicketStore, service_tick
 from src.shared.file_ops import atomic_json
 
 
@@ -160,7 +160,7 @@ class ModelTicketsTest(unittest.TestCase):
                 raise OSError('Interrupted after staging the original')
             atomic_json(path, data)
 
-        with patch('src.res.model.workflow.model_management.server_operations.atomic_json', side_effect=interrupt):
+        with patch('src.ops.model_management.server_operations.atomic_json', side_effect=interrupt):
             service_tick(self.publisher, self.context)
         staged = self.model.with_name('.ticket-' + request['payload']['id'])
         self.assertFalse(self.model.exists())
@@ -226,13 +226,13 @@ class ModelTicketsTest(unittest.TestCase):
                 raise OSError('Shared volume is full')
             atomic_json(path, data)
 
-        with patch('src.res.model.workflow.model_management.tickets.atomic_json', side_effect=no_space):
+        with patch('src.ops.model_management.tickets.atomic_json', side_effect=no_space):
             service_tick(self.publisher, self.context)
         for request in requests:
             receipt = self.server.receive(peer, request)
             self.assertEqual((receipt or {})['payload']['status'], 'succeeded')
         self.assertFalse(receipts.exists())
-        with patch('src.res.model.workflow.model_management.tickets.apply_ticket') as execute:
+        with patch('src.ops.model_management.tickets.apply_ticket') as execute:
             service_tick(self.publisher, self.context)
             self.deliver_receipts()
             execute.assert_not_called()
@@ -365,8 +365,8 @@ class ModelTicketsTest(unittest.TestCase):
 
 
     def test_retirement_requires_proof_and_irreversibly_replaces_all_packages(self):
-        from src.res.model.workflow.model_management import policy
-        from src.res.model.workflow.model_management.build_archive import restore_build
+        from src.ops.model_management import policy
+        from src.ops.model_management.build_archive import restore_build
 
         with self.assertRaises(ValueError):
             self.store.create(self.row(self.build), 'archive', '', False)
@@ -395,7 +395,7 @@ class ModelTicketsTest(unittest.TestCase):
         self.assertTrue(policy.purge_after('2026-12-01T00:00:00+00:00').day == 8)
         record = self.server.state / 'builds' / (self.build['fingerprint'] + '.json')
         atomic_json(record, json.loads(record.read_text()) | {'retired_at': '2000-01-01T00:00:00+00:00'})
-        with patch('src.res.model.workflow.model_management.receiver.delete_received', side_effect=BlockingIOError):
+        with patch('src.ops.model_management.receiver.delete_received', side_effect=BlockingIOError):
             self.assertEqual(self.send('purge', 'cleanup')['status'], 'queued')
         self.assertFalse(package.exists())
         self.assertTrue(list(archived_builds(self.receiver)))
@@ -421,7 +421,7 @@ class ModelTicketsTest(unittest.TestCase):
         self.assertTrue(self.row(self.build)['retired_at'])
 
     def test_migrate_archived_copy_hidden(self):
-        from src.res.model.workflow.model_management.receiver import migrate_copies
+        from src.ops.model_management.receiver import migrate_copies
 
         context = self.context_for(self.receiver)
         context.state.mkdir(parents=True, exist_ok=True)
@@ -436,15 +436,15 @@ class ModelTicketsTest(unittest.TestCase):
         self.assertEqual(migrated['path'], row['path'])
 
     def test_migration_resumes_after_last_copy_moved_before_index_update(self):
-        from src.res.model.workflow.model_management import MOVE_JOURNAL, operation_history
-        from src.res.model.workflow.model_management.receiver import migrate_copies
+        from src.ops.model_management import MOVE_JOURNAL, operation_history
+        from src.ops.model_management.receiver import migrate_copies
 
         context = self.context_for(self.receiver)
         context.state.mkdir(parents=True, exist_ok=True)
         row = self.row(self.build)
         plan, = manage(context, 'archive', [{'id': row['id']}])
         manage(context, 'archive', [plan], apply=True)
-        with patch('src.res.model.workflow.model_management.operations.update_state', side_effect=OSError):
+        with patch('src.ops.model_management.operations.update_state', side_effect=OSError):
             migrate_copies(context)
         self.assertTrue((context.state / MOVE_JOURNAL).is_file())
         self.assertTrue(Path(row['path']).is_dir())
@@ -455,14 +455,14 @@ class ModelTicketsTest(unittest.TestCase):
         self.assertEqual(len(operation_history(context)[-1]['changes']), 1)
 
     def test_migration_leaves_interrupted_manual_move_for_its_owner(self):
-        from src.res.model.workflow.model_management import MOVE_JOURNAL
-        from src.res.model.workflow.model_management.receiver import migrate_copies
+        from src.ops.model_management import MOVE_JOURNAL
+        from src.ops.model_management.receiver import migrate_copies
 
         context = self.context_for(self.receiver)
         context.state.mkdir(parents=True, exist_ok=True)
         row = self.row(self.build)
         plan, = manage(context, 'archive', [{'id': row['id']}])
-        with patch('src.res.model.workflow.model_management.operations.update_state', side_effect=OSError):
+        with patch('src.ops.model_management.operations.update_state', side_effect=OSError):
             manage(context, 'archive', [plan], apply=True)
         pending = context.state / MOVE_JOURNAL
         original = pending.read_bytes()
@@ -476,7 +476,7 @@ class ModelTicketsTest(unittest.TestCase):
         peer = TicketPeer(self.publisher)
         envelope = self.queue(self.build)
         self.server.receive(peer, envelope)
-        with patch('src.res.model.workflow.model_management.server_operations.pack_build', side_effect=OSError):
+        with patch('src.ops.model_management.server_operations.pack_build', side_effect=OSError):
             service_tick(self.publisher, self.context)
         self.assertIsNone(self.server.receive(peer, envelope))
         (self.worklists / 'training.yaml').write_text('fit: [ticket-st]\n')
@@ -491,7 +491,7 @@ class ModelTicketsTest(unittest.TestCase):
 
     def test_service_uses_monitor_lock_and_experiment_discovery(self):
         from src.proj import PATH
-        from src.res.model.workflow.model_management import ticket_service
+        from src.ops.model_management import ticket_service
 
         state = self.root / 'local' / 'learndl_monitor'
         config = self.receiver
@@ -522,7 +522,7 @@ class ModelTicketsTest(unittest.TestCase):
 
     def test_dependency_blocks_archive_and_retirement(self):
         entry = dict(name='child', build='b' * 32, unreadable=False, references=[['build', self.build['fingerprint'], 'hidden']])
-        with patch('src.res.model.workflow.model_management.policy._dependencies', return_value={'child': entry}):
+        with patch('src.ops.model_management.policy._dependencies', return_value={'child': entry}):
             self.assertEqual(self.send('archive')['status'], 'rejected')
             self.assertEqual(self.send('retire', 'invalid')['status'], 'rejected')
             self.assertEqual(self.send('pause')['status'], 'succeeded')

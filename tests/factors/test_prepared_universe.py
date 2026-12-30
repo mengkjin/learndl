@@ -5,20 +5,23 @@ from pathlib import Path
 from unittest.mock import patch
 import pandas as pd
 from src.res.universe.prepared_universe import PreparedUniverse
-from src.res.universe.universe import Universe
+from src.res.portfolio.universe import Universe
+from src.res.universe import UniverseMembers
 
 
 class PreparedUniverseTest(unittest.TestCase):
     def test_equal_weights_are_independent_of_requested_dates(self):
         rows = pd.DataFrame({'date': [1, 1, 1, 2, 3], 'secid': [1, 2, 3, 2, 3],
                              'st': [False, True, False, False, True]})
-        combined = Universe._combine_caches_with_exclusion([rows], 'st')
-        separate = pd.concat([Universe._combine_caches_with_exclusion([day], 'st')
-                              for _, day in rows.groupby('date')])
-        pd.testing.assert_frame_equal(combined.reset_index(drop=True), separate.reset_index(drop=True))
-        self.assertEqual(combined.weight.tolist(), [.5, .5, 1.])
-        self.assertEqual(Universe._combine_caches_with_exclusion([rows], '').groupby('date').weight.sum().tolist(),
-                         [1., 1., 1.])
+        with patch.object(UniverseMembers, 'get_universe_df', side_effect=lambda d, **kwargs: rows[rows.date == d]):
+            source = Universe('all')
+            combined = source.get([1, 2, 3], 'st', write_cache=False).to_dataframe()
+            separate = pd.concat([source.get(day, 'st', write_cache=False).to_dataframe()
+                                  for day in (1, 2, 3)], ignore_index=True)
+            pd.testing.assert_frame_equal(combined, separate)
+            self.assertEqual(combined.weight.tolist(), [.5, .5, 1.])
+            full = source.get([1, 2, 3], '', write_cache=False).to_dataframe()
+            self.assertEqual(full.groupby('date').weight.sum().tolist(), [1., 1., 1.])
 
     @patch.object(
         PreparedUniverse,
@@ -136,7 +139,8 @@ class PreparedUniverseTest(unittest.TestCase):
                 files = {}
                 after = store.dependencies(dates, file_fingerprints=files)
                 late = path("crawler", "announcement_sse", 20240101)
-                self.assertEqual(files[str(late)], store.fingerprint(late)[1:])
+                stat = late.stat()
+                self.assertEqual(files[str(late)], [stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns])
                 self.assertEqual(files[str(path("information", "description"))], [None])
                 self.assertEqual(store.dependencies(dates), after)
                 self.assertNotEqual(before["20240102"], after["20240102"])
@@ -182,13 +186,15 @@ class CallbackUniverseReuseTest(unittest.TestCase):
             test_figures={},
         )
         with (
-            patch("src.res.universe.universe.Universe") as universe,
+            tempfile.TemporaryDirectory() as tmp,
+            patch("src.res.portfolio.construction.annual_inputs._root", return_value=Path(tmp)),
+            patch.object(Universe, "get") as get_universe,
             patch("src.res.factor.api.FactorTestAPI.run_test") as run,
         ):
             run.return_value.get_rslts.return_value = {}
             run.return_value.get_figs.return_value = {}
             DetailedAlphaAnalysis.fmp_test(cast(DetailedAlphaAnalysis, cb))
-            universe.return_value.get.assert_called_once_with(factor.date, write_cache=False)
+            get_universe.assert_called_once_with(factor.date, write_cache=False)
             self.assertEqual(run.call_count, 4)
             supplied = [
                 call.kwargs["universe_portfolio"] for call in run.call_args_list
@@ -219,7 +225,7 @@ class CallbackUniverseReuseTest(unittest.TestCase):
             with (
                 patch.object(module, "PortfolioGroupBuilder") as builder,
                 patch("src.res.portfolio.construction.generator_array.run_generator"),
-                patch("src.res.universe.universe.Universe") as universe,
+                patch.object(Universe, "__init__", return_value=None) as universe,
             ):
                 cls.generate(task, factor)
                 self.assertIs(builder.call_args.args[2][0], portfolio)
@@ -254,7 +260,7 @@ class CallbackUniverseReuseTest(unittest.TestCase):
                     side_effect=lambda ds: {str(d): deps[str(d)] for d in ds},
                 ),
                 patch.object(
-                    Universe, "get_universe_df", autospec=True, side_effect=rebuild
+                    UniverseMembers, "get_universe_df", autospec=True, side_effect=rebuild
                 ) as build,
                 patch("src.data.DATAVENDOR.INFO.clear_all"),
                 patch("src.data.DATAVENDOR.TRADE.clear_all"),

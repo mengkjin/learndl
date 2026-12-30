@@ -1,31 +1,19 @@
-"""Validate worklist entries and inspect their immutable schedule and request identifiers."""
+"""Validate training entries and decide whether a saved schedule revision is complete."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-import hashlib
-import json
-from pathlib import Path
 import re
 from typing import Any
 
-from src.proj import PATH
 from src.proj.env.schedules import schedule_stem
 
 __all__ = ['WorklistSpec']
 
 
 class WorklistSpec:
-    def __init__(self, schedule_name: str):
-        self.root = PATH.lc_machine / 'schedule_worklist'
-        self.reference = schedule_name
-        schedule_name = schedule_stem(schedule_name)
-        key = hashlib.sha256(schedule_name.encode()).hexdigest()
-        self.path = self.root / f'{key}.json'
-        self.schedule_name = schedule_name
-
     @staticmethod
-    def _options(value: Mapping) -> dict[str, Any]:
-        from src.res.model.lifecycle.manager import ModelLifecycle
+    def entry_options(value: Mapping) -> dict[str, Any]:
+        from src.res.model.config.training_options import training_options
         options = {key: value[key] for key in ('resume', 'force', 'short_test', 'start', 'end', 'stage') if key in value}
         for key in ('resume', 'force', 'short_test'):
             if key in options and type(options[key]) is not bool:
@@ -43,7 +31,7 @@ class WorklistSpec:
                     raise ValueError(f'Invalid worklist {key}: {options[key]}') from exc
         if 'mode' in value and value['mode'] not in ('auto', 'quick', 'sparse', 'full'):
             raise ValueError('worklist mode must be auto, quick, sparse or full')
-        lifecycle = ModelLifecycle.training_options(options=value.get('lifecycle'))
+        lifecycle = training_options(options=value.get('lifecycle'))
         if 'mode' in value:
             if 'mode' in lifecycle and lifecycle['mode'] != value['mode']:
                 raise ValueError('Conflicting worklist mode and lifecycle.mode')
@@ -81,7 +69,7 @@ class WorklistSpec:
             return {name: source['options'] for name, source in worklist['_sources'].items()}
         if not isinstance(worklist, Mapping) or not isinstance(worklist.get('fit'), list):
             raise ValueError('worklist.fit must be a list of schedule names or mappings')
-        defaults: dict[str, Any] = {'resume': False, 'force': False} | cls._options(worklist)
+        defaults: dict[str, Any] = {'resume': False, 'force': False} | cls.entry_options(worklist)
         entries: dict[str, dict[str, Any]] = {}
         allowed = {'name', 'resume', 'force', 'short_test', 'start', 'end', 'stage', 'mode', 'lifecycle',
                    'resume_build', 'after', 'after_maintenance'}
@@ -92,7 +80,7 @@ class WorklistSpec:
                 unknown = set(item) - allowed
                 if unknown:
                     raise ValueError(f'Unknown worklist entry options: {sorted(unknown)}')
-                name, local = item.get('name'), cls._options(item)
+                name, local = item.get('name'), cls.entry_options(item)
             else:
                 raise ValueError('Each worklist entry must be a schedule string or mapping')
             if not isinstance(name, str) or not name.strip() or name != name.strip():
@@ -112,25 +100,6 @@ class WorklistSpec:
             entries[name] = resolved
         return entries
 
-    def read(self):
-        return json.loads(self.path.read_text()) if self.path.exists() else None
-
-    @property
-    def request_path(self) -> Path:
-        return self.root / 'requests' / self.path.name
-
-    def remote_request_ended(self, marker: dict) -> bool:
-        from src.ops.remote_operations.protocol import identifier
-
-        identity = identifier(marker['id'])
-        outcome = self.root / 'remote_outcomes' / f'{identity}.json'
-        if outcome.is_file() and json.loads(outcome.read_text()).get('status') in ('success', 'stopped'):
-            return True
-        # Also handle older worklists and an interrupted outcome publication.
-        state = self.read() or {}
-        completed = state.get('revisions', {}).get('training_request', {})
-        return state.get('status') in ('success', 'stopped') and completed.get('id') == identity
-
     @staticmethod
     def rerun_mark(worklist: dict | None) -> str:
         """Symbolic token for mail; missing or null is displayed as ``none``."""
@@ -140,3 +109,24 @@ class WorklistSpec:
         if isinstance(value, (dict, list)):
             raise ValueError('worklist rerun_mark must be a YAML scalar')
         return str(value)
+
+    @classmethod
+    def declared_options(cls, worklist: Mapping, name: str) -> dict[str, Any]:
+        """Resolve declared options without applying a pending remote override."""
+        if name and '_sources' in worklist:
+            name = schedule_stem(name)
+        return cls.entries(worklist).get(name, {'resume': False, 'force': False} | cls.entry_options(worklist))
+
+    @staticmethod
+    def decision(previous, revisions, *, force: bool, resume: bool):
+        """Return run/skip reason and effective resume; no time-based policy."""
+        if (previous and previous.get('status') == 'stopped'
+                and previous.get('revisions') == revisions and 'remote' in revisions.get('training_request', {})):
+            return 'completed', resume
+        if force:
+            return 'forced', resume
+        if not previous or previous['status'] != 'success':
+            return 'no successful completion', resume
+        if previous['revisions'] != revisions:
+            return 'worklist or schedule changed', resume
+        return 'completed', resume

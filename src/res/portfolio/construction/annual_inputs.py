@@ -25,7 +25,9 @@ from src.data import DATAVENDOR
 from src.proj import CALENDAR, DB, Load, Logger, PATH
 from src.proj.db.io.dataframe import dfIOHandler
 from src.res.portfolio.construction.market_inputs import CURRENT, Quote
-from src.res.universe import Universe, UniverseExclusions
+from src.res.portfolio.portfolio import Portfolio
+from src.res.portfolio.universe import Universe
+from src.res.universe import UniverseExclusions, UniverseMembers
 
 SCHEMA = 1
 FIRST_DATE = 20170103
@@ -287,7 +289,8 @@ class AnnualPortfolioInputs:
 
     def universe(self, dates: Iterable[int], source: Universe):
         dates = sorted(set(map(int, dates)))
-        if source.prepared_mode != 'off':
+        # Annual caches contain top-1000 only. Other pools must resolve their own constituents.
+        if source.prepared_mode != 'off' or source.name != 'top-1000':
             return source.get(dates, write_cache=False).rename('univ')
         required = ['st', 'lowprice', 'bse', 'loser', 'warnst']
         frames = []
@@ -298,9 +301,7 @@ class AnnualPortfolioInputs:
                 missing.append(date)
             else:
                 frames.append(day)
-        from src.res.portfolio import Portfolio
-
-        cached = Portfolio.from_dataframe(source._combine_caches_with_exclusion(frames), name='univ')
+        cached = Portfolio.from_dataframe(UniverseMembers.select_members(frames), name='univ')
         if missing:
             fallback = source.get(missing, write_cache=False).rename('univ')
             for port in fallback.ports.values():

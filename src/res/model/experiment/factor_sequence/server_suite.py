@@ -9,8 +9,6 @@ __all__ = [
     'execute',
     'aggregate',
     'run_suite',
-    'report_package',
-    'send_result',
 ]
 from pathlib import Path
 from datetime import datetime, timezone
@@ -21,9 +19,8 @@ import subprocess
 import sys
 import time
 import traceback
-import zipfile
 import pandas as pd
-from src.ops.scheduling.config import resolve_entrypoint
+from src.res.model.bindings import factories
 from src.data.preprocess.factor_sequence.bundle import write_json, load, file_digest
 from src.res.model.experiment.factor_sequence.pipeline import available_splits
 from src.data.preprocess.factor_sequence.schema import BuildConfig
@@ -149,7 +146,7 @@ def run_suite(root, results_root, run_id, data_config, test_start=20170101, test
         report['code']={str(p.relative_to(root)):file_digest(p) for directory in (
             'src/data/preprocess/factor_sequence','src/res/algo/nn/model/factor_sequence')
             for p in (root/directory).glob('*.py')}
-        for p in [resolve_entrypoint('factor_sequence_verify', root),
+        for p in [factories.experiments().verification_script(root),
                   *sorted((root/'configs/algo/nn').glob('factorseq_*.yaml'))]:
             report['code'][str(p.relative_to(root))]=file_digest(p)
         stage('offline',lambda:execute([sys.executable,'-m','unittest','discover','-s','tests',
@@ -243,80 +240,6 @@ def run_suite(root, results_root, run_id, data_config, test_start=20170101, test
         report['training_mail_failed']=sum(s['status']=='failed' for s in mail_states)
         report['finished_at']=datetime.now(timezone.utc).isoformat()
         write_json(folder/'suite.json',report)
-        from src.ops.artifact_exchange.research import publish_analysis
-        publish_analysis(folder, 'factor_sequence', report['status'])
+        factories.experiments().publish_suite(folder, report['status'])
         Logger.stdout(f'[factor-sequence] results: {folder}',flush=True)
     return folder,report
-
-
-def report_package(folder):
-    """Portable summaries and diagnostics; large checkpoints/stock predictions stay on server."""
-    folder=Path(folder)
-    report=json.loads((folder/'suite.json').read_text())
-    target=folder/'result_report.zip'
-    with zipfile.ZipFile(target,'x',compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in folder.iterdir():
-            if path.is_file() and path.suffix in ('.json','.log','.csv'):
-                archive.write(path,path.name)
-        for index,child in enumerate(report['fold_directories']):
-            child=Path(child)
-            for name in ('smoke.json','compare.json','training/runs.json','training/model_cards.json',
-                         'training/split.json','training/comparison.json'):
-                path=child/name
-                if path.exists():
-                    archive.write(path,f'fold_{index:03d}/{name}')
-        for path in (folder/'models').glob('*/*'):
-            if path.name in {'run.json','schedule.yaml'}:
-                archive.write(path,str(path.relative_to(folder)))
-        dataset=report.get('dataset')
-        if dataset:
-            for name in ('audit.json','coverage.csv','manifest.json'):
-                path=Path(dataset)/name
-                if path.exists():
-                    archive.write(path,f'dataset/{name}')
-    return target
-
-
-def send_result(folder, recipient=None, *, _transfers=None):
-    from src.proj import Logger
-    from src.proj import MACHINE
-    from src.proj.util.web.task_mail import TaskResultMail, retry_delivery
-    folder=Path(folder)
-    report=json.loads((folder/'suite.json').read_text())
-    from src.ops.artifact_exchange.research import publish_analysis, delivered, notice
-    transfers = publish_analysis(folder, 'factor_sequence', report['status']) if _transfers is None else _transfers
-    from src.ops.artifact_exchange.research import defer_mail
-    queued = defer_mail(lambda: send_result(folder, recipient, _transfers=transfers))
-    if queued is not None:
-        write_json(folder/'mail_status.json', queued)
-        return queued
-    if not MACHINE.emailable:
-        state={'status':'skipped','reason':'Email is disabled on this machine'}
-        write_json(folder/'mail_status.json',state)
-        Logger.stdout('[factor-sequence] mail skipped: machine email disabled',flush=True)
-        return state
-    try:
-        if (folder/'mail/delivery.json').exists():
-            ok=retry_delivery(folder/'mail')
-            state={'status':'sent' if ok else 'failed','receipt':str(folder/'mail/delivery.json')}
-            write_json(folder/'mail_status.json',state)
-            return state
-        package=folder/'result_report.zip'
-        if not package.exists():
-            package=report_package(folder)
-        failed=next((item['name'] for item in report['stages'] if item['status']=='failed'),None)
-        body=(f"Factor-sequence verification: {report['status']}\n"
-              f"Run: {report['run_id']}\nRequested OOS start: {report['test_start']}\n"
-              f"OOS end: {report.get('actual_test_end',report.get('latest_mature_label','unresolved'))}\n"
-              f"History start: {report.get('history_start','unresolved')}\n"
-              f"Data version: {report.get('data_version','not built')}\n"
-              f"Failed stage: {failed or 'none'}\nResults: {folder}\n"
-              f"{report['interpretation']}\nAttached: summaries, actual configs and diagnostics. "
-              "Checkpoints and stock-level predictions remain on the server.\n")
-        ok=TaskResultMail(folder/'mail')(f"Factor sequence [{report['status']}] {report['run_id']}",
-            body + notice(transfers),recipient=recipient,attachments=(list(folder.glob('*.log')) if delivered(transfers) else [folder/'suite.json',package]))
-        state={'status':'sent' if ok else 'failed','receipt':str(folder/'mail/delivery.json')}
-    except Exception:
-        state={'status':'failed','error':traceback.format_exc()}
-    write_json(folder/'mail_status.json',state)
-    return state

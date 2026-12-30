@@ -11,7 +11,7 @@ import time
 from unittest import TestCase
 from unittest.mock import patch
 
-from src.ops.scheduling import idle_worklist, runtime, training_maintenance, training_scheduler as scheduler
+from src.ops.scheduling import idle_worklist, runtime, training_maintenance, training_resume, training_scheduler as scheduler
 from src.shared.file_ops import atomic_json
 
 
@@ -165,7 +165,7 @@ class SchedulerTest(TestCase):
     def test_paused_promotion_keeps_candidate_on_rollback_and_respects_cancellation(self):
         from src.ops.scheduling import model_lifecycle
         from src.res.model.lifecycle import lifecycle_promotion
-        from src.res.model.workflow.worklist_state import AutomaticDeferred
+        from src.ops.scheduling.worklist_state import AutomaticDeferred
 
         scheduler.status('unified')
         checkpoint = self.root / 'candidate'
@@ -186,12 +186,12 @@ class SchedulerTest(TestCase):
         self.assertEqual(waiting['training_requested_at'], 10)
         with (patch.object(lifecycle_promotion, 'still_requested', return_value=True),
               patch.object(model_lifecycle, 'execute', return_value=0) as resume):
-            self.assertEqual(training_maintenance.execute(waiting), 0)
+            self.assertEqual(training_resume.execute(waiting), 0)
         self.assertEqual(resume.call_args.args[0]['promotion_request'], request)
         self.assertEqual(resume.call_args.kwargs['expected_candidate'], checkpoint)
 
         with patch.object(lifecycle_promotion, 'still_requested', return_value=False):
             with self.assertRaises(AutomaticDeferred):
-                training_maintenance.execute(waiting)
+                training_resume.execute(waiting)
         training_maintenance.cancel(store, ticket['id'])
         self.assertIsNone(training_maintenance.candidate(store))

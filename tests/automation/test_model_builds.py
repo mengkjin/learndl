@@ -183,7 +183,7 @@ class ModelBuildTest(unittest.TestCase):
                              {resumed + '.html', 'train.md', 'test.md'})
 
     def test_model_preview_moves_only_selected_build_and_routes_new_deliveries(self):
-        from src.res.model.workflow.model_management import inventory, manage
+        from src.ops.model_management import inventory, manage
         from src.proj import PATH
 
         self.enterContext(patch.object(PATH, 'lc_machine', self.root / 'machine'))
@@ -271,7 +271,7 @@ class ModelBuildTest(unittest.TestCase):
         })
 
     def test_manage_local_empty_directory_and_restore_with_number_conflict(self):
-        from src.res.model.workflow.model_management import inventory, manage
+        from src.ops.model_management import inventory, manage
         from src.proj import PATH
 
         base = self.root / 'models'
@@ -311,7 +311,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertFalse((library.state / 'model_move.json').exists())
         moved = apply('archive', planned)
         self.assertEqual(moved.parent, archive)
-        from src.res.model.workflow.model_management import undo_latest
+        from src.ops.model_management import undo_latest
         context = library.management_context()
         self.assertTrue(undo_latest(context)['ok'])
 
@@ -320,7 +320,7 @@ class ModelBuildTest(unittest.TestCase):
                 raise OSError('interrupted history update')
             atomic_json(path, value)
 
-        with patch('src.res.model.workflow.model_management.operations.atomic_json', side_effect=fail_history):
+        with patch('src.ops.model_management.operations.atomic_json', side_effect=fail_history):
             with self.assertRaisesRegex(OSError, 'interrupted history'):
                 undo_latest(context, apply=True)
         self.assertTrue(undo_latest(context)['ok'])
@@ -341,7 +341,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertTrue(self.base.is_dir())
 
         from src.api.cli.files import _manage_model_paths
-        from src.res.model.workflow.model_management import operation_history
+        from src.ops.model_management import operation_history
         with patch('src.api.learndl_monitor.artifact_library.Library', return_value=library), \
                 patch('builtins.input', return_value='y'), patch('src.api.cli.files.Logger.stdout_pairs'):
             _manage_model_paths([renamed], 'rename', 'via_cli')
@@ -381,7 +381,7 @@ class ModelBuildTest(unittest.TestCase):
             self.assertIn('read-only', library.manage('delete', [row['id']])[0]['error'])
 
     def test_archived_legacy_build_adoption_keeps_location_and_hidden_state(self):
-        from src.res.model.workflow.model_management import inventory, manage
+        from src.ops.model_management import inventory, manage
         from src.proj import PATH
 
         self.enterContext(patch.object(PATH, 'lc_machine', self.root / 'machine'))
@@ -397,7 +397,7 @@ class ModelBuildTest(unittest.TestCase):
         selection = {'id': entry['id']}
         manage(library.management_context(), 'hide', [selection | {'target': entry['path']}], apply=True)
         planned, = manage(library.management_context(), 'archive', [selection])
-        with patch('src.res.model.workflow.model_management.operations.update_state', side_effect=OSError('interrupted')):
+        with patch('src.ops.model_management.operations.update_state', side_effect=OSError('interrupted')):
             outcome, = manage(library.management_context(), 'archive', [planned], apply=True)
             self.assertEqual(outcome['error'], 'interrupted')
         self.assertEqual(manage(library.management_context(), 'recover', [], apply=True), [{'ok': True}])
@@ -414,7 +414,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertTrue(next(iter(inventory(library.management_context()).values()))['hidden'])
 
     def test_history_undo_retains_updates_and_restores_visibility(self):
-        from src.res.model.workflow.model_management import inventory, manage, operation_history, undo_latest
+        from src.ops.model_management import inventory, manage, operation_history, undo_latest
         from src.proj import PATH
         self.enterContext(patch.object(PATH, 'lc_machine', self.root / 'machine'))
         self.enterContext(patch('src.res.model.core.model_path.source_models', return_value=[]))

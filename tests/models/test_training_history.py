@@ -14,10 +14,11 @@ from unittest.mock import Mock, patch
 import psutil
 import torch
 
-from src.res.model.workflow.execution import ScheduleWorklist
-from src.res.model.workflow.worklist_state import WorklistState
+from src.ops.scheduling.worklist_execution import ScheduleWorklist
+from src.ops.scheduling.worklist_state import WorklistState
 from src.proj import PATH
 from src.res.model.lifecycle import training_history as history
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
 from src.res.model.lifecycle.resume_validation import validate_resume
@@ -104,12 +105,12 @@ class WorklistTest(unittest.TestCase):
         self.folder.mkdir()
         self.enterContext(patch.object(PATH, 'lc_machine', self.root))
         self.enterContext(patch.object(PATH, 'sched_worklists', self.worklist.parent))
-        self.enterContext(patch('src.res.model.workflow.worklists.git_time', return_value=1))
+        self.enterContext(patch('src.ops.scheduling.worklists.git_time', return_value=1))
         self.enterContext(patch.object(history, 'git', return_value=None))
         self.enterContext(patch('src.res.model.config.config.ScheduleConfig.find_path', return_value=self.schedule))
         self.enterContext(patch('src.res.model.config.config.ScheduleConfig.check_name_exist', return_value=True))
-        self.enterContext(patch('src.res.model.workflow.execution.MACHINE', SimpleNamespace(platform_server=True)))
-        self.enterContext(patch('src.res.model.workflow.execution.as_script_main', side_effect=lambda *_: nullcontext()))
+        self.enterContext(patch('src.ops.scheduling.worklist_execution.MACHINE', SimpleNamespace(platform_server=True)))
+        self.enterContext(patch('src.ops.scheduling.worklist_execution.as_script_main', side_effect=lambda *_: nullcontext()))
         self.enterContext(patch.object(history.Save, 'async_wait_all'))
         self.main = Mock(side_effect=self.train)
         self.enterContext(patch.object(ScheduleWorklist, '_load_schedule_main', return_value=self.main))
@@ -162,8 +163,8 @@ class WorklistTest(unittest.TestCase):
         self.assertNotIn('base_path', self.main.call_args.kwargs)
 
     def test_automatic_runs_one_schedule_and_force_only_once(self):
-        from src.res.model.workflow.worklist_state import AutomaticDeferred
-        from src.ops.scheduling.idle_worklist import version
+        from src.ops.scheduling.worklist_state import AutomaticDeferred
+        from src.ops.scheduling.worklists import version
         self.worklist.write_text('fit: [example, second]\nresume: false\nforce: true\n')
         expected = version(self.state.revisions('example'))
         automatic = ScheduleWorklist(automatic=True, only_schedule='example', expected_version=expected)
@@ -194,7 +195,7 @@ class WorklistTest(unittest.TestCase):
     def test_recovery_requests_resume_without_binding_parent_directory(self):
         import os
         from src.ops.scheduling import runtime, recovery
-        from src.ops.scheduling.idle_worklist import version
+        from src.ops.scheduling.worklists import version
         self.worklist.write_text('fit: [example]\nresume: false\nforce: true\n')
         expected = version(self.state.revisions('example'))
         with patch.object(runtime, 'runtime_dir', return_value=self.root / 'runtime'):
@@ -363,22 +364,22 @@ class ResumeValidationTest(unittest.TestCase):
              patch.object(PATH, 'sched_shared', schedule_roots[1]), \
              patch.object(PATH, 'sched_linear', schedule_roots[2]), \
              patch.object(ModelPath, 'log_operation'):
-            config = ModelConfig(schedule_name=schedule_name, stage=1, resume=0,
-                                 selection=0, short_test=False, vb_level='never').start_model()
+            config = start_model(ModelConfig(schedule_name=schedule_name, stage=1, resume=0,
+                                             selection=0, short_test=False, vb_level='never'))
             original = config.base_path.base
             # An interrupted run with configs but no checkpoints must keep its folder.
-            fresh = ModelConfig(schedule_name=schedule_name, stage=1, resume=0,
-                                selection=0, short_test=False, vb_level='never').start_model()
+            fresh = start_model(ModelConfig(schedule_name=schedule_name, stage=1, resume=0,
+                                            selection=0, short_test=False, vb_level='never'))
             self.assertNotEqual(fresh.base_path.base, original)
             self.assertTrue(original.is_dir())
             with self.assertRaisesRegex(FileNotFoundError, 'no saved models'):
-                ModelConfig(original, schedule_name=schedule_name, stage=1, resume=1,
-                            selection=0, short_test=False, vb_level='never').start_model()
+                start_model(ModelConfig(original, schedule_name=schedule_name, stage=1, resume=1,
+                                        selection=0, short_test=False, vb_level='never'))
             artifact = original / 'archive/0/20240101/best/state_dict.pt'
             artifact.parent.mkdir(parents=True)
             torch.save({'weight': torch.ones(1)}, artifact)
-            resumed = ModelConfig(original, schedule_name=schedule_name, stage=1, resume=1,
-                                  selection=0, short_test=False, vb_level='never').start_model()
+            resumed = start_model(ModelConfig(original, schedule_name=schedule_name, stage=1, resume=1,
+                                              selection=0, short_test=False, vb_level='never'))
             self.assertEqual(resumed.base_path.base, original)
             with history.collect_training_runs() as runs, patch.object(PATH, 'lc_machine', self.root), \
                  patch.object(history, 'git', return_value=None), patch.object(history.Save, 'async_wait_all'):

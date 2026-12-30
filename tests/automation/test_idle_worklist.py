@@ -21,7 +21,8 @@ from unittest.mock import Mock, patch
 
 import portalocker
 
-from src.res.model.workflow.worklist_state import WorklistState
+from src.ops.scheduling.worklists import version
+from src.ops.scheduling.worklist_state import WorklistState
 from src.ops.scheduling import idle_worklist as idle
 from src.ops.scheduling import runtime
 from src.ops.scheduling.config import load_config
@@ -53,7 +54,7 @@ class IdleTest(unittest.TestCase):
         self.worklist.parent.mkdir()
         self.worklist.write_text('fit: [first, second]\nresume: true\nforce: true\n')
         self.enterContext(patch.object(PATH, 'sched_worklists', self.worklist.parent))
-        self.enterContext(patch('src.res.model.workflow.worklists.git_time', return_value=1))
+        self.enterContext(patch('src.ops.scheduling.worklists.git_time', return_value=1))
         self.schedule = self.root / 'schedule.yaml'
         self.schedule.write_text('model.module: gru\n')
         self.enterContext(patch.object(ScheduleConfig, 'find_path', return_value=self.schedule))
@@ -300,7 +301,7 @@ class IdleTest(unittest.TestCase):
         original = self.worklist.read_bytes()
         self.save_success('first')
         self.store.put(dict(id='failed', owner=idle.OWNER, task='second', phase='error',
-                            version=idle.version(WorklistState.revisions('second')), returncode=1))
+                            version=version(WorklistState.revisions('second')), returncode=1))
         self.assertIsNone(idle.candidate(self.store))
         generation = idle.reset_worklist(self.store)
         self.assertEqual(self.worklist.read_bytes(), original)
@@ -359,7 +360,7 @@ class IdleTest(unittest.TestCase):
         self.save_success('second')
         # A failure under the old data/config revision must not suppress repair training.
         self.store.put(dict(id='old-failure', owner=idle.OWNER, task='second', phase='error',
-                            version=idle.version(WorklistState.revisions('second')), returncode=1))
+                            version=version(WorklistState.revisions('second')), returncode=1))
         state = WorklistState('second')
         state.request_training('repair-001')
         requested = WorklistState.revisions('second')

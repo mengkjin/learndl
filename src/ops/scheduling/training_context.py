@@ -8,6 +8,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Literal, TYPE_CHECKING
 
+from src.shared.model_update_activity import AutomaticUpdateWaiting
 from src.proj import MACHINE, Proj
 from src.proj.util.script.result import ScriptResult, TrainingCudaUnavailable
 from src.res.model.core.model_path import ModelPath
@@ -85,9 +86,10 @@ class ManagedTrainingContext(TrainingOperations):
             Proj.exit_files.ban('detailed_alpha_data' , 'detailed_alpha_plot')
             from src.res.model.lifecycle.manager import ModelLifecycle
             from src.proj.util.script.fit_lock import FitLock
-            from src.res.model.workflow.model_update import ModelUpdate, advance_model_update, scan_model_updates
+            from src.res.model.workflow.model_update import ModelUpdate, scan_model_updates
+            from .model_update_work import advance_model_update
             from src.ops.scheduling.model_update_health import (
-                AutomaticUpdateWaiting, check_admission, failed_upstream, inspect_health, ordered_models, production_update, read_health,
+                check_admission, failed_upstream, inspect_health, ordered_models, production_update, read_health,
                 verify_scheduled_build,
             )
 
@@ -256,7 +258,7 @@ class ManagedTrainingContext(TrainingOperations):
         """
 
         from src.ops.scheduling.model_update_health import (
-            AutomaticUpdateWaiting, check_admission, failed_upstream, inspect_health, ordered_models, production_update,
+            check_admission, failed_upstream, inspect_health, ordered_models, production_update,
             verify_scheduled_build,
         )
 

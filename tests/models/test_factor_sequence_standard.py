@@ -28,7 +28,7 @@ from src.res.algo.api import AlgoModule
 from src.res.model.config.config import ModelConfig
 from src.res.model.data.data_module import DataModule
 from src.res.model.data.module_data import ModuleData
-from src.res.model.workflow.worklist_state import WorklistState
+from src.ops.scheduling.worklist_state import WorklistState
 
 
 class StandardInputs(unittest.TestCase):
@@ -156,8 +156,8 @@ class StandardSchedules(unittest.TestCase):
     def test_archived_fit_only_resumes_its_own_paused_worklist(self):
         from src.ops.scheduling.training_maintenance import configure_resume
         from src.res.model.lifecycle import training_history
-        from src.res.model.workflow.execution import ScheduleWorklist
-        from src.res.model.workflow.worklist_state import AutomaticDeferred
+        from src.ops.scheduling.worklist_execution import ScheduleWorklist
+        from src.ops.scheduling.worklist_state import AutomaticDeferred
         from unittest.mock import Mock
 
         name = 'factorseq_v3_temporal'

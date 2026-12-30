@@ -19,6 +19,7 @@ import pandas as pd
 
 from src.data import DATAVENDOR
 from src.proj import DB, Const
+from src.shared.file_ops import file_stat_fingerprint
 
 
 def default_contract():
@@ -28,12 +29,11 @@ def default_contract():
 
 
 def fingerprints(dates):
-    from src.res.universe import PreparedUniverse
     paths = {DB.path('information', 'industry')}
     for date in dates:
         for d in (int(date), int(DATAVENDOR.td(date, 1))):
             paths.update((DB.path('trade', 'adjprice', d), DB.path('trade', 'day', d)))
-    return {str(path): PreparedUniverse.fingerprint(path) for path in sorted(paths)}
+    return {str(path): file_stat_fingerprint(path) for path in sorted(paths)}
 
 
 def prepare_market(root, dates):

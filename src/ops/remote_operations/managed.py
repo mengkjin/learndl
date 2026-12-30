@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict
 
 if TYPE_CHECKING:
     from src.ops.artifact_exchange.core import Config
-    from src.res.model.workflow.model_management.tickets import TicketStore
+    from src.ops.model_management.tickets import TicketStore
 
 __all__ = ['ManagedOperation', 'managed_operations', 'model_tickets',
            'project_upgrade_command', 'interactive_upgrade_command', 'UPGRADE_HOST', 'UPGRADE_CLIENT']
@@ -49,7 +49,7 @@ def managed_operations() -> tuple[ManagedOperation, ...]:
 def model_tickets(config: Config | None = None) -> TicketStore:
     """Use the original model outbox, approvals and signed receipts."""
     from src.ops.artifact_exchange.core import Config
-    from src.res.model.workflow.model_management.tickets import TicketStore
+    from src.ops.model_management.tickets import TicketStore
 
     return TicketStore(config if config is not None else Config.load())
 

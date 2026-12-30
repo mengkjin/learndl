@@ -173,9 +173,7 @@ class ModelPath(ModelDirectory):
         new_full_name = combine_full_name(**self.full_name_kwargs | {'model_clean_name' : new_clean_name , 'model_name_index' : new_index})
         assert not ModelPath(new_full_name).base.exists() , f'{new_full_name} already exists , cannot rename to it!'
 
-        from src.ops.scheduling.model_dependency_changes import dependency_change
-
-        with dependency_change(self.base, ModelPath(new_full_name).base):
+        with factories.services().dependency_change(self.base, ModelPath(new_full_name).base):
             if (model_config_file := self.conf_file('model')).exists():
                 configs = PATH.read_yaml(model_config_file) | {'model.name' : new_clean_name}
                 PATH.dump_yaml(configs , model_config_file , overwrite = True)
@@ -199,9 +197,7 @@ class ModelPath(ModelDirectory):
         from src.res.model.identity.model_identity import preserve_build
         from src.res.model.lifecycle.state import LifecycleState
 
-        from src.ops.scheduling.model_dependency_changes import dependency_change
-
-        with LifecycleState(self.base).lock(), dependency_change(self.base):
+        with LifecycleState(self.base).lock(), factories.services().dependency_change(self.base):
             if self.is_resumable and not self.is_short_test:
                 Logger.error(f'{self} is resumable and not a short test model, cannot clear , you have to delete it manually')
                 return
@@ -445,19 +441,24 @@ class PredictorPath(ModelPath , Base.BoundLogger):
         saved = DB.save(df , 'pred' , self.pred_name , date , overwrite = overwrite ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 1 , reason = reason)
         if saved and not self.is_short_test:
-            from src.ops.artifact_exchange.production import saved as publish_saved
+            factories.services().saved(DB.path('pred' , self.pred_name , date))
 
-            publish_saved(DB.path('pred' , self.pred_name , date))
+    def prediction_column(self, columns: list[str]) -> str:
+        """Resolve one legacy name without guessing between model builds."""
+        if self.pred_name in columns:
+            return self.pred_name
+        matches = {self.model_clean_name, self.model_name}.intersection(columns)
+        if len(matches) != 1:
+            raise ValueError(f'Expected one prediction column for {self.pred_name}, got {columns}')
+        return matches.pop()
 
-    def load_pred(self , date : int , closest = False , **kwargs) -> pd.DataFrame:
-        """load model pred"""
-        df = DB.load('pred' , self.pred_name , date , closest = closest , vb_level = 'max' , **kwargs)
-        if not df.empty and self.pred_name not in df.columns:
-            assert self.model_clean_name in df.columns or self.model_name in df.columns , \
-                f'{self.pred_name} / {self.model_clean_name} / {self.model_name} not in df.columns : {df.columns}'
-            df = df.rename(columns={self.model_clean_name:self.pred_name , self.model_name:self.pred_name})
-            self.save_pred(df , date , overwrite = True , reason = f'column rename from {self.model_clean_name} to {self.pred_name}')
-        return df
+    def load_pred(self, date: int, closest: bool = False, **kwargs) -> pd.DataFrame:
+        """Read only. A fallback belongs to its original partition, never the requested date."""
+        df = DB.load('pred', self.pred_name, date, closest=closest, vb_level='max', **kwargs)
+        if df.empty or self.pred_name in df.columns:
+            return df
+        column = self.prediction_column(list(df.columns))
+        return df.rename(columns={column: self.pred_name})
 
     def save_fmp(self , df : pd.DataFrame , date : int , overwrite = False) -> None:
         """save model factor portfolios for a given date (multiple portfolios in one dataframe)"""
@@ -465,9 +466,7 @@ class PredictorPath(ModelPath , Base.BoundLogger):
         saved = Save.df(df , path , overwrite = overwrite , prefix = 'Model FMP' ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 1)
         if not self.is_short_test:
-            from src.ops.artifact_exchange.production import saved as publish_saved
-
-            publish_saved(path , saved)
+            factories.services().saved(path , saved)
 
     def load_fmp(self , date : int , **kwargs) -> pd.DataFrame:
         """load model factor portfolios for a given date (multiple portfolios in one dataframe)"""

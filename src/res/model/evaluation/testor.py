@@ -5,6 +5,7 @@ from __future__ import annotations
 import torch
 
 from src.proj import Base
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.batch import BatchData
 from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
@@ -30,7 +31,7 @@ class ModelTestor(Base.BoundLogger):
             'input.data.types' : data_types ,
             'model.module.nn.boost_head' : False
         }
-        self.config = ModelConfig(module = module , override = override_cfg , stage=2 , resume=1).start_model()
+        self.config = start_model(ModelConfig(module = module , override = override_cfg , stage=2 , resume=1))
         self.config.apply_inference_device('predict')
         self.data = DataModule(self.config , 'predict').load_data()
         self.data.setup('predict' , self.config.model_param[0] , self.data.model_date_list[0])

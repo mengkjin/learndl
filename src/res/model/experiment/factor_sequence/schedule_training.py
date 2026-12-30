@@ -33,13 +33,13 @@ def train(
     recipient=None,
     resume_suite=None,
 ):
-    from src.ops.scheduling.config import resolve_entrypoint
+    from src.res.model.bindings import factories
     from src.proj import PATH, CALENDAR, Save
     from src.shared.python_script import as_script_main
     from src.shared.dynamic_import import dynamic_modules
     from src.res.model.config.saved_runs import find_schedule_runs
 
-    script = resolve_entrypoint("schedule_model")
+    script = factories.experiments().schedule_script()
     suite_folder = Path(suite_folder)
     plan = json.loads((suite_folder / "walk_forward.json").read_text())
     folds = [

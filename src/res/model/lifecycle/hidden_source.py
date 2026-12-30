@@ -12,6 +12,7 @@ from zipfile import BadZipFile, ZipFile
 
 from portalocker.exceptions import LockException
 
+from src.res.model.bindings import factories
 from src.proj import PATH
 from src.shared.file_ops import atomic_json, real_tree
 from src.shared.model_manifest import ModelManifest
@@ -138,9 +139,7 @@ def retire_hidden_build(model: ModelPath, fingerprint: str, reason: str) -> None
         if (existing := _document(model.base, 'model_retirement.json')) and existing != receipt:
             raise ValueError('This build already has a different retirement record')
         if not existing:
-            from src.ops.scheduling.model_dependency_changes import dependency_change
-
-            with dependency_change(model.base):
+            with factories.services().dependency_change(model.base):
                 atomic_json(path, receipt)
 
 
@@ -363,9 +362,7 @@ def persist_hidden_sources(model: ModelPath, sources: Sequence[HiddenSource], *,
         if any(existing.get(key) != item for key, item in value.items()):
             raise ValueError('Cannot overwrite a persisted hidden source binding')
         return
-    from src.ops.scheduling.model_dependency_changes import dependency_change
-
-    with dependency_change(model.base):
+    with factories.services().dependency_change(model.base):
         atomic_json(path, value if evidence is None else value | {'historical_evidence': evidence})
 
 

@@ -16,7 +16,8 @@ from src.ops.scheduling.data_maintenance import MaintenanceYield
 from src.proj import DB, PATH
 from src.proj.db.io.dataframe import dfIOHandler
 from src.res.universe import PreparedUniverse, StaleUniverse
-from src.res.universe.universe import Universe, UniverseExclusions
+from src.res.portfolio import Portfolio
+from src.res.universe.universe import UniverseMembers, UniverseExclusions
 from src.res.portfolio.construction import annual_inputs as annual
 
 __all__ = []
@@ -29,7 +30,7 @@ class STUniverseTest(unittest.TestCase):
         self.enterContext(patch.object(PATH, 'interim', root / 'Interim'))
         status = pd.DataFrame({'secid': [2], 'st': pd.array([pd.NA], dtype='boolean')})
         self.enterContext(patch.object(repair.INFO, 'get_data_exclusions', return_value=status))
-        self.enterContext(patch.object(Universe, '_cache_universes', {}))
+        self.enterContext(patch.object(UniverseMembers, '_cache_universes', {}))
         self.enterContext(patch.object(UniverseExclusions, '_cache_exclusions', {}))
         self.enterContext(patch.object(UniverseExclusions, '_block_cache', {}))
         self.db = sqlite3.connect(':memory:')
@@ -66,7 +67,8 @@ class STUniverseTest(unittest.TestCase):
     def test_exact_options(self):
         frame = self.original.assign(date=20231229, warnst=[False, True, False])
         for option, expected in [('', [1, 2, 3]), ('st', [2, 3]), ('warnst', [1, 3]), ('st_warnst', [3])]:
-            actual = Universe._combine_caches_with_exclusion([frame], option)
+            members = UniverseMembers.select_members([frame], option)
+            actual = Portfolio.from_dataframe(members, 'test').to_dataframe()
             self.assertEqual(actual.secid.tolist(), expected)
             self.assertEqual(actual.weight.tolist(), [1 / len(expected)] * len(expected))
 

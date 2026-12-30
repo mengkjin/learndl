@@ -12,11 +12,11 @@ import tempfile
 import yaml
 
 from src.proj import Logger, PATH, Proj
-from src.res.model.workflow.execution import ScheduleWorklist
+from src.ops.scheduling.worklist_execution import ScheduleWorklist
 from src.ops import maintenance_work as maintenance
 from src.ops.scheduling.data_maintenance import TASK
-from src.res.model.workflow.worklist_state import AutomaticDeferred, WorklistState
-from src.res.model.workflow.worklists import load
+from src.ops.scheduling.worklist_state import AutomaticDeferred, WorklistState
+from src.ops.scheduling.worklists import load
 from src.ops.scheduling import idle_worklist as idle
 from src.res.model.config.config import ScheduleConfig
 
@@ -70,7 +70,7 @@ class WorklistOptionsTest(TestCase):
                     self.assertNotIn('after', opts)
 
     def test_master_round1_obeys_version_gate(self):
-        with patch('src.res.model.workflow.worklists.git_time', return_value=1):
+        with patch('src.ops.scheduling.worklists.git_time', return_value=1):
             worklist, _, errors = load(automatic=True)
         self.assertEqual(errors, [])
         items = {name: source for name, source in worklist['_sources'].items()
@@ -94,7 +94,7 @@ class WorklistOptionsTest(TestCase):
     def test_jepa_rank_runs_a_full_matched_pair_after_080(self):
         from src.res.model.config.config import ModelConfig
 
-        with patch('src.res.model.workflow.worklists.git_time', return_value=1):
+        with patch('src.ops.scheduling.worklists.git_time', return_value=1):
             worklist, _, errors = load(automatic=True)
         self.assertEqual(errors, [])
         items = {name: source for name, source in worklist['_sources'].items()
@@ -166,12 +166,12 @@ class WorklistExecutionTest(TestCase):
         self.schedule.write_text('model.module: gru\n')
         self.enterContext(patch.object(PATH, 'lc_machine', self.root))
         self.enterContext(patch.object(PATH, 'sched_worklists', self.worklist.parent))
-        self.enterContext(patch('src.res.model.workflow.worklists.git_time', return_value=1))
+        self.enterContext(patch('src.ops.scheduling.worklists.git_time', return_value=1))
         self.enterContext(patch('src.res.model.lifecycle.training_history.git', return_value=None))
         self.enterContext(patch.object(ScheduleConfig, 'find_path', return_value=self.schedule))
         self.enterContext(patch.object(ScheduleConfig, 'check_name_exist', return_value=True))
-        self.enterContext(patch('src.res.model.workflow.execution.MACHINE', SimpleNamespace(platform_server=True)))
-        self.enterContext(patch('src.res.model.workflow.execution.as_script_main', side_effect=lambda *_: nullcontext()))
+        self.enterContext(patch('src.ops.scheduling.worklist_execution.MACHINE', SimpleNamespace(platform_server=True)))
+        self.enterContext(patch('src.ops.scheduling.worklist_execution.as_script_main', side_effect=lambda *_: nullcontext()))
         self.enterContext(patch.object(ScheduleWorklist, '_release_gpu_memory'))
         self.enterContext(patch('src.res.model.lifecycle.training_history.collect_training_runs', self.collect))
         self.main = Mock(side_effect=self.train)
@@ -382,7 +382,7 @@ class WorklistExecutionTest(TestCase):
     def test_manual_batch_continues_active_item_then_remaining_items(self):
         from src.ops.scheduling import training_maintenance as maintenance
 
-        self.enterContext(patch('src.res.model.workflow.worklists.git_time', return_value=None))
+        self.enterContext(patch('src.ops.scheduling.worklists.git_time', return_value=None))
         def pause_first(**kwargs):
             paused = maintenance._worklist.get()
             raise maintenance.TrainingPaused({
@@ -412,7 +412,7 @@ class WorklistExecutionTest(TestCase):
     def test_legacy_manual_batch_keeps_order_and_skips_completed_items(self):
         extra = self.worklist.parent / 'remaining.yaml'
         extra.write_text('fit: [three, four, new]\n')
-        self.enterContext(patch('src.res.model.workflow.worklists.git_time',
+        self.enterContext(patch('src.ops.scheduling.worklists.git_time',
                                 side_effect=lambda path: None if path == extra else 1))
         with patch('src.res.model.lifecycle.training_history.git', return_value='tracked'):
             revisions = WorklistState.revisions('one')

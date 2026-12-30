@@ -11,9 +11,9 @@ from unittest.mock import patch
 from src.ops.artifact_exchange.core import Config
 from src.ops.remote_operations.protocol import Pairing, new_request
 from src.ops.remote_operations.service import accept, receipt_database
-from src.ops.remote_operations.training import _plan, validate_marker
+from src.ops.remote_operations.training_policy import resolve_plan, validate_marker
 from src.proj import PATH
-from src.res.model.workflow.worklist_state import WorklistState
+from src.ops.scheduling.worklist_state import WorklistState
 from src.shared.file_ops import atomic_json
 
 __all__ = ['RemoteTrainingTest']
@@ -45,8 +45,8 @@ class RemoteTrainingTest(unittest.TestCase):
         for item in (patch.object(PATH, 'lc_machine', machine),
                      patch.object(Config, 'load', return_value=self.config),
                      patch('src.ops.scheduling.research_pause.installed_compatible', return_value=True),
-                     patch('src.ops.remote_operations.training._policy', return_value=self.plans),
-                     patch('src.res.model.workflow.worklists.load', return_value=(self.worklist, [], []))):
+                     patch('src.ops.remote_operations.training_policy.registry', return_value=self.plans),
+                     patch('src.ops.scheduling.worklists.load', return_value=(self.worklist, [], []))):
             item.start()
             self.addCleanup(item.stop)
 
@@ -56,13 +56,13 @@ class RemoteTrainingTest(unittest.TestCase):
         self.peer = Pairing.load(self.config)
 
     def submit(self):
-        _, fingerprint, _, _ = _plan(_PLAN, 'codex', self.worklist, self.plans)
+        _, fingerprint, _, _ = resolve_plan(_PLAN, 'codex', self.worklist, self.plans)
         request = new_request(self.peer, 'training.submit', parameters={'plan': _PLAN, 'fingerprint': fingerprint})
         signed = self.peer.sign('request', request)
         return request, signed, accept(self.config, signed)
 
     def test_settled_operator_stop_releases_request(self):
-        from src.ops.scheduling import config, idle_worklist, operator_stop, runtime
+        from src.ops.scheduling import config, worklists, operator_stop, runtime
 
         request, _, reply = self.submit()
         self.assertEqual(_payload(reply)["state"], "succeeded")
@@ -81,7 +81,7 @@ class RemoteTrainingTest(unittest.TestCase):
                 pid=23,
                 process_created=15,
                 started_at=16,
-                version=idle_worklist.version(rev),
+                version=worklists.version(rev),
                 revisions=rev,
             )
         )
@@ -113,7 +113,7 @@ class RemoteTrainingTest(unittest.TestCase):
         from src.ops.remote_operations.protocol import canonical
         from src.ops.scheduling import config
 
-        _, fp, _, _ = _plan(_PLAN, "codex", self.worklist, self.plans)
+        _, fp, _, _ = resolve_plan(_PLAN, "codex", self.worklist, self.plans)
         request = new_request(
             self.peer, "training.submit", parameters={"plan": _PLAN, "fingerprint": fp}
         )

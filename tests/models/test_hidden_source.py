@@ -17,6 +17,7 @@ import torch
 
 from src.proj import PATH
 from src.res.model.prediction.predictor import ArchivedPredictorModel
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
 from src.res.model.core.batch import BatchData, BatchOutput, BatchInput
@@ -43,8 +44,8 @@ class HiddenSourceTest(unittest.TestCase):
         self.enterContext(patch.object(PATH, 'sched', schedules))
         self.enterContext(patch.object(ModelPath, 'log_operation'))
         self.prompt = self.enterContext(patch('builtins.input', side_effect=AssertionError('No input allowed')))
-        config = ModelConfig(schedule_name='gru_day_new_rtn', stage=1, resume=0, selection=0,
-                             short_test=False, vb_level='never').start_model()
+        config = start_model(ModelConfig(schedule_name='gru_day_new_rtn', stage=1, resume=0, selection=0,
+                                         short_test=False, vb_level='never'))
         self.base = config.base_path.base
         self.checkpoint = self.base / 'archive/0/20240101/best/state_dict.pt'
         self.checkpoint.parent.mkdir(parents=True)
@@ -189,7 +190,7 @@ class HiddenSourceTest(unittest.TestCase):
 
     def test_binding_survives_alias_and_refuses_same_name_replacement(self):
         ref = 'gru@gru_day_new_rtn@0@best'
-        config = self.downstream_config(ref).start_model()
+        config = start_model(self.downstream_config(ref))
         downstream = config.base_path
         binding_path = metadata_path(downstream.base, 'hidden_sources.json')
         saved = binding_path.read_bytes()
@@ -214,13 +215,13 @@ class HiddenSourceTest(unittest.TestCase):
     def test_multisource_setup_writes_no_partial_binding(self):
         config = self.downstream_config('gru@gru_day_new_rtn', 'gru@missing', 'gru@also_missing')
         with self.assertRaises(hidden_source.HiddenSourceError) as raised:
-            config.start_model()
+            start_model(config)
         self.assertEqual([issue.input_index for issue in raised.exception.issues], [2, 3])
         self.assertFalse(metadata_path(config.base_path.base, 'hidden_sources.json').exists())
 
     def test_binding_detects_ambiguous_archive_preview_and_incomplete(self):
         ref = 'gru@gru_day_new_rtn'
-        config = self.downstream_config(ref).start_model()
+        config = start_model(self.downstream_config(ref))
         duplicate = self.base.with_name(self.base.name + '@2')
         shutil.copytree(self.base, duplicate)
 
@@ -242,7 +243,7 @@ class HiddenSourceTest(unittest.TestCase):
 
     def test_locked_recheck_stops_a_replacement_before_cache_io(self):
         ref = 'gru@gru_day_new_rtn'
-        config = self.downstream_config(ref).start_model()
+        config = start_model(self.downstream_config(ref))
         sources = hidden_source.resolve_hidden_sources(config.base_path, [ref], phase='test')
         identity = metadata_path(self.base, 'property.jsonl')
         identity.write_text(identity.read_text().replace(sources[0].fingerprint, 'b' * 32))
@@ -255,7 +256,7 @@ class HiddenSourceTest(unittest.TestCase):
         from src.res.model.training.trainer import ModelTrainer
 
         ref = 'gru@gru_day_new_rtn'
-        model = self.downstream_config(ref).start_model().base_path
+        model = start_model(self.downstream_config(ref)).base_path
         shutil.rmtree(self.base)
         with (patch.object(Load, 'polars') as load, patch.object(DataModule, 'load_data') as data,
               patch.object(ArchivedPredictorModel, 'iter_batch_data') as infer):
@@ -296,7 +297,7 @@ class HiddenSourceTest(unittest.TestCase):
 
     def test_changed_checkpoint_uses_a_new_cache_path(self):
         ref = 'gru@gru_day_new_rtn'
-        config = self.downstream_config(ref).start_model()
+        config = start_model(self.downstream_config(ref))
         source = hidden_source.resolve_hidden_sources(config.base_path, [ref], phase='test')[0]
         pinned = ArchivedPredictorModel.from_hidden_source(source)
         original = pinned.hidden_values_path(0, 20240101, 'best')
@@ -305,10 +306,10 @@ class HiddenSourceTest(unittest.TestCase):
         self.assertNotEqual(original, pinned.hidden_values_path(0, 20240101, 'best'))
 
     def test_legacy_adoption_preserves_old_manifest_and_round_trips_without_snapshot(self):
-        from src.res.model.workflow.model_management.build_archive import pack_build, restore_build
+        from src.ops.model_management.build_archive import pack_build, restore_build
 
         ref = 'gru@gru_day_new_rtn'
-        config = self.downstream_config(ref).start_model()
+        config = start_model(self.downstream_config(ref))
         downstream = config.base_path
         binding = metadata_path(downstream.base, 'hidden_sources.json')
         binding.unlink()
@@ -320,11 +321,11 @@ class HiddenSourceTest(unittest.TestCase):
         build = read_properties(metadata_path(self.base, 'property.jsonl'))['build']
         source = {key: build[key] for key in ('name', 'fingerprint')}
         with self.assertRaisesRegex(hidden_source.HiddenSourceError, 'legacy_unbound'):
-            ModelConfig(downstream, stage=2, resume=0, selection=0, short_test=False).start_model()
+            start_model(ModelConfig(downstream, stage=2, resume=0, selection=0, short_test=False))
         evidence = {'1': 'historical test receipt that names the complete fingerprint'}
         for _ in range(2):
             hidden_source.adopt_hidden_sources(downstream, [ref], identity['fingerprint'], [source], evidence)
-        ModelConfig(downstream, stage=2, resume=0, selection=0, short_test=False).start_model()
+        start_model(ModelConfig(downstream, stage=2, resume=0, selection=0, short_test=False))
         self.assertEqual(before, manifest_path.read_bytes())
         package = self.root / 'packed.zip'
         archive_identity = {'host': 'test', 'build': identity['name'], 'fingerprint': identity['fingerprint']}
@@ -345,10 +346,10 @@ class HiddenSourceTest(unittest.TestCase):
 
     def test_explicit_replacement_starts_with_no_old_weights(self):
         from src.res.model.training.trainer import ModelTrainer
-        from src.res.model.workflow.hidden_source_admin import _replace
+        from src.ops.model_management.hidden_source_admin import _replace
 
         ref = 'gru@gru_day_new_rtn'
-        original = self.downstream_config(ref).start_model().base_path
+        original = start_model(self.downstream_config(ref)).base_path
         previous = original.archive(0, 20240101, 'best') / 'boost_dict.pt'
         previous.parent.mkdir(parents=True)
         previous.write_bytes(b'historical weights')
@@ -365,15 +366,15 @@ class HiddenSourceTest(unittest.TestCase):
                             identity['fingerprint'])
         self.assertEqual(previous.read_bytes(), b'historical weights')
         self.assertFalse(list(target.archive().rglob('*.pt')))
-        config = ModelConfig(target, stage=0, resume=0, selection=0, short_test=False).start_model()
+        config = start_model(ModelConfig(target, stage=0, resume=0, selection=0, short_test=False))
         self.assertEqual(config.input_hidden_types, [ref])
 
     def test_replacement_keeps_declared_directory_and_build_after_source_rename(self):
         from src.res.model.training.trainer import ModelTrainer
-        from src.res.model.workflow.hidden_source_admin import _replace
+        from src.ops.model_management.hidden_source_admin import _replace
 
         ref = 'gru@gru_day_new_rtn'
-        origin = self.downstream_config(ref).start_model().base_path
+        origin = start_model(self.downstream_config(ref)).base_path
         original = hidden_source.resolve_hidden_sources(origin, [ref], phase='test')[0]
         moved = self.base.with_name('gru@renamed@2')
         self.base.rename(moved)
@@ -384,9 +385,9 @@ class HiddenSourceTest(unittest.TestCase):
         fingerprint = read_properties(metadata_path(origin.base, 'property.jsonl'))['build']['fingerprint']
 
         def setup(**options):
-            return ModelConfig(options['base_path'], stage=options['stage'], resume=options['resume'],
-                               selection=options['selection'], short_test=False,
-                               prepared_build=options['prepared_build'], preserve_saved_config=True).start_model()
+            return start_model(ModelConfig(options['base_path'], stage=options['stage'], resume=options['resume'],
+                                           selection=options['selection'], short_test=False,
+                                           prepared_build=options['prepared_build'], preserve_saved_config=True))
 
         with patch.object(ModelTrainer, 'GO', side_effect=setup) as go:
             _replace(origin, fingerprint, target, {'references': [ref], 'builds': [original.binding['build']]})
@@ -399,7 +400,7 @@ class HiddenSourceTest(unittest.TestCase):
     def test_final_prediction_checks_retirement_before_full_cache_hit(self):
         from src.res.model.prediction.final_source import FinalSource
 
-        path = self.downstream_config('gru@gru_day_new_rtn').start_model().base_path
+        path = start_model(self.downstream_config('gru@gru_day_new_rtn')).base_path
         archive = path.archive(0, 20240101, 'best')
         archive.mkdir(parents=True)
         (archive / 'boost_dict.pt').write_bytes(b'test weights')
@@ -415,7 +416,7 @@ class HiddenSourceTest(unittest.TestCase):
         from src.res.model.lifecycle.hidden_provenance import node_inputs
 
         ref = 'gru@gru_day_new_rtn'
-        model = self.downstream_config(ref).start_model().base_path
+        model = start_model(self.downstream_config(ref)).base_path
         sources = hidden_source.resolve_hidden_sources(model, [ref], phase='test')
         baseline = node_inputs(model, sources, 20240201)
 

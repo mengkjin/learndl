@@ -420,7 +420,7 @@ class Benchmark(Portfolio):
             result.evolve_to_date(date, inplace=True)
         return result.rebalance(port.long_position, port.short_position)
 
-    def get(self , date : int , closest = True):
+    def get(self, date: int, closest=True, *, write_cache: bool = True):
         if self.name in self.NONE:
             return Port.none_port(date , self.name)
         port = self.ports.get(date , None)
@@ -439,17 +439,20 @@ class Benchmark(Portfolio):
                 port = Port(DB.load('benchmark' , self.name , use_date , use_alt = True) , use_date , self.name)
                 port = self._project_listed(port, use_date)
                 if use_date != date:
-                    self.append(port)
+                    if write_cache:
+                        self.append(port)
                     port = self._project_listed(port, date)
-                self.benchmark_attempted_dates.append(use_date)
-                if not port.emtpy:
+                if write_cache:
+                    self.benchmark_attempted_dates.append(use_date)
+                if write_cache and not port.emtpy:
                     # The weight sort leaves row positions in the index; the portfolio keys are columns.
                     rows = port.to_dataframe().reset_index(drop=True)
                     DB.save(rows, 'benchmark', f'{self.name}_projected', date, vb_level='max')
             else:
                 port = Port.none_port(date , self.name)
         assert port.date == date , (port.date , date)
-        self.append(port)
+        if write_cache:
+            self.append(port)
         return port
 
     def get_dates(self , dates : Base.intDates):

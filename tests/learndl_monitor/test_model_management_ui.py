@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from src.ops.paths import ROOT
-from src.res.model.workflow.model_management.details import model_details, saved_model_config
+from src.ops.model_management.details import model_details, saved_model_config
 from src.shared.model_manifest import ModelManifest
 
 if os.environ.get('LEARNDL_TEST_BROWSER'):

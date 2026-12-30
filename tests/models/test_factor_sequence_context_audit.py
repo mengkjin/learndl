@@ -174,7 +174,7 @@ class AuditDeliveryTests(unittest.TestCase):
     def test_mail_uses_complete_csv_zip_and_mock_sender(self):
         import json
         from zipfile import ZipFile
-        from src.res.model.experiment.factor_sequence.audit_runner import deliver
+        from src.ops.artifact_exchange.factor_sequence import deliver
 
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -185,7 +185,7 @@ class AuditDeliveryTests(unittest.TestCase):
             (folder / "coverage_daily.csv").write_text("date,complete\n20110104,0\n")
             with (
                 patch(
-                    "src.res.model.experiment.factor_sequence.report_delivery.recover_reports",
+                    "src.ops.artifact_exchange.factor_sequence.recover_reports",
                     return_value=[],
                 ),
                 patch(

@@ -23,7 +23,7 @@ __all__ = [
 
 def _manage_model_paths(paths, action, value=None):
     from src.api.learndl_monitor.artifact_library import Library
-    from src.res.model.workflow.model_management import inventory, manage
+    from src.ops.model_management import inventory, manage
 
     context = Library('model_preview').management_context()
     rows = inventory(context)

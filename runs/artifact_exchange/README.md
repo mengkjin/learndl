@@ -341,7 +341,7 @@ CLI 或控制进程入口（8500）会启动并打开项目控制台（8505）�
   已有父任务完整 HTML 时不再重复附加模型 HTML 到邮件，但仍通过 artifact 归档。自动模型更新和
   `resume_testing` 仍可由父脚本保存一份任务 HTML，模型调用只写 Markdown。
   分析 callback 的报告作为独立结果打开。模型预览和「项目管理 → 服务维护」共用实验实例和上限。
-- 模型预览和 CLI 的模型归档操作共用 `src/res/model/workflow/model_management`。
+- 模型预览和 CLI 的模型归档操作共用 `src/ops/model_management`。
   原有管理历史、移动和撤销日志继续从控制台状态目录读取，升级时保留该目录。
 - 启用后可用一次正常的小型任务验收。确认本机能打开邮件的原始附件、按邮件关联
   找到模型运行章节，并从模型预览与「项目管理 → 服务维护」中的实例列表打开同一个 TensorBoard 或 Optuna 标签。
@@ -397,6 +397,8 @@ CLI 或控制进程入口（8500）会启动并打开项目控制台（8505）�
 部署时按[调度说明](../../configs/automation/README.md)核对并安装新增日历任务。
 
 ### 生产权重、预测和组合
+
+预测读取在内存中识别历史列名，缺日回退不产生新预测。单个本地文件的[显式修复](../../doc/workflows/training_run.md#prediction-reads-and-repairs)不触发交付。原始生产写入仍在最外层批次提交已完成的文件。FactorSeq 验证与训练邮件由[专用交付模块](../../src/ops/artifact_exchange/factor_sequence.py)按原回执发送。
 
 生产投递使用 `artifact_exchange/production/<source_host>/`。模型在生产审批提交后
 发布正式推理权重和加载所需的模型配置。预测、跟踪和回测持仓、模型因子组合、账户和
@@ -482,7 +484,7 @@ remain on the source. TensorBoard and Optuna retain their experiment roles under
 启动一次。服务器即使不打开浏览器也能执行工单。代码升级后下次调用读取新代码。
 
 ```sh
-.venv/bin/python -m src.res.model.workflow.model_management.ticket_service tick
+.venv/bin/python -m src.ops.model_management.ticket_service tick
 ```
 
 如启用 SSH，在接收端的配对文件增加 `ssh_alias`，使用已验证服务器主机密钥的
@@ -491,7 +493,7 @@ OpenSSH 别名。为该别名使用专用密钥，在服务器限制该密钥只
 并用 OpenSSH 的 `restrict` 关闭转发等扩展能力。
 
 ```sh
-.venv/bin/python -m src.res.model.workflow.model_management.ticket_service ssh
+.venv/bin/python -m src.ops.model_management.ticket_service ssh
 ```
 
 SSH 入口只登记签名工单或返回已有回执，服务器的定时任务执行文件操作。

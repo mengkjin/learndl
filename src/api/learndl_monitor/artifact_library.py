@@ -161,7 +161,7 @@ class Library:
         return issues
 
     def management_context(self):
-        from src.res.model.workflow.model_management.inventory import management_context
+        from src.ops.model_management.inventory import management_context
 
         instances = self.instances
         return management_context(self.config, state=self.state,
@@ -212,7 +212,7 @@ class Library:
                     except (OSError, ValueError, KeyError, TypeError):
                         continue
         else:
-            from src.res.model.workflow.model_management.tickets import TicketStore
+            from src.ops.model_management.tickets import TicketStore
 
             ticket_status = TicketStore(self.config).status_by_build()
             for folder, index in archived_builds(self.config):
@@ -387,7 +387,7 @@ class Library:
         catalog = self.rows()
         files = self.listing(run, catalog=catalog)
         models = describe_models(catalog.values(), self.model_id)
-        from src.res.model.workflow.model_management import inventory
+        from src.ops.model_management import inventory
         for entry in inventory(self.management_context()).values():
             key = entry['model_id']
             if key not in models:
@@ -409,7 +409,7 @@ class Library:
         return {'files': files, 'models': models}
 
     def _model_views(self):
-        from src.res.model.workflow.model_management.inventory import model_views
+        from src.ops.model_management.inventory import model_views
 
         return model_views(self.state)
 

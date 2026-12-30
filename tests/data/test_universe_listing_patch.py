@@ -22,6 +22,6 @@ class UniverseListingTest(unittest.TestCase):
               patch.object(univ.UniverseExclusions, 'append_exclusions', side_effect=lambda df, d, *, write_cache: df),
               patch.object(univ.Save, 'df'), patch.object(univ.DB, 'path')):
             for name, expected in [('all', [2, 3]), ('top1', [2])]:
-                actual = univ.Universe(name).get_universe_df(date, rebuild=True)
+                actual = univ.UniverseMembers(name).get_universe_df(date, rebuild=True)
                 self.assertEqual(actual.secid.tolist(), expected)
                 get_desc.assert_called_with(date)

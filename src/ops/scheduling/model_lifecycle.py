@@ -12,7 +12,8 @@ def candidate(store, options, *, observe=False):
     import portalocker
     from src.proj import Const
     from src.res.model.lifecycle import lifecycle_promotion
-    from .idle_worklist import OWNER, ACTIVE, version
+    from .idle_worklist import OWNER, ACTIVE
+    from .worklists import version
 
     declarations = Const.Model.strategies.get('lifecycle', {})
     if not isinstance(declarations, dict):

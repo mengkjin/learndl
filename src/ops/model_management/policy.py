@@ -71,14 +71,14 @@ def prepare_directory_restore(source: Path, target_name: str) -> None:
 def _worklist():
     from src.proj import PATH
     from src.proj.env.schedules import schedule_stem
-    from src.res.model.workflow.worklist_state import WorklistState
+    from src.res.model.workflow.worklist_spec import WorklistSpec
 
     names = set()
     builds = set()
     for file in PATH.sched_worklists.glob('*.yaml'):
         if file.name.startswith('.'):
             continue
-        for ref, options in WorklistState.entries(PATH.read_yaml(file)).items():
+        for ref, options in WorklistSpec.entries(PATH.read_yaml(file)).items():
             names.add(schedule_stem(ref))
             if options.get('resume_build'):
                 builds.add(options['resume_build']['fingerprint'])

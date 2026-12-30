@@ -3,6 +3,15 @@
 [UniverseSnapshots](snapshots.py) reads and packs monthly snapshots.
 [PreparedUniverse](prepared_universe.py) adds rebuilding from daily sources.
 
+Use `from src.res.universe import UniverseMembers` for data.
+`get_universe_df(date)` includes daily exclusion flags and
+`members(dates, exclusions)` returns just the eligible `date` and `secid` columns.
+For a portfolio use `from src.res.portfolio import Universe`. This
+[portfolio entry point](../portfolio/universe.py) supplies benchmark constituents
+when a daily index snapshot is absent. Its `get` method weights eligible rows
+equally per date before combining repeated securities across indices. Passing
+`write_cache=False` also suppresses writes of projected benchmarks.
+
 `PreparedUniverse(root, name).prepare(dates)` imports finalized daily snapshots
 into monthly Feather partitions. It preserves previously prepared dates, reads
 only new/changed daily snapshots, rewrites only affected months, and hard-links

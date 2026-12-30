@@ -15,7 +15,7 @@ import re
 import shutil
 import numpy as np
 import pandas as pd
-from src.ops.scheduling.config import entrypoint_pattern
+from src.res.model.bindings import factories
 from src.proj import PATH
 from src.data.preprocess.factor_sequence.bundle import file_digest, load, write_json
 
@@ -33,7 +33,7 @@ def inspect_resume(root, results_root, run_id):
         raise ValueError('Frozen dataset version changed')
     # Orchestration/mail can change; scientific input/model implementation cannot.
     excluded = {'pipeline.py', 'server_suite.py', 'training_mail.py', 'resume.py'}
-    verify_script = entrypoint_pattern('factor_sequence_verify')
+    verify_script = factories.experiments().verification_pattern()
     checked = 0
     for relative, digest in report['code'].items():
         if Path(relative).name in excluded or verify_script.fullmatch(relative):

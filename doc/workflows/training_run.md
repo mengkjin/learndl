@@ -61,9 +61,19 @@ its hidden-feature histogram absent.
 
 ## Training context
 
+Construct `ModelConfig` to inspect settings. [Training options](../../src/res/model/config/training_options.py) validate the same flags for direct calls and worklists. For an actual build, [start_model(config)](../../src/res/model/lifecycle/preparation.py) selects stages, checks admission, locks the model and hidden inputs, validates resume evidence and writes the effective configuration. Normal API and training scripts already do this.
+
+[WorklistSpec](../../src/res/model/workflow/worklist_spec.py) validates entries and decides whether a revision is complete. [WorklistState](../../src/ops/scheduling/worklist_state.py) coordinates requests and prerequisites. [WorklistRecord](../../src/ops/scheduling/worklist_records.py) owns the same locks, request files and receipts as before. [Execution](../../src/ops/scheduling/worklist_execution.py) and [maintenance resume](../../src/ops/scheduling/training_resume.py) use the original schedule identifiers and tickets.
+
 The normal API, scripts and direct trainer calls use [ManagedTrainingContext](../../src/ops/scheduling/training_context.py). It retains scheduler admission, checkpoint validation, pause tickets, notifications and research artifact delivery. A training failure or pause unwinds the model lock and scheduler admission in the original order. Batch updates and resumed testing always select the managed context.
 
 For an isolated research experiment, explicitly scope the call with `with TrainingContext().activate():` using `TrainingContext` from `src.res.model.training`. This opts out of scheduler admission, operational checkpoints, notifications and delivery for the scoped call. Model locks, training history and output verification still apply. Keep scheduled jobs, production runs and maintenance resumes on the default context.
+
+### Prediction reads and repairs
+
+`PredictorPath.load_pred(date, closest=False)` normalizes legacy column names in memory. A historical fallback stays in its own partition. Read-only consumers never initiate a save or delivery. A missing or ambiguous legacy value column raises an error for a nonempty table.
+
+To correct a verified local partition, call [repair_prediction_column](../../src/ops/model_management/prediction.py) with the predictor path and the exact date. This explicit action uses the raw table under its output lock and skips canonical columns. It rejects missing files, snapshot reads and mismatched dates. It does not initiate publication. New prediction and FMP saves retain the existing delivery policy.
 
 ## Effective configuration and resume precedence
 
@@ -157,7 +167,7 @@ unverified. Binding them to a proven build does not invent historical node
 versions.
 
 On the host that owns the active build, inspect the source diagnostics with
-`uv run --frozen python -m src.res.model.workflow.hidden_source_admin inspect MODEL`.
+`uv run --frozen python -m src.ops.model_management.hidden_source_admin inspect MODEL`.
 If a fixed build was archived, use model management to restore that fingerprint
 to a free active location. If an active directory contains another build or
 several directories claim the original fingerprint, inspect those locations

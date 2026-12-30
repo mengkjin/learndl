@@ -12,6 +12,7 @@ import torch
 import yaml
 
 from src.proj import DB, PATH
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.config.config import ScheduleConfig
 from src.res.model.core.model_path import ModelPath
@@ -167,8 +168,8 @@ class LinearScheduleTest(unittest.TestCase):
         self.schedule.write_text(yaml.safe_dump(self.definition))
 
     def config(self, resume=-1, **kwargs):
-        return ModelConfig(schedule_name='linear_unit', short_test=False, resume=resume,
-                           vb_level='never', **kwargs).start_model()
+        return start_model(ModelConfig(schedule_name='linear_unit', short_test=False, resume=resume,
+                                       vb_level='never', **kwargs))
 
     def test_fullname_non_null_stage_path_and_single_model(self):
         cfg = self.config()
@@ -192,7 +193,7 @@ class LinearScheduleTest(unittest.TestCase):
 
     def test_path_entry_defaults_and_factor_remain_independent(self):
         cfg = self.config()
-        by_path = ModelConfig(base_path=cfg.base_path, short_test=False, resume=1, vb_level='never').start_model()
+        by_path = start_model(ModelConfig(base_path=cfg.base_path, short_test=False, resume=1, vb_level='never'))
         self.assertEqual(by_path.base_path.full_name, cfg.base_path.full_name)
         self.assertEqual(by_path.full_module_name, 'linear@linear')
         self.assertTrue(by_path.is_resuming)
@@ -428,8 +429,8 @@ class LinearScheduleTest(unittest.TestCase):
         path = PATH.sched_linear / 'nested' / self.schedule.name
         path.parent.mkdir()
         self.schedule.rename(path)
-        cfg = ModelConfig(schedule_name='nested/linear_unit', short_test=False,
-                          resume=0, vb_level='never').start_model()
+        cfg = start_model(ModelConfig(schedule_name='nested/linear_unit', short_test=False,
+                                      resume=0, vb_level='never'))
         self.assertEqual(cfg.base_path.full_name, 'linear@linear_unit')
         resumed = ModelConfig(base_path=cfg.base_path, short_test=False, resume=1, vb_level='never')
         self.assertEqual(resumed.model_name, 'linear_unit')

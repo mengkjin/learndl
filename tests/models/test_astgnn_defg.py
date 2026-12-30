@@ -15,9 +15,10 @@ from src.res.algo.nn.model.astgnn_base import AstgnnBase, _common_target
 from src.res.algo.nn.model.gnn import Astgnn
 from src.res.model.callback import ConsolidateCallBack
 from src.res.model.callback.fit import BadAttemptRetrain
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
-from src.res.model.workflow import worklists
+from src.ops.scheduling import worklists
 
 __all__ = []
 
@@ -114,8 +115,8 @@ class AstgnnControlsTest(unittest.TestCase):
             self.assertEqual(opts['lifecycle'], {'mode': 'sparse', 'step': 2})
             self.assertEqual((opts['stage'], opts['resume'], opts['short_test'], opts['force']), (0, False, False, False))
             self.assertNotIn('after', opts)
-            cfg = ModelConfig(schedule_name=source['reference'], stage=0, resume=0, selection=0,
-                              short_test=False, lifecycle_options=opts['lifecycle'], vb_level='never').start_model()
+            cfg = start_model(ModelConfig(schedule_name=source['reference'], stage=0, resume=0, selection=0,
+                                          short_test=False, lifecycle_options=opts['lifecycle'], vb_level='never'))
             self.assertTrue(cfg.base_path.base.is_relative_to(root))
             self.assertEqual(cfg.queue_of_stages, ['data', 'fit', 'test'])
             self.assertEqual((cfg.window, cfg.max_epoch, cfg.fitting_step, cfg.random_seed), (2400, 80, 5, 42))

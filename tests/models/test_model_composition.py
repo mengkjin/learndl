@@ -48,7 +48,7 @@ for module in ('src.res.model.training', 'src.res.model.workflow', 'src.res.mode
         from src.proj import PATH
         from src.res.model.config import config
         from src.res.model.core.model_path import ModelPath, PredictorPath
-        from src.res.model.workflow.model_management import policy
+        from src.ops.model_management import policy
 
         with TemporaryDirectory() as tmp, patch.object(PATH, 'model_nn', Path(tmp).resolve() / 'nn'):
             path = PredictorPath('nn@gru@sample', 0)

@@ -12,10 +12,11 @@ from functools import cached_property
 from contextlib import ExitStack
 from typing import Any , ClassVar , Self , overload , TypeAlias , cast
 
-from src.ops.artifact_exchange.production import batched
+from src.res.model.bindings import factories
 from src.proj import MACHINE , Proj , CALENDAR , Base , Save , Load , Dates
 from src.data.util import DataBlock
 from src.res.model.core.model_path import PredictorPath
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.data.data_module import DataModule
 from src.res.model.prediction.predictor_model import PredictorModel
@@ -150,11 +151,11 @@ class ArchivedPredictorModel(Base.BoundLogger):
     def config(self) -> ModelConfig:
         with Proj.silence:
             if not self._strict_model_source:
-                return ModelConfig(self.path.base, stage=2, resume=1, selection=0).start_model()
+                return start_model(ModelConfig(self.path.base, stage=2, resume=1, selection=0))
             if not self.path.base.is_dir():
                 raise FileNotFoundError(f'Prediction model directory does not exist: {self.path.base}')
-            return ModelConfig(self.path.base, stage=2, resume=1, selection=0,
-                               short_test=self.path.is_short_test).start_model()
+            return start_model(ModelConfig(self.path.base, stage=2, resume=1, selection=0,
+                                           short_test=self.path.is_short_test))
 
     @cached_property
     def model(self) -> PredictorModel:
@@ -565,7 +566,7 @@ class ArchivedPredictorModel(Base.BoundLogger):
             self.cached_df = pd.concat(df_list , axis = 0).groupby(['date','secid'])[self.model_name].mean().reset_index()
         return self
 
-    @batched
+    @factories.batch_outputs
     def save_preds(
         self , df : pd.DataFrame | None = None ,
         overwrite = False , secid_col = SECID_COLS , date_col = DATE_COLS

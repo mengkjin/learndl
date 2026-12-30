@@ -6,7 +6,7 @@ import unittest
 from tests.models import test_schedule_resume as resume
 from tests.automation import test_remote_training as remote
 from src.res.model.lifecycle.manager import ModelLifecycle
-from src.ops.remote_operations.training import _plan, validate_marker
+from src.ops.remote_operations.training_policy import resolve_plan, validate_marker
 from src.ops.remote_operations.protocol import new_request
 from src.ops.remote_operations.service import accept
 
@@ -50,7 +50,7 @@ class Boundary(unittest.TestCase):
             "options": opts,
         }
         peer.worklist["fit"] = [dict(name=name, **opts)]
-        _, fp, options, _ = _plan(plan, "codex", peer.worklist, peer.plans)
+        _, fp, options, _ = resolve_plan(plan, "codex", peer.worklist, peer.plans)
         request = new_request(
             peer.peer, "training.submit", parameters={"plan": plan, "fingerprint": fp}
         )

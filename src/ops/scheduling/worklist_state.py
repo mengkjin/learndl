@@ -1,4 +1,4 @@
-"""Worklist completion policy; general training history lives separately."""
+"""Worklist admission, dependency checks and durable training requests."""
 from __future__ import annotations
 
 import hashlib
@@ -6,12 +6,10 @@ import json
 from typing import Any
 from collections.abc import Mapping
 
-import portalocker
-
 from src.proj import PATH
-from .worklist_spec import WorklistSpec
 from src.proj.env.schedules import schedule_stem
-from src.res.model.lifecycle.records import now, write_json
+from src.res.model.lifecycle.records import write_json
+from .worklist_records import WorklistRecord
 
 __all__ = ['WorklistState', 'AutomaticDeferred']
 
@@ -20,19 +18,17 @@ class AutomaticDeferred(Exception):
     """No automatic training was attempted; reconsider on a later poll."""
 
 
-class WorklistState(WorklistSpec):
+class WorklistState(WorklistRecord):
     @classmethod
     def options(cls, worklist: Mapping, name: str, *, include_request: bool = True) -> dict[str, Any]:
         """Standalone requests inherit global options without requiring a list entry."""
-        if name and '_sources' in worklist:
-            name = schedule_stem(name)
         if name and include_request:
             marker = cls(name).pending_remote_request()
             if marker:
-                from src.ops.remote_operations.training import training_options
+                from src.ops.remote_operations.training_policy import training_options
 
                 return training_options(marker)
-        return cls.entries(worklist).get(name, {'resume': False, 'force': False} | cls._options(worklist))
+        return cls.declared_options(worklist, name)
 
     @classmethod
     def prerequisite_ready(cls, worklist: dict, name: str, prerequisite: str) -> bool:
@@ -69,18 +65,6 @@ class WorklistState(WorklistSpec):
             return continuous_wait_reason(task)
         return None
 
-    def lock(self):
-        self.root.mkdir(parents=True, exist_ok=True)
-        return portalocker.Lock(str(self.path.with_suffix('.lock')), mode='a', timeout=0)
-
-    def pending_remote_request(self) -> dict:
-        if not self.request_path.is_file():
-            return {}
-        marker = json.loads(self.request_path.read_text())
-        if 'remote' not in marker:
-            return {}
-        return {} if self.remote_request_ended(marker) else marker
-
     def request_training(self, request_id: str, *, allow_unlisted: bool = False, remote: dict | None = None):
         """Request this schedule after maintenance; the idle worker owns GPU execution.
 
@@ -90,7 +74,7 @@ class WorklistState(WorklistSpec):
         """
         if not isinstance(request_id, str) or not request_id:
             raise ValueError('A nonempty training request ID is required')
-        from src.res.model.workflow.worklists import load
+        from .worklists import load
         worklist, _, errors = load(automatic=True) if remote is not None else load()
         if remote is not None and errors:
             raise ValueError('Cannot verify automatic worklist')
@@ -98,7 +82,7 @@ class WorklistState(WorklistSpec):
             raise ValueError(f'Worklist entry is blocked: {self.schedule_name}')
         if not allow_unlisted and self.schedule_name not in self.entries(worklist):
             raise ValueError(f'Schedule [{self.schedule_name}] is not in the training worklist')
-        from src.res.model.config.config import ScheduleConfig
+        from src.res.model.config.schedule import ScheduleConfig
         from .worklists import reference_for
         configured = reference_for(worklist, self.schedule_name)
         target = self.reference if '/' in self.reference else configured
@@ -136,7 +120,7 @@ class WorklistState(WorklistSpec):
 
     def _record_remote_intent(self, request: dict, previous: dict, worklist: dict) -> None:
         from src.ops.remote_operations.protocol import identifier
-        from src.ops.remote_operations.training import validate_marker
+        from src.ops.remote_operations.training_policy import validate_marker
 
         identity = identifier(request['id'])
         intent = self.root / 'remote_intents' / (identity + '.json')
@@ -169,7 +153,7 @@ class WorklistState(WorklistSpec):
         """Project a settled operator stop for the exact durable request under the worklist lock."""
         if self.remote_request_ended(marker):
             return
-        from src.ops.scheduling.runtime import RunStore
+        from .runtime import RunStore
 
         if record.get('revisions', {}).get('training_request') != marker:
             return
@@ -179,29 +163,6 @@ class WorklistState(WorklistSpec):
         if (latest and latest.get('phase') in ('killed', 'cancelled') and latest.get('finished_at')
                 and latest.get('operator_stop') and latest.get('suppress_auto_recovery')):
             self.save(**({key: value for key, value in record.items() if key != 'updated_at'} | {'status': 'stopped'}))
-
-    @classmethod
-    def requested_schedules(cls) -> list[str]:
-        """Pending standalone requests, excluding successful matching request IDs.
-
-        Completion uses saved state only, before any schedule YAML lookup. Callers
-        merge this list with the current worklist, whose validation stays independent.
-        Request markers remain on disk for idempotency and history.
-        """
-        root = PATH.lc_machine / 'schedule_worklist' / 'requests'
-        names = []
-        for path in sorted(root.glob('*.json')):
-            request = json.loads(path.read_text())
-            name = request.get('schedule_name')
-            if isinstance(name, str) and name and cls(name).request_path == path and request.get('id'):
-                if 'remote' in request and cls(name).remote_request_ended(request):
-                    continue
-                previous = cls(name).read() or {}
-                completed_request = previous.get('revisions', {}).get('training_request', {})
-                if previous.get('status') == 'success' and completed_request.get('id') == request['id']:
-                    continue
-                names.append(cls(name).schedule_name)
-        return names
 
     def archived_factorseq_revisions(self, ticket: dict, worklist: dict) -> dict:
         """Verify a retired worklist fit without making the archive a schedule search root."""
@@ -224,8 +185,8 @@ class WorklistState(WorklistSpec):
 
     @staticmethod
     def revisions(schedule_name: str, *, worklist=None):
-        from src.res.model.config.config import ScheduleConfig
-        from .schedule_revision import schedule_revision
+        from src.res.model.config.schedule import ScheduleConfig
+        from src.res.model.workflow.schedule_revision import schedule_revision
         from .worklists import load, reference_for, revision_for
 
         if worklist is None:
@@ -253,7 +214,7 @@ class WorklistState(WorklistSpec):
                     if prior.get('revisions') == {**revisions, 'training_request': marker}:
                         revisions['training_request'] = marker
                     return revisions
-                from src.ops.remote_operations.training import validate_marker
+                from src.ops.remote_operations.training_policy import validate_marker
 
                 try:
                     validate_marker(marker, worklist)
@@ -261,38 +222,3 @@ class WorklistState(WorklistSpec):
                     raise ValueError('Registered remote training is no longer eligible') from exc
             revisions['training_request'] = marker
         return revisions
-
-    @staticmethod
-    def decision(previous, revisions, *, force: bool, resume: bool):
-        """Return run/skip reason and effective resume; no time-based policy."""
-        if (previous and previous.get('status') == 'stopped'
-                and previous.get('revisions') == revisions and 'remote' in revisions.get('training_request', {})):
-            return 'completed', resume
-        if force:
-            return 'forced', resume
-        if not previous or previous['status'] != 'success':
-            return 'no successful completion', resume
-        if previous['revisions'] != revisions:
-            return 'worklist or schedule changed', resume
-        return 'completed', resume
-
-    def save(self, **data):
-        record = {'schema_version': 1, 'schedule_name': self.schedule_name, 'updated_at': now(), **data}
-        marker = data.get('revisions', {}).get('training_request', {})
-        previous = self.read() or {}
-        prior = previous.get('revisions', {}).get('training_request', {})
-        if previous.get('status') == 'success' and 'remote' in prior and prior != marker:
-            self._save_outcome(prior, previous)
-        write_json(self.path, record)
-        if 'remote' in marker:
-            self._save_outcome(marker, record)
-
-    def _save_outcome(self, marker: dict, record: dict) -> None:
-        from src.ops.remote_operations.protocol import identifier
-
-        identity = identifier(marker['id'])
-        file = self.root / 'remote_outcomes' / f'{identity}.json'
-        if file.is_file() and json.loads(file.read_text()).get('status') in ('success', 'stopped'):
-            return
-        write_json(file, {key: record[key] for key in ('status', 'model_path', 'training_run_ids', 'updated_at')
-                          if key in record})

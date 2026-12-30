@@ -71,6 +71,9 @@
 - doc: doc/architecture.md
   sources:
     - doc/references/architecture_inventory.tsv
+    - src/ops/model_management/
+    - src/ops/model_services.py
+    - src/ops/artifact_exchange/factor_sequence.py
     - src/ops/tasks/
     - src/ops/rollback/
     - src/res/model/
@@ -185,8 +188,12 @@
     - src/data/preprocess/factor_sequence/
     - src/ops/maintenance_jobs/citic_industry.py
     - src/ops/maintenance_jobs/factor_sequence.py
-    - src/res/model/workflow/execution.py
-    - src/res/model/workflow/worklist_state.py
+    - src/ops/scheduling/worklist_execution.py
+    - src/ops/scheduling/worklist_state.py
+    - src/ops/scheduling/worklist_records.py
+    - src/ops/scheduling/worklists.py
+    - src/ops/scheduling/training_resume.py
+    - src/res/model/workflow/worklist_spec.py
     - tests/models/test_factor_sequence_standard.py
     - configs/schedule/current/factorseq/
     - src/res/algo/nn/model/factor_sequence/
@@ -607,8 +614,22 @@
 - doc: doc/workflows/training_run.md
   sources:
     - src/res/model/training/context.py
+    - src/res/model/lifecycle/preparation.py
+    - src/res/model/config/training_options.py
+    - src/res/model/core/model_path.py
+    - src/res/model/bindings.py
+    - src/ops/model_services.py
+    - src/ops/model_management/prediction.py
+    - tests/models/test_prediction_io.py
     - src/res/model/composition.py
     - src/ops/scheduling/training_context.py
+    - src/ops/scheduling/worklist_execution.py
+    - src/ops/scheduling/worklist_state.py
+    - src/ops/scheduling/worklist_records.py
+    - src/ops/scheduling/worklists.py
+    - src/ops/scheduling/training_resume.py
+    - src/ops/remote_operations/training_policy.py
+    - src/ops/model_management/hidden_source_admin.py
     - tests/models/test_training_context.py
     - src/res/model/data/data_module.py
     - src/res/model/data/jepa.py

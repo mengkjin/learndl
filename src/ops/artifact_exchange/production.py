@@ -9,7 +9,7 @@ import uuid
 import zipfile
 from collections import defaultdict
 from concurrent.futures import Future
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import wraps
 from hashlib import sha256
@@ -21,7 +21,7 @@ from .core import (ArtifactSpec, Config, _copy, atomic_json, digest, fsync_dir, 
 
 __all__ = [
     'CATEGORY', 'PAYLOAD', 'WEIGHTS', 'relative_path', 'members', 'finished_report',
-    'install', 'publisher', 'publish', 'batched', 'saved', 'model_files',
+    'install', 'publisher', 'publish', 'batch_outputs', 'batched', 'saved', 'model_files',
     'publish_approved_model_safe', 'sync_current', 'sync_current_safe',
 ]
 
@@ -397,22 +397,28 @@ def _publisher_safe():
         return None
 
 
+@contextmanager
+def batch_outputs():
+    """Publish once at the outermost boundary, including completed saves before a failure."""
+    active = _publisher_safe() if _SAVES.get() is None else None
+    if active is None:
+        yield
+        return
+    queue: list[tuple[Path, _SaveResult]] = []
+    token = _SAVES.set((active, queue))
+    try:
+        yield
+    finally:
+        _SAVES.reset(token)
+        _publish_safe(queue, active)
+
+
 def batched(function):
     """Group generated versions until this save operation exits."""
     @wraps(function)
     def wrapped(*args, **kwargs):
-        if _SAVES.get() is not None:
+        with batch_outputs():
             return function(*args, **kwargs)
-        active = _publisher_safe()
-        if active is None:
-            return function(*args, **kwargs)
-        queue = []
-        token = _SAVES.set((active, queue))
-        try:
-            return function(*args, **kwargs)
-        finally:
-            _SAVES.reset(token)
-            _publish_safe(queue, active)
     return wrapped
 
 

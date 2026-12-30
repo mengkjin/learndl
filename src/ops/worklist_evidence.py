@@ -106,7 +106,7 @@ def _evidence(row: Member, ref: str, saved: dict, options: dict) -> None:
     from src.res.model.workflow.model_update import update_paused
     from src.res.model.config.schedule_output import validate_model_source
     from src.res.model.lifecycle.training_history import file_revision
-    from src.res.model.workflow.model_management.policy import check_restore
+    from src.ops.model_management.policy import check_restore
     from src.shared.file_ops import real_tree
     from src.shared.model_provenance import metadata_path, read_properties, validate_build
     from src.shared.model_report import ReportReader, resolve_report
@@ -167,7 +167,7 @@ def _signature(doc: dict) -> tuple[str, str]:
 
 def local_revision(name: str) -> tuple[str, str]:
     """Only bind an exact, locally available worklist and its schedule versions."""
-    from src.res.model.workflow.worklists import load
+    from src.ops.scheduling.worklists import load
 
     _, docs, errors = load()
     _require(not errors, str(errors))
@@ -179,7 +179,7 @@ def local_revision(name: str) -> tuple[str, str]:
 
 def _member(row: Member, worklist: dict, ref: str, options: dict) -> None:
     from src.proj.env.schedules import schedule_stem
-    from src.res.model.workflow.worklist_state import WorklistState
+    from src.ops.scheduling.worklist_state import WorklistState
 
     name = schedule_stem(ref)
     state = WorklistState(name)
@@ -227,7 +227,7 @@ def _summary(group: Group) -> dict:
 
 def collect(summary_for: str = '') -> Snapshot:
     from src.proj import MACHINE
-    from src.res.model.workflow.worklists import load
+    from src.ops.scheduling.worklists import load
 
     worklist, docs, errors = load(automatic=True)
     files: dict[str, Group] = {}

@@ -15,9 +15,8 @@ from src.data import DATAVENDOR
 from src.data.loader.trade_data import delisted_price_grace
 from src.res.factor.core.classes.alpha_source import AlphaComponent
 from src.res.portfolio.construction.signals import AlphaComposite
-from src.res.portfolio import Benchmark, Portfolio, Port
+from src.res.portfolio import Benchmark, Portfolio, Port, Universe
 from src.res.portfolio.portfolio_accountant import PortfolioAccount
-from src.res.universe import Universe
 from src.res.portfolio.construction import PortfolioBuilder
 from src.res.portfolio.analytics.top import FrontFace , Perf_Curve , Perf_Excess , Drawdown , Perf_Year , TopCalc
 

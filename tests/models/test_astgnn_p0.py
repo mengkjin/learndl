@@ -17,11 +17,12 @@ from src.res.model.callback.fit import BadAttemptRetrain
 from src.res.model.callback.specific.astgnn import AstgnnStandardizedReturnDiagnostics
 from src.res.model.callback.test.basic import BasicTestResult
 from src.res.model.callback.test.detail import DetailedAlphaAnalysis
+from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
 from src.res.model.lifecycle.model_source import parse_model_source
-from src.res.model.workflow import worklists
-from src.res.model.workflow.worklist_state import WorklistState
+from src.ops.scheduling import worklists
+from src.ops.scheduling.worklist_state import WorklistState
 
 __all__ = []
 
@@ -65,8 +66,8 @@ class AstgnnP0Test(unittest.TestCase):
             self.assertEqual(opts['lifecycle'], {'mode': 'sparse', 'step': 2})
             self.assertEqual((opts['stage'], opts['resume'], opts['force'], opts['short_test']), (0, False, False, False))
             self.assertNotIn('after', opts)
-            cfg = ModelConfig(schedule_name=source['reference'], stage=0, resume=0, selection=0,
-                              short_test=False, lifecycle_options=opts['lifecycle'], vb_level='never').start_model()
+            cfg = start_model(ModelConfig(schedule_name=source['reference'], stage=0, resume=0, selection=0,
+                                          short_test=False, lifecycle_options=opts['lifecycle'], vb_level='never'))
             self.assertTrue(cfg.base_path.base.is_relative_to(root))
             builds.add(cfg.base_path.base)
             self.assertEqual(cfg.queue_of_stages, ['data', 'fit', 'test'])

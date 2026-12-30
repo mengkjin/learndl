@@ -50,6 +50,8 @@ Stock and pooling publications require one row per security for the requested cr
 
 ## Analysis and portfolio inputs
 
+Use `src.res.universe.UniverseMembers` for daily member rows and exclusion flags. Use `src.res.portfolio.Universe` for benchmark constituents and equal-weight portfolios. Only `top-1000` uses the [annual membership cache](../../src/res/portfolio/construction/annual_inputs.md). [Monthly snapshots](../../src/res/universe/prepared_universe.md) keep their own dependency checks.
+
 Use [portfolio](../../src/res/portfolio/) for holdings, benchmarks and accounting,
 [universe](../../src/res/universe/) for eligibility and prepared snapshots,
 and [risk](../../src/res/risk/) for CNE5 and attribution. Use [daily alphas](../../src/res/core/alpha.py) for in-memory signals. Named

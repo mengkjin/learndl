@@ -195,7 +195,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
                 factor.alpha_models()
             with self.logger.timer('FactorFMPTest.load_universe'):
                 from src.res.portfolio.construction.annual_inputs import AnnualPortfolioInputs
-                from src.res.universe.universe import Universe
+                from src.res.portfolio.universe import Universe
 
                 annual = inputs.enter_context(AnnualPortfolioInputs.activate(factor.date))
                 source = Universe(

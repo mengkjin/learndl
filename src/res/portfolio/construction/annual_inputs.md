@@ -10,6 +10,7 @@ its exclusion flags.
 The reader lazily loads the annual files. Requests for an uncovered date,
 missing price, or nonconsecutive return use the existing daily data interfaces.
 A missing universe date uses the daily universe with disk writes disabled.
+Membership requests for other pools bypass the annual top-1000 cache.
 An explicitly configured prepared universe uses its own source and freshness
 checks for all requested dates, even when annual membership covers them.
 Training and standalone resume testing never build or refresh these files.

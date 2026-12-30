@@ -2,19 +2,23 @@
 Daily securities selection and eligibility rules.
 """
 from __future__ import annotations
+from collections.abc import Callable
+
 import pandas as pd
 import numpy as np
 
 from src.data import DATAVENDOR , DataBlock
 from src.proj import DB , CALENDAR , Save , Load , Base , Dates
-from src.res.portfolio import Portfolio, Benchmark
 from .snapshots import StaleUniverse, UniverseSnapshots
 
-__all__ = ['Universe', 'UniverseExclusions']
+__all__ = ['DEFAULT_EXCLUSIONS', 'UniverseMembers', 'UniverseExclusions']
 
-class Universe:
+DEFAULT_EXCLUSIONS = 'st_lowprice_bse_loser_warnst'
+
+class UniverseMembers:
     """
-    Investable universe for a given portfolio
+    Daily constituent data and eligibility filters. A benchmark source is needed
+    only for computing index memberships that are absent from daily snapshots.
     Parameters:
         name : str
         -all : all stocks
@@ -26,49 +30,36 @@ class Universe:
     _cache_max_length : int = 5
     _cache_universes : dict[str , dict[int , pd.DataFrame]] = {}
 
-    def __init__(self , name : str , exclusion : str = 'st_lowprice_bse_loser_warnst', *, prepared_root=None, prepared_mode='off'):
+    def __init__(
+        self, name: str, *, prepared_root=None, prepared_mode='off',
+        benchmark_members: Callable[[str, int, bool], pd.DataFrame] | None = None,
+    ):
+        self._benchmark_members = benchmark_members
         if prepared_mode not in ('off', 'auto', 'required'):
             raise ValueError(prepared_mode)
         self.prepared_root = prepared_root
         self.prepared_mode = prepared_mode
         self.name = name
-        self.exclusion = exclusion
 
         if len(self._cache_universes) <= self._cache_max_length and self.name not in self._cache_universes:
             self._cache_universes[self.name] = {}
 
     def __repr__(self):
-        return f'Universe({self.name})'
+        return f'{type(self).__name__}({self.name})'
 
-    @classmethod
-    def _combine_caches_with_exclusion(
-        cls , dfs : list[pd.DataFrame] ,
-        exclusions : str = 'st_lowprice_bse_loser_warnst'
-    ) -> pd.DataFrame:
-        dfs = [df for df in dfs if df is not None and not df.empty]
+    @staticmethod
+    def select_members(frames: list[pd.DataFrame], exclusions: str = DEFAULT_EXCLUSIONS) -> pd.DataFrame:
+        """Filter daily rows, retaining overlaps between benchmark constituents."""
+        dfs = [df for df in frames if df is not None and not df.empty]
         if not dfs:
-            return pd.DataFrame(columns = ['date' , 'secid' , 'weight'])
+            return pd.DataFrame(columns=['date', 'secid'])
         df = pd.concat(dfs, ignore_index=True)
         requested = set(exclusions.split('_'))
         for exclusion in UniverseExclusions.get_possible_exclusions():
             if exclusion not in requested or exclusion not in df.columns:
                 continue
             df = df.query(f'~{exclusion}').reset_index(drop = True)
-        df['weight'] = 1.0 / df.groupby('date')['secid'].transform('size')
-        df = df.loc[:,['date' , 'secid' , 'weight']]
-        return df
-
-    @classmethod
-    def _get_cache_portfolio(
-        cls , name : str ,
-        exclusions : str = 'st_lowprice_bse_loser_warnst'
-    ) -> Portfolio:
-        if name in cls._cache_universes:
-            dfs = [df.assign(date = date) for date , df in cls._cache_universes[name].items()]
-            df = cls._combine_caches_with_exclusion(dfs , exclusions = exclusions)
-            return Portfolio.from_dataframe(df , name = name)
-        else:
-            return Portfolio(name)
+        return df.loc[:, ['date', 'secid']]
 
     def get_universe_df(self , date : int, *, rebuild=False, write_cache=True) -> pd.DataFrame:
         path = DB.path('universe' , self.name , date)
@@ -87,13 +78,10 @@ class Universe:
                 df = DATAVENDOR.TRADE.get_val(DATAVENDOR.TRADE.closest_date('val' , date)).sort_values('circ_mv' , ascending=False)
                 df = df.query('secid in @secid').iloc[:top_num].loc[:,['secid']].\
                     reset_index().assign(date = date).loc[:,['date' , 'secid']]
-            elif self.name in Benchmark.AVAILABLES:
-                df = Benchmark(self.name).get(date).to_dataframe().loc[:,['date' , 'secid']]
-            elif '+' in self.name:
-                dfs = [Benchmark(univ).get(date).to_dataframe().loc[:,['date' , 'secid']] for univ in self.name.split('+')]
-                df = pd.concat(dfs, ignore_index=True)
+            elif self._benchmark_members is not None:
+                df = self._benchmark_members(self.name, date, write_cache)
             else:
-                raise Exception(f'{self.name} is not a valid benchmark')
+                raise ValueError(f'{self.name} requires a benchmark membership source')
 
         old_columns = tuple(df.columns)
         df_new = UniverseExclusions.append_exclusions(df, date, write_cache=write_cache)
@@ -101,10 +89,11 @@ class Universe:
             Save.df(df_new , path)
         return df
 
-    def get(
+    def members(
         self , dates : Base.alias.DateType | Base.ALL = None ,
-        exclusions : str = 'st_lowprice_bse_loser_warnst', *, write_cache: bool = True
-    ) -> Portfolio:
+        exclusions : str = DEFAULT_EXCLUSIONS, *, write_cache: bool = True
+    ) -> pd.DataFrame:
+        """Return eligible date/security pairs from daily sources or a pinned snapshot."""
         if isinstance(dates , str) and dates == 'all':
             dates = Dates(list(self._cache_universes[self.name].keys()))
         else:
@@ -121,8 +110,7 @@ class Universe:
                 if self.prepared_mode == 'required':
                     raise
             else:
-                frame = self._combine_caches_with_exclusion([frame], exclusions)
-                return Portfolio.from_dataframe(frame, name=self.name)
+                return self.select_members([frame], exclusions)
         dfs : list[pd.DataFrame] = []
         for d in dates:
             if write_cache and self.name in self._cache_universes:
@@ -132,8 +120,7 @@ class Universe:
             else:
                 universe_df = self.get_universe_df(d, write_cache=write_cache)
             dfs.append(universe_df)
-        df = self._combine_caches_with_exclusion(dfs , exclusions = exclusions)
-        return Portfolio.from_dataframe(df , name = self.name)
+        return self.select_members(dfs, exclusions)
 
 class UniverseExclusions:
     """

@@ -92,7 +92,7 @@ class ReinforceFMPTest(BaseFactorAnalyticTest):
         alpha_models = factor.alpha_models()
         universe_portfolio = self.kwargs.pop('universe_portfolio', None)
         if universe_portfolio is None:
-            from src.res.universe import Universe
+            from src.res.portfolio import Universe
             universe_portfolio = Universe('top-1000').get(factor.date).rename('univ')
         benchmarks = [universe_portfolio]
         self.update_kwargs()
