@@ -8,7 +8,7 @@ from typing import Literal
 
 import pandas as pd
 
-from src.ops.financial_version_replay import check_factor_difference
+from src.ops.financial_replay_review import compare_values
 from src.ops.maintenance_stages import bounds, namespace, progress, receipt_revisions, stage
 from src.ops.nightly_factor_repair import Repair, _stats
 from src.ops.nightly_maintenance import disk_reserve_gib
@@ -160,13 +160,13 @@ def _repair(ledger, factor, day, targets, *, allow_create=False, reconcile_listi
         if not path.is_file():
             if not allow_create or targets is not None:
                 raise FileNotFoundError(path)
-            check_factor_difference(name, day, pd.Series(dtype=float), current)
+            compare_values(ledger.guard, name, day, pd.Series(dtype=float), current)
             ledger.mark('writes', item, {'missing': 0, 'filled': int(current.count()), 'revised': 0})
             ledger.publish(calculated, factor.db_src, factor.db_key, day, guard=False)
             ledger.mark('values', item, True)
             return
         original = factor.load_factor(day)
-        check_factor_difference(name, day, original.set_index('secid')[name], current)
+        compare_values(ledger.guard, name, day, original.set_index('secid')[name], current)
         # Only ranks and standardized composites can transmit a change to peers.
         cross_section = targets is None or name.endswith('_rank_delta') or name in _AUGMENT
         changes = {}

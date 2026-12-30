@@ -148,7 +148,12 @@ def _run(guard, revision: str, keys: tuple[str, ...], *, allow_repair: bool = Tr
 
 
 def build(guard, _slot: float, *, allow_repair: bool = True) -> tuple[str, str]:
-    return _run(guard, _REV, KEYS[:2], allow_repair=allow_repair)
+    result = _run(guard, _REV, KEYS[:2], allow_repair=allow_repair)
+    if not allow_repair and result[0] == 'complete':
+        from src.ops.financial_replay_review import require_review
+
+        require_review(guard)
+    return result
 
 
 def verify(guard, _slot: float) -> tuple[str, str]:

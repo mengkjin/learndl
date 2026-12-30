@@ -17,7 +17,7 @@ import pandas as pd
 from src.ops.factor_replay import parallel_values, worker_limit
 from src.ops.factor_replay_worker import Value
 from src.ops.financial_replay_admission import REVIEWED_REPLAY
-from src.ops.financial_version_replay import check_factor_difference
+from src.ops.financial_replay_review import begin_review, compare_values
 from src.ops.maintenance_stages import StageReports, bounds, namespace, progress, receipt_revisions, stage, stat_receipt_dates
 from src.ops.nightly_factor_repair import Repair, _factor_groups, _fingerprint, _INTRADAY, _stats
 from src.ops.nightly_maintenance import disk_reserve_gib
@@ -548,7 +548,7 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
                 with financial_conflict_context(f'cne5_{key}', factor_day=day):
                     series = getattr(model, f'calc_{key}')(day).fillna(0)
                 if active_financial_versions() is not None:
-                    check_factor_difference(f'cne5_{key}', day, frame[key], series)
+                    compare_values(ledger.guard, f'cne5_{key}', day, frame[key], series)
                     if len(series.index.symmetric_difference(frame.index)):
                         raise ValueError(f'CNE5 {key} needs a complete exposure rebuild at {day}')
                 if not frame.index.isin(series.index).all():
@@ -1305,4 +1305,5 @@ def run_reviewed(guard) -> tuple[str, str]:
 
     if not isinstance(guard, _IsolatedCheckpoint) or active_financial_versions() is None:
         raise RuntimeError('Reviewed versions require an isolated replay checkpoint')
+    begin_review(guard)
     return _run(guard, REVIEWED_REPLAY)

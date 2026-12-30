@@ -239,6 +239,8 @@
     - src/ops/financial_version_audit.py
     - src/ops/financial_filing_archive.py
     - src/ops/financial_version_replay.py
+    - src/ops/financial_replay_review.py
+    - tests/automation/test_financial_replay_review.py
     - src/data/loader/financial_timeline.py
     - src/ops/financial_pit_scan.py
     - src/ops/financial_pit_preflight.py

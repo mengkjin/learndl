@@ -1945,3 +1945,16 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 正式计算按现有主机资源上限使用四个日期进程。先核对披露边界，再比较因子、风险、标签、成熟统计、fit/predict 及序列块。用 `computed.json` 和独立账本核对完成范围。无法解释的差异写入 `failure-sample.json` 或冲突日志和 `paused.json`，调度保持暂停。日更继续。启动底表、控制文件、覆盖层或回执发生无解释漂移时阻断恢复。
 
 底表须包括残差标签和 `fit/style`、`fit/y`、`fit/y_lag0`。覆盖层续跑核对已有分区及块摘要，结算写入意图。若 `mmap-publication.json` 存在，先逐块检查未完成的备份与写入。计算完成后等人工验收和生产切换确认，跨日只追赶新增日期和有证据的变化日期。股票序列的正式下游入口只做读回验证。历史残留清理等 v4 和回滚核验结束后单独处理。
+
+#### 隔离回放数值复核
+
+v0.8.25 起，默认沿用上述严格模式。经批准后，可在新一轮 v4 的 `comparison.json` 设置 `"numeric_review": "before_acceptance"`。原暂停目录、准入库及未结写入先核对并整体保留。只携带通过摘要检查的预检分区供隔离扫描重验，重新核准提交、政策和快照。原有差异清单仍可查阅。为便于核对，本模式将所有实际数值变化纳入复核，包括此前只指定证券范围的变化。输入、股票池、候选冲突、非有限数值和存证异常仍阻断。日更及其他代次保持原有行为。
+
+因子和 CNE5 数值写入前，协调进程先在 `admission.sqlite` 的 `value_changes` 存入因子、日期、证券、新旧值，缺失为 SQL NULL。`value_batches` 按因子和日期保存条数、摘要，`value_review` 核对总数和准入范围。让行后按原账本续算，重试不能覆盖原差异。用只读连接检查任一批次，例如
+
+```sql
+SELECT secid, old_value, new_value FROM value_changes
+WHERE factor='epg_est' AND day=20230119 ORDER BY secid;
+```
+
+序列块完成后核验全部证据，`value-review.json` 列出 `scope` 和仍未审核的 `pending`。未核清时保留暂停，不能生成 `computed.json` 或切换。逐批核对每个证券的原始输入、变更日期、公式和新旧结果，保存可复查的证据。人工核准后在同目录 `value-approvals.json` 中填写相同的 `scope`，`decisions` 以 `因子/YYYYMMDD` 为键。每批须提供对应的 `digest`、布尔值 `accept` 和非空 `evidence` 证据位置。只核准全部明细均可解释的批次。缺少决策、内容变动、额外批次或拒绝均不得通过。核对实际暂停原因、原准入和写入后按同代次恢复，再验凭据。生产切换另行确认。
