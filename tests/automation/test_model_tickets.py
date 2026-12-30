@@ -11,7 +11,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.ops.artifact_exchange.core import ArtifactSpec, Config, publish_artifacts, receive
+from src.ops.artifact_exchange.core import ArtifactSpec, publish_artifacts
+from src.shared.artifact_config import Config
+from src.ops.artifact_exchange.receiver import receive
 from src.ops.artifact_exchange.model_builds import archived_builds
 from src.ops.model_management import ModelManagementContext, inventory, manage
 from src.ops.model_management.ticket_status import TicketPeer

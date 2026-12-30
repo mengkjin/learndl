@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
-from src.ops.scheduling import runtime
-from src.ops.scheduling.runtime import RunStore, timeout_message
+from src.ops.scheduling import process_scope, run_notifications, runtime
+from src.ops.scheduling.run_store import RunStore, timeout_message
 from src.ops.scheduling import operator_stop
 
 
@@ -86,8 +86,8 @@ class OperatorStopTests(unittest.TestCase):
                 patch.object(operator_stop, 'members', return_value=[Mock()]),
                 patch.object(operator_stop, 'signal_members', side_effect=signal),
                 patch('src.ops.tasks.task.TaskDatabase', return_value=database),
-                patch.object(runtime, 'members', side_effect=[[Mock()], [], []]),
-                patch.object(runtime, 'signal_members'),
+                patch.object(process_scope, 'members', side_effect=[[Mock()], [], []]),
+                patch.object(process_scope, 'signal_members'),
             ):
                 identity = operator_stop.prepare('managed:scheduler:one', 123, 4)
                 operator_stop.stop('managed:scheduler:one', identity)
@@ -100,8 +100,8 @@ class OperatorStopTests(unittest.TestCase):
                 runtime.inspect_timeouts(store)
                 self.assertEqual(store.get('one')['phase'], 'killed')
                 sender = Mock(return_value=True)
-                self.assertTrue(runtime.deliver_timeout_events(sender, store))
-                self.assertTrue(runtime.deliver_timeout_events(sender, store))
+                self.assertTrue(run_notifications.deliver_timeout_events(sender, store))
+                self.assertTrue(run_notifications.deliver_timeout_events(sender, store))
                 sender.assert_called_once()
                 self.assertIn('Stopped by operator', sender.call_args.args[0])
                 attachment, = sender.call_args.kwargs['attachments']

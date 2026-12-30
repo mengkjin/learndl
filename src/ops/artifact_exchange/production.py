@@ -3,10 +3,8 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import time
 import uuid
-import zipfile
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -18,86 +16,22 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import member_delta, production_delta
-from .core import (ArtifactSpec, Config, _copy, atomic_json, digest, fsync_dir, locked,
-                   publish_artifacts, real_tree, retry, safe_path, sandboxed)
+from .manifest import PAYLOAD, finished_report, production_members, relative_path
+from .core import ArtifactSpec, locked, publish_artifacts, retry
+from src.shared.artifact_config import Config, sandboxed
+from .share import copy_frozen as _copy
+from src.shared.file_ops import atomic_json, file_sha256 as digest, fsync_dir, real_tree
 
 __all__ = [
-    'CATEGORY', 'PAYLOAD', 'WEIGHTS', 'relative_path', 'members', 'finished_report',
+    'CATEGORY',
     'install', 'publisher', 'publish', 'batch_outputs', 'batched', 'saved', 'model_files',
     'publish_approved_model_safe', 'reconcile', 'package_ids',
 ]
 
 CATEGORY = 'production'
-PAYLOAD = 'production'
-WEIGHTS = {'state_dict.pt', 'boost_dict.pt', 'boost_head.pt'}
 _SaveResult = bool | Future[bool]
 _SAVES: ContextVar[tuple[tuple[Config, Path], list[tuple[Path, _SaveResult]], dict[Path, bool]] | None] = ContextVar(
     'production_artifact_saves', default=None)
-
-
-def relative_path(name: str):
-    """Allow only the concrete weight, prediction and portfolio file layouts."""
-    path = safe_path(name)
-    parts = path.parts
-    if any(part.startswith('.') for part in parts):
-        raise ValueError(f'Invalid production member: {name}')
-    if len(parts) >= 5 and parts[0] == 'models' and parts[1] in ('nn', 'boost') and '@' in parts[2]:
-        if (len(parts) == 8 and parts[3] == 'archive' and parts[4].isdigit()
-                and re.fullmatch(r'\d{8}', parts[5]) and path.name in WEIGHTS):
-            return path
-        if (len(parts) == 5 and parts[3] == 'configs'
-                and (path.name in {'model.yaml', 'schedule.yaml'} or re.fullmatch(r'algo\.[\w.-]+\.yaml', path.name))):
-            return path
-    if parts[:2] == ('data', 'Export'):
-        if len(parts) == 6 and parts[2] == 'model_prediction':
-            match = re.fullmatch(re.escape(parts[3]) + r'\.(\d{4})\d{4}\.feather', path.name)
-            if match and parts[4] == match[1]:
-                return path
-        if len(parts) == 5 and parts[2] in ('trading_portfolio', 'factor_model_port'):
-            if re.fullmatch(re.escape(parts[3]) + r'\.\d{8}\.feather', path.name):
-                return path
-        if len(parts) == 5 and parts[2] == 'factor_model_account' and path.suffix == '.tar':
-            return path
-    if parts[:2] == ('results', 'trade'):
-        if len(parts) == 4 and parts[2] == 'trading_ports' and re.fullmatch(r'trading_ports\.\d{8}\.csv', path.name):
-            return path
-        if len(parts) == 5 and parts[2] in ('tracking', 'backtest'):
-            if path.name in ('account.tar', f'{parts[3]}_analytic_data.xlsx', f'{parts[3]}_analytic_plot.pdf'):
-                return path
-        if len(parts) == 6 and parts[2] == 'backtest' and parts[4] == 'portfolio':
-            if re.fullmatch(re.escape(parts[3]) + r'\.\d{8}\.feather', path.name):
-                return path
-    raise ValueError(f'Invalid production member: {name}')
-
-
-def members(manifest):
-    """Validate production metadata before extraction or project writes."""
-    if (manifest['schema_version'] != 2 or 'model_build' in manifest
-            or any(role['kind'] != 'reports' for role in manifest['artifacts'])):
-        raise ValueError('Invalid production package')
-    targets = {}
-    for item in manifest['files']:
-        path = safe_path(item['path'])
-        if 'delta' in item and not member_delta.production_eligible(item['path']):
-            raise ValueError('Unsupported production member delta')
-        if (path.parts[0] != PAYLOAD or type(item.get('mtime_ns')) is not int
-                or not 0 < item['mtime_ns'] < 2**63):
-            raise ValueError('Invalid production file metadata')
-        targets[item['path']] = relative_path(Path(*path.parts[1:]).as_posix())
-    if len(set(targets.values())) != len(manifest['files']):
-        raise ValueError('Duplicate production destination')
-    return targets
-
-
-def finished_report(path):
-    """Excel and PDF writers may be visible to reconciliation before closing."""
-    if path.suffix == '.xlsx':
-        return zipfile.is_zipfile(path)
-    if path.suffix == '.pdf':
-        with path.open('rb') as stream:
-            stream.seek(max(0, path.stat().st_size - 1024))
-            return stream.read().rstrip().endswith(b'%%EOF')
-    return True
 
 
 def install(config, manifest, staging, mapped, *, receipt_files=None, archive_hash=''):
@@ -106,7 +40,7 @@ def install(config, manifest, staging, mapped, *, receipt_files=None, archive_ha
     updates = []
     retained = 0
     missing: member_delta.MissingBaseError | None = None
-    targets = members(manifest)
+    targets = production_members(manifest)
     for item in manifest['files']:
         name = item['path']
         target = real_tree(root / targets[name])

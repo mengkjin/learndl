@@ -10,7 +10,9 @@ import sys
 import time
 from typing import Any
 from pathlib import Path
-from .core import ROOT, atomic_json, digest, locked, real_tree, fsync_dir
+from src.shared.artifact_config import ROOT
+from src.shared.file_ops import atomic_json, file_sha256 as digest, real_tree, fsync_dir
+from .core import locked
 
 __all__ = [
     'LABEL',

@@ -25,6 +25,8 @@ class MicrocapHistoryTest(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.index = self.root / 'microcap_400.feather'
         self.dates = [20240104, 20240105]
+        # The preprocessor bounds a new shard by the host's last trade partition.
+        self.enterContext(patch.object(job.CALENDAR, 'updated', return_value=self.dates[-1]))
         db = self.enterContext(closing(sqlite3.connect(':memory:')))
         self.guard = Mock()
         self.book = job.Repair(db, self.guard, 0, revision='test')

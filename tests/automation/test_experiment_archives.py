@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from src.ops.artifact_exchange.experiment_archives import unpack_experiment
 from src.api.learndl_monitor.experiment_mail import experiment_name
-from src.api.learndl_monitor.experiments import Instances
+from src.api.learndl_monitor.instances import Instances
 
 __all__ = []
 
@@ -51,7 +51,7 @@ class ExperimentArchivesTest(unittest.TestCase):
 
     def test_downloads_are_categorized(self):
         from src.api.pkgs import dashboard
-        from src.ops.artifact_exchange.core import Config
+        from src.shared.artifact_config import Config
 
         for kind in ['tensorboard', 'optuna']:
             folder = self.root / 'results/custom/legacy/model_experiments' / kind

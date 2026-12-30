@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from src.api.cli.ask import AskFlag, AskFor
+from src.api.interaction.ask import AskFlag, AskFor
 from src.api.cli.script_choices import dynamic_choices
 from src.ops.tasks.param_schema import ScriptParamSchema
 from src.ops.tasks.script import ScriptHeader, ScriptParamInput

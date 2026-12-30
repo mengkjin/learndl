@@ -47,7 +47,7 @@ class TaskWatchdogTest(unittest.TestCase):
         self.addCleanup(retry.stop)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.state_path = Path(self.temp_dir.name) / 'state.json'
-        for target in ('src.ops.scheduling.runtime.runtime_dir', 'src.ops.scheduling.config.runtime_dir'):
+        for target in ('src.ops.scheduling.run_store.runtime_dir', 'src.ops.scheduling.config.runtime_dir'):
             patcher = patch(target, return_value=Path(self.temp_dir.name) / 'scheduling')
             patcher.start()
             self.addCleanup(patcher.stop)

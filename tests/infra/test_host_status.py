@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from src.api.learndl_monitor.archive import host_summary, version_status
 from src.ops.tasks.patch_progress import FILENAME as VERSION_FILENAME
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.scheduling import host_status
 from src.shared.file_ops import atomic_json

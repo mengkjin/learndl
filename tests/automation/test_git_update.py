@@ -24,6 +24,8 @@ from unittest.mock import Mock, patch
 import portalocker
 import psutil
 
+from src.ops.scheduling import checkout, maintenance_activity
+
 from src.ops.scheduling import git_update as updater
 from src.ops.watchdog import JobResult, WatchdogJob, run_watchdog
 from src.proj import PATH
@@ -48,8 +50,9 @@ class GitUpdateTest(unittest.TestCase):
         self.before = self.git(self.checkout, 'rev-parse', 'HEAD')
         self.commit('code.py', 'VALUE = 2\n')
         self.after = self.git(self.source, 'rev-parse', 'HEAD')
-        self.training_blocker = updater.training_blocker
-        self.busy = self.enterContext(patch.object(updater, 'training_blocker', return_value=None))
+        self.enterContext(patch.object(checkout, 'runtime_dir', return_value=self.root / 'runtime'))
+        self.training_blocker = maintenance_activity.training_blocker
+        self.busy = self.enterContext(patch.object(maintenance_activity, 'training_blocker', return_value=None))
         self.enterContext(patch.object(updater, 'runtime_dir', return_value=self.root / 'runtime'))
         self.enterContext(patch('src.proj.MACHINE', SimpleNamespace(platform_server=True, name='test-server')))
 
@@ -177,11 +180,11 @@ class GitUpdateTest(unittest.TestCase):
             self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), self.after)
 
     def test_ordinary_git_only_drains_continuous_maintenance_after_other_leases_end(self):
-        from src.ops import maintenance_work, version_patch
+        from src.ops import maintenance_work, patch_admission, version_patch
         from src.ops.scheduling import channels, data_maintenance, git_handoff, maintenance_gate, priority, runner
-        from src.ops.scheduling import config as schedule_config, runtime as runtime_state
+        from src.ops.scheduling import config as schedule_config, run_store as runtime_state
         from src.ops.scheduling.autofix_store import Store, initialize
-        from src.ops.scheduling.runtime import RunStore
+        from src.ops.scheduling.run_store import RunStore
 
         control = self.root.resolve() / 'control'
         runtime = self.root.resolve() / 'runtime'
@@ -199,8 +202,8 @@ class GitUpdateTest(unittest.TestCase):
         self.enterContext(patch.object(maintenance_gate, 'state_dir', return_value=control))
         self.enterContext(patch('src.ops.scheduling.install_request.current', return_value={}))
         self.enterContext(patch('src.ops.scheduling.install_request.reconcile', return_value={}))
-        self.enterContext(patch.object(version_patch, 'admission_reason', return_value=None))
-        self.enterContext(patch.object(version_patch, 'needs_migration', return_value=False))
+        self.enterContext(patch.object(patch_admission, 'admission_reason', return_value=None))
+        self.enterContext(patch.object(patch_admission, 'needs_migration', return_value=False))
         self.enterContext(patch('src.ops.patch_services.PatchServices.reconcile_needed', return_value=False))
         apply_patches = self.enterContext(patch.object(version_patch, 'apply_pending', return_value={'status': 'ready'}))
         self.enterContext(patch.object(data_maintenance, '_yield_reason', return_value=None))
@@ -215,6 +218,7 @@ class GitUpdateTest(unittest.TestCase):
                    runner_created=psutil.Process(supervisor_pid).create_time(),
                    process_created=psutil.Process(worker_pid).create_time())
         runs.put(run)
+        self.enterContext(patch.object(maintenance_activity, 'active_runs', side_effect=runs.active))
         self.busy.side_effect = self.training_blocker
         self.enterContext(patch.object(updater, 'RunStore', return_value=runs))
         self.enterContext(patch.object(FitLock, 'is_held', return_value=False))
@@ -538,10 +542,10 @@ class GitUpdateTest(unittest.TestCase):
                 popen = Mock()
                 popen.return_value.__enter__ = Mock(return_value=process)
                 popen.return_value.__exit__ = Mock(return_value=False)
-                with patch.object(updater.subprocess, 'Popen', popen), \
-                     patch.object(updater.os, 'killpg') as kill:
+                with patch.object(checkout.subprocess, 'Popen', popen), \
+                     patch.object(checkout.os, 'killpg') as kill:
                     with self.assertRaises(updater.GitUpdateError):
-                        updater._git(self.checkout, ['fetch', 'SECRET-REMOTE'], time.monotonic()+1)
+                        checkout.run_git(self.checkout, ['fetch', 'SECRET-REMOTE'], time.monotonic()+1)
                 self.assertEqual([call.args[1] for call in kill.call_args_list],
                                  [signal.SIGTERM, signal.SIGKILL] if stubborn else [signal.SIGTERM])
                 self.assertEqual(popen.call_args.kwargs['env']['GIT_OPTIONAL_LOCKS'], '0')
@@ -550,12 +554,12 @@ class GitUpdateTest(unittest.TestCase):
                 self.assertIn('KILL required' if stubborn else 'no KILL sent', audit)
 
     def test_network_timeout_is_bounded_and_preserves_head(self):
-        original = updater._git
+        original = checkout.run_git
         def timed_out(root, args, deadline, **kwargs):
             if args[0] == 'fetch':
                 raise updater.GitUpdateError('Git command timed out')
             return original(root, args, deadline, **kwargs)
-        with patch.object(updater, '_git', side_effect=timed_out):
+        with patch.object(checkout, 'run_git', side_effect=timed_out):
             result = self.update()
         self.assertEqual(result['status'], 'error')
         self.assertEqual(result['before'], self.before)
@@ -607,25 +611,24 @@ class TrainingActivityTest(unittest.TestCase):
 
     def test_full_pipeline_and_old_fit_lock_are_checked(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(PATH, 'lc_machine', Path(temp)), \
-             patch.object(FitLock, 'is_held', return_value=False) as held, patch.object(updater, 'RunStore') as store:
-            store.return_value.active.return_value = []
+             patch.object(FitLock, 'is_held', return_value=False) as held, patch.object(maintenance_activity, 'active_runs', return_value=[]):
             history = Path(temp) / 'training_history' / 'old-run' / 'run.json'
             history.parent.mkdir(parents=True)
             data = dict(status='running', pid=os.getpid(), process_created=psutil.Process().create_time())
             history.write_text(json.dumps(data))
-            blocker = updater.training_blocker()
+            blocker = maintenance_activity.training_blocker()
             assert blocker is not None
             self.assertIn('pipeline', blocker)
             data['status'] = 'success'
             history.write_text(json.dumps(data))
-            self.assertIsNone(updater.training_blocker())
+            self.assertIsNone(maintenance_activity.training_blocker())
             held.return_value = True
-            blocker = updater.training_blocker()
+            blocker = maintenance_activity.training_blocker()
             assert blocker is not None
             self.assertIn('fit lock', blocker)
             held.return_value = False
             history.write_text('invalid json')
-            blocker = updater.training_blocker()
+            blocker = maintenance_activity.training_blocker()
             assert blocker is not None
             self.assertIn('cannot be verified', blocker)
 
@@ -640,7 +643,7 @@ class WatchdogUpdateOrderTest(unittest.TestCase):
             with patch('src.ops.scheduling.config.installed_config', return_value=None), \
                  patch.object(updater, 'runtime_dir', return_value=root), \
                  patch('src.ops.watchdog._deliver_alerts', side_effect=lambda **_: (order.append('alerts') or True)), \
-                 patch('src.ops.scheduling.runtime.deliver_timeout_events', side_effect=lambda _: (order.append('mail') or True)):
+                 patch('src.ops.scheduling.run_notifications.deliver_timeout_events', side_effect=lambda _: (order.append('mail') or True)):
                 args: dict[str, Any] = dict(task_db=Mock(), cache=Mock(), units=[], state_path=root / 'state.json', email_sender=Mock(), jobs=jobs)
                 self.assertFalse(run_watchdog(**args, now=1000))
                 self.assertEqual(order, ['maintenance', 'alerts', 'mail', 'git'])
@@ -660,7 +663,7 @@ class WatchdogUpdateOrderTest(unittest.TestCase):
             with patch.object(updater, 'runtime_dir', return_value=root), \
                  patch('src.ops.scheduling.config.installed_config', return_value=None), \
                  patch('src.ops.watchdog._deliver_alerts', return_value=True), \
-                 patch('src.ops.scheduling.runtime.deliver_timeout_events', return_value=True):
+                 patch('src.ops.scheduling.run_notifications.deliver_timeout_events', return_value=True):
                 send = Mock(side_effect=[False, True])
                 args: dict[str, Any] = dict(task_db=Mock(), cache=Mock(), units=[], state_path=root / 'state.json', email_sender=send, jobs=[job])
                 self.assertFalse(run_watchdog(**args, now=1000))

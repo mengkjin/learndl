@@ -450,7 +450,7 @@ class AdmissionTests(Fixture):
         self.register()
         self.store.claim('fix-001', supervisor_created=0, scope={'cgroup': '/test'})
         with patch.object(autofix.psutil, 'Process', side_effect=autofix.psutil.NoSuchProcess(999)), \
-             patch('src.ops.scheduling.runtime.members', return_value=[object()]):
+             patch('src.ops.scheduling.process_scope.members', return_value=[object()]):
             self.assertTrue(autofix.reconcile(self.store))
         self.assertEqual(self.saved()['phase'], 'starting')
         self.assertIsNone(self.store.claim('fix-001'))
@@ -470,7 +470,7 @@ class AdmissionTests(Fixture):
         self.store.claim('fix-001', supervisor_created=0)
         self.store.update('fix-001', pid=999999, process_created=0, cgroup='/test', uid=os.getuid())
         with patch.object(autofix.psutil, 'Process', side_effect=psutil.NoSuchProcess(999999)), \
-             patch('src.ops.scheduling.runtime.members', return_value=[object()]):
+             patch('src.ops.scheduling.process_scope.members', return_value=[object()]):
             self.assertTrue(autofix.reconcile(self.store))
         self.assertEqual(self.saved()['phase'], 'starting')
 
@@ -478,8 +478,8 @@ class AdmissionTests(Fixture):
         self.register()
         self.store.claim('fix-001', supervisor_created=0)
         self.store.update('fix-001', pid=999999, process_created=0, effective={'timeout_seconds': 10}, started_at=0)
-        with patch('src.ops.scheduling.runtime.members', return_value=[]), \
-             patch('src.ops.scheduling.runtime.signal_members') as send:
+        with patch('src.ops.scheduling.process_scope.members', return_value=[]), \
+             patch('src.ops.scheduling.process_scope.signal_members') as send:
             autofix.supervise(self.store, now=20)
             self.assertEqual(self.saved()['term_at'], 20)
             self.assertEqual(send.call_args.args[2], autofix.signal.SIGTERM)
@@ -563,7 +563,7 @@ class ScriptContractTests(unittest.TestCase):
                                error_message='business error', exit_message='', exit_files=[], _autofix_primary=True)
         with patch('src.ops.scheduling.runtime.termination_requested', return_value=False), \
              patch('src.ops.scheduling.recovery.script_result'), \
-             patch('src.ops.scheduling.runtime.record_script_email'), \
+             patch('src.ops.scheduling.run_store.record_script_email'), \
              patch.object(autofix_sandbox, 'script_event') as receipt, \
              patch.object(Email, 'send', return_value=True) as sender:
             AutoRunTask.send_email(cast(AutoRunTask, task))
@@ -612,17 +612,17 @@ class TypedParameterTests(unittest.TestCase):
 class WorkerDiagnosticsTests(Fixture):
     def test_waiting_reason_is_durable_without_consuming_id(self):
         from contextlib import nullcontext
-        from src.ops.scheduling import runtime, git_update
+        from src.ops.scheduling import process_scope
         self.register()
         with patch.object(maintenance_gate, 'configured', return_value=True), \
              patch.object(maintenance_gate, 'permit', return_value=nullcontext()), \
              patch.object(autofix.sys, 'platform', 'linux'), \
              patch.object(autofix, 'state_dir', return_value=self.control), \
              patch.object(autofix, 'discover', return_value=True), \
-             patch.object(runtime, 'process_cgroup', return_value='/system.slice/learndl-autofix.service'), \
-             patch.object(git_update, 'training_blocker', return_value='managed task is active'), \
+             patch.object(process_scope, 'process_cgroup', return_value='/system.slice/learndl-autofix.service'), \
+             patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value='managed task is active'), \
              patch.object(autofix, 'runtime_dir', return_value=self.control), \
-             patch.object(autofix.version_patch, 'admission_reason', return_value=None), \
+             patch.object(autofix.patch_admission, 'admission_reason', return_value=None), \
              patch.object(autofix, 'execute') as execute:
             self.assertEqual(autofix.worker(), 0)
             execute.assert_not_called()
@@ -662,8 +662,8 @@ class MailboxSafetyTests(Fixture):
         self.store.claim('fix-001', supervisor_created=0)
         self.store.update('fix-001', pid=999999, effective={'timeout_seconds': 1}, started_at=0,
                           channel=str(self.root / 'missing'), nonce='test')
-        with patch('src.ops.scheduling.runtime.members', return_value=[]), \
-             patch('src.ops.scheduling.runtime.signal_members') as send:
+        with patch('src.ops.scheduling.process_scope.members', return_value=[]), \
+             patch('src.ops.scheduling.process_scope.signal_members') as send:
             autofix.supervise(self.store, now=2)
             send.assert_called_once()
 

@@ -10,7 +10,7 @@ import questionary
 from prompt_toolkit.history import InMemoryHistory
 
 from src.proj import Logger
-from src.api.cli.questionary_style import CLI_SELECT_STYLE
+from src.api.interaction.questionary_style import CLI_SELECT_STYLE
 
 __all__ = [
     'HISTORY_PICK_LIMIT',

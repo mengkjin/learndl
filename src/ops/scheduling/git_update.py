@@ -8,16 +8,14 @@ __all__ = [
     'deliver_update_emails',
     'GitUpdateError',
     'repository_blocker',
-    'training_blocker',
+    'training_blocker',  # Imported by the immutable 0.8.20 storage recovery patch.
     'check_and_update',
     'main',
 ]
 
 import json
 import hashlib
-import os
 import sqlite3
-import signal
 import subprocess
 import sys
 import time
@@ -30,16 +28,18 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 import portalocker
-import psutil
 
+from . import checkout, maintenance_activity
+from .checkout import GitUpdateError
 from .config import runtime_dir
-from .runtime import RunStore
+from .maintenance_activity import training_blocker
+from .run_store import RunStore
 
 from src.ops.console import logger
 from src.ops.mail_policy import routine_git
 
 if TYPE_CHECKING:
-    from src.ops.version_patch import AttemptRecord
+    from src.ops.patch_ledger import AttemptRecord
 
 
 def _mail_store() -> RunStore:
@@ -286,74 +286,13 @@ def deliver_update_emails(sender: Callable, *, notice_id: str | None = None) -> 
     return delivered
 
 
-class GitUpdateError(RuntimeError):
-    pass
-
-
-def _timeout_audit(root, args, pid, termination):
-    # Never persist remote URLs, credentials, command output or arbitrary arguments.
-    temporary = runtime_dir() / f'.git-timeout-{uuid.uuid4().hex}.tmp'
-    try:
-        temporary.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(json.dumps(dict(
-            repository=str(root.resolve()), command=args[0], pid=pid,
-            observed_at=datetime.now(timezone.utc).isoformat(), termination=termination)))
-        temporary.replace(runtime_dir() / 'git-timeout.json')
-    except OSError:
-        pass  # Diagnostics must not prevent terminating a timed-out subprocess.
-    finally:
-        try:
-            temporary.unlink(missing_ok=True)
-        except OSError:
-            pass
-
-
-def _git(root: Path, args: list[str], deadline: float, *, allow_failure: bool = False) -> str:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise GitUpdateError('Git update time budget exhausted')
-    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='Never',
-               GIT_OPTIONAL_LOCKS='0')
-    # A non-interactive watchdog must never wait for an SSH password/passphrase.
-    env.setdefault('GIT_SSH_COMMAND', 'ssh -o BatchMode=yes -o ConnectTimeout=10')
-    command = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'submodule.recurse=false', '-C', str(root), *args]
-    with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
-        try:
-            output, _ = process.communicate(timeout=remaining)
-        except subprocess.TimeoutExpired:
-            _timeout_audit(root, args, process.pid, 'TERM requested')
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                process.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                _timeout_audit(root, args, process.pid, 'KILL required after 5-second TERM grace')
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.communicate(timeout=5)
-            else:
-                _timeout_audit(root, args, process.pid, 'Exited during TERM grace; no KILL sent')
-            raise GitUpdateError('Git command timed out; inspect git-timeout.json for termination evidence') from None
-        if process.returncode and not allow_failure:
-            # Do not copy remote URLs/credential-helper diagnostics into watchdog state.
-            raise GitUpdateError(f'git {args[0]} failed (exit {process.returncode}); inspect repository/authentication')
-        if process.returncode:
-            return ''
-        return output.rstrip('\n') if '--porcelain=v1' in args else output.strip()
-
-
 def repository_blocker(root: Path, deadline: float) -> str | None:
-    if _git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], deadline, allow_failure=True) != 'master':
+    if checkout.run_git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], deadline, allow_failure=True) != 'master':
         return 'current branch is not master'
     from .git_block_notice import MARKERS, observe
     markers = []
     for name in MARKERS:
-        path = Path(_git(root, ['rev-parse', '--git-path', name], deadline))
+        path = Path(checkout.run_git(root, ['rev-parse', '--git-path', name], deadline))
         path = path if path.is_absolute() else root / path
         try:
             info = path.stat()
@@ -363,48 +302,16 @@ def repository_blocker(root: Path, deadline: float) -> str | None:
     observe(_mail_store(), root, markers)
     if markers:
         return 'another Git operation is in progress: ' + ', '.join(item['path'] for item in markers)
-    status = _git(root, ['-c', 'core.quotePath=true', 'status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=none'], deadline)
+    status = checkout.run_git(root, ['-c', 'core.quotePath=true', 'status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=none'], deadline)
     _record_repository_status(root, status)
     if status:
         return 'local changes or untracked files'
     return None
 
 
-def training_blocker(exclude_run_id: str | None = None, *, allow_exited_continuous: bool = False) -> str | None:
-    """FitLock plus full lifecycle records cover data loading and final evaluation."""
-    from src.proj import PATH
-    from src.proj.util.script import FitLock
-    from .data_maintenance import TASK
-
-    if FitLock.is_held():
-        return 'fit lock occupied'
-    for run in RunStore().active():
-        if run['id'] == exclude_run_id:
-            continue
-        # The supervisor writes this after the child and its descendants exit.
-        # The watchdog can finalize the run row after Git takes the leases.
-        if allow_exited_continuous and run.get('owner') == TASK and 'exited_at' in run:
-            continue
-        pid = f' (PID {run["pid"]})' if run.get('pid') else ''
-        return f'managed task {run["id"]}{pid} is active'
-    for path in (PATH.lc_machine / 'training_history').glob('*/run.json'):
-        try:
-            run = json.loads(path.read_text())
-            if run['status'] != 'running':
-                continue
-            process = psutil.Process(run['pid'])
-            if abs(process.create_time() - run['process_created']) < .01 and process.status() != psutil.STATUS_ZOMBIE:
-                return f'training/evaluation pipeline is active (run {path.parent.name}, PID {run["pid"]})'
-        except psutil.NoSuchProcess:
-            continue
-        except (OSError, psutil.Error, ValueError, KeyError, TypeError):
-            return 'training activity cannot be verified'
-    return None
-
-
 @contextmanager
 def _checkout_leases(store, directory: Path, *, version_upgrade: bool):
-    from src.ops.version_patch import CodeBusy, code_lease
+    from src.ops.patch_admission import CodeBusy, code_lease
     from . import git_handoff
     from .maintenance_gate import MaintenanceLockBusy, permit
 
@@ -421,7 +328,7 @@ def _checkout_leases(store, directory: Path, *, version_upgrade: bool):
         except busy:
             if version_upgrade:
                 raise
-            with git_handoff.begin(store, directory, partial(training_blocker, allow_exited_continuous=True)) as deadline:
+            with git_handoff.begin(store, directory, partial(maintenance_activity.training_blocker, allow_exited_continuous=True)) as deadline:
                 if deadline is None:
                     raise
                 while time.monotonic() < deadline:
@@ -498,7 +405,7 @@ def _admitted_update(root, options, *, target_snapshot=None, migrate=None, ordin
         deadline = time.monotonic() + options.get('max_seconds', 45)
         try:
             reason = repository_blocker(root, deadline)
-            head = _git(root, ['rev-parse', 'HEAD'], deadline)
+            head = checkout.run_git(root, ['rev-parse', 'HEAD'], deadline)
             if reason or head != state.get('target'):
                 raise GitUpdateError(reason or 'checkout HEAD differs from the intended target')
             if expected := state.get('full_version'):
@@ -578,18 +485,18 @@ def _installation_summary(root: Path, deadline: float) -> str:
 def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bool = False, full_version=None) -> dict:
     deadline = time.monotonic() + options.get('max_seconds', 45)
     result: dict = {}
-    check_training = partial(training_blocker, allow_exited_continuous=True) if ordinary_git else training_blocker
+    check_training = partial(maintenance_activity.training_blocker, allow_exited_continuous=True) if ordinary_git else maintenance_activity.training_blocker
     try:
         if reason := repository_blocker(root, deadline):
             return {'status': 'deferred', 'reason': reason}
-        before = _git(root, ['rev-parse', 'HEAD'], deadline)
+        before = checkout.run_git(root, ['rev-parse', 'HEAD'], deadline)
         result['before'] = before
         # Fetch only master. Keep the target hash fixed for all subsequent checks
         # instead of reading FETCH_HEAD which another fetch could overwrite.
         if target_snapshot is None:
-            _git(root, ['fetch', '--no-tags', '--no-recurse-submodules', 'origin',
+            checkout.run_git(root, ['fetch', '--no-tags', '--no-recurse-submodules', 'origin',
                         'refs/heads/master:refs/learndl/watchdog-master'], deadline)
-            target = _git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline)
+            target = checkout.run_git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline)
         else:
             expected_before, target = target_snapshot
             if before != expected_before:
@@ -599,18 +506,18 @@ def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bo
             return dict(result, status='up_to_date')
         # Empty output signals merge-base exit 1; asking for the actual base also
         # distinguishes local-ahead/diverged histories without changing them.
-        base = _git(root, ['merge-base', before, target], deadline, allow_failure=True)
+        base = checkout.run_git(root, ['merge-base', before, target], deadline, allow_failure=True)
         if base != before:
             return dict(result, status='deferred', reason='local commits or divergent master; manual review required')
         if reason := check_training():
             return dict(result, status='deferred', reason=reason)
         if target_snapshot is None and (reason := _contract_blocker(root, before, target)):
             return dict(result, status='blocked', reason=reason)
-        changed = _git(root, ['diff', '--name-only', before, target], deadline).splitlines()
+        changed = checkout.run_git(root, ['diff', '--name-only', before, target], deadline).splitlines()
         # Recheck after network access, immediately before replacing any files.
         if reason := repository_blocker(root, deadline):
             return dict(result, status='deferred', reason=reason)
-        if _git(root, ['rev-parse', 'HEAD'], deadline) != before:
+        if checkout.run_git(root, ['rev-parse', 'HEAD'], deadline) != before:
             return dict(result, status='deferred', reason='local HEAD changed during check')
         if reason := check_training():
             return dict(result, status='deferred', reason=reason)
@@ -622,7 +529,7 @@ def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bo
             store = Store(state_dir())
             if target_snapshot is not None and not ordinary_git:
                 from . import channels, upgrade_window
-                if (_git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline) != target
+                if (checkout.run_git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline) != target
                         or not upgrade_window.active(channels.request(store, 'git'), time.time())):
                     return dict(result, status='deferred', reason='Git upgrade changed or expired before checkout')
             # Intent precedes the first write to the checkout; crashes remain
@@ -632,8 +539,8 @@ def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bo
         if full_version:
             result['full_version'] = full_version
         result['checkout_attempted'] = True
-        _git(root, ['-c', 'merge.autostash=false', 'merge', '--ff-only', '--no-edit', '--no-overwrite-ignore', target], deadline)
-        after = _git(root, ['rev-parse', 'HEAD'], deadline)
+        checkout.run_git(root, ['-c', 'merge.autostash=false', 'merge', '--ff-only', '--no-edit', '--no-overwrite-ignore', target], deadline)
+        after = checkout.run_git(root, ['rev-parse', 'HEAD'], deadline)
         if after != target:
             raise GitUpdateError('HEAD changed unexpectedly during automatic update')
         follow_up = []
@@ -654,36 +561,36 @@ def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bo
 
 def _automatic_patch_retry(root, runtime, deadline, head=None):
     """Select a failed patch only once per clean fast-forward commit."""
-    from src.ops import version_patch
+    from src.ops import patch_ledger
 
-    snapshot = version_patch.status(root, runtime)
+    snapshot = patch_ledger.status(root, runtime)
     failed = snapshot['failed']
     if failed is None:
         return None
-    head = head or _git(root, ['rev-parse', 'HEAD'], deadline)
+    head = head or checkout.run_git(root, ['rev-parse', 'HEAD'], deadline)
     if any(row['patch'] == failed['patch'] and row['commit_hash'] == head for row in snapshot['records']):
         return None
     if repository_blocker(root, deadline):
         return None
     previous = failed['commit_hash']
-    if _git(root, ['merge-base', previous, head], deadline, allow_failure=True) == previous:
+    if checkout.run_git(root, ['merge-base', previous, head], deadline, allow_failure=True) == previous:
         return failed['patch']
     return None
 
 
 def _failed_patch_for_remote_check(root, runtime, state, deadline):
     """A verified failed attempt at HEAD can look for a fix before execution admission."""
-    from src.ops import version_patch
+    from src.ops import patch_ledger
     from src.ops.patch_diagnostics import failure_summary
 
     try:
-        snapshot = version_patch.status(root, runtime)
-    except (version_patch.MigrationError, OSError, sqlite3.Error, ValueError, SyntaxError):
+        snapshot = patch_ledger.status(root, runtime)
+    except (patch_ledger.MigrationError, OSError, sqlite3.Error, ValueError, SyntaxError):
         return None  # The normal reconciliation path owns invalid or missing ledgers.
     failed = snapshot['failed']
     if not failed or failed['status'] not in {'failed', 'interrupted'}:
         return None
-    head = _git(root, ['rev-parse', 'HEAD'], deadline)
+    head = checkout.run_git(root, ['rev-parse', 'HEAD'], deadline)
     if state['phase'] in {'checkout', 'blocked'} and (
             not state.get('version_verified') or state.get('version_verified_head') != head
             or state['target'] != head):
@@ -707,7 +614,7 @@ def _channel_update(root, options, *, verify_only=False):
     from .maintenance_gate import permit, MaintenanceBusy, MaintenanceLockBusy, pass_fds
     from .training_maintenance import publish_request
     from .config import installed_config
-    from src.ops import version_patch as version
+    from src.ops import patch_admission, version_patch as version
     from src.ops import upgrade_requests
     from src.ops.patch_services import PatchServices
     from src.shared.file_ops import atomic_json
@@ -727,17 +634,17 @@ def _channel_update(root, options, *, verify_only=False):
         if options.get('enabled') and not verify_only:
             deadline = time.monotonic() + options.get('max_seconds', 45)
             try:
-                _git(root, ['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
+                checkout.run_git(root, ['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
                             '--no-auto-gc', '--refmap=', 'origin',
                             '+refs/heads/master:refs/learndl/watchdog-master'], deadline)
-                target = _git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline)
+                target = checkout.run_git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline)
             except (OSError, GitUpdateError) as exc:
                 fetch_error = exc
             source = manifest = None
             if target:
                 try:
-                    source = _git(root, ['show', f'{target}:{version.VERSION_FILE}'], deadline)
-                    manifest = experimental_upgrade.manifest_at(lambda args: _git(root, args, deadline), target)
+                    source = checkout.run_git(root, ['show', f'{target}:{version.VERSION_FILE}'], deadline)
+                    manifest = experimental_upgrade.manifest_at(lambda args: checkout.run_git(root, args, deadline), target)
                 except (OSError, GitUpdateError):
                     source = None  # Preview metadata is not used to authorize checkout.
             remote_upgrade.record(root, directory, target, source, manifest)
@@ -750,7 +657,7 @@ def _channel_update(root, options, *, verify_only=False):
         installation_id = pending_install_git_check(store.directory)
         checked_repository = False
         try:
-            activated = version.activation(installed_config())
+            activated = patch_admission.activation(installed_config())
             retry_enabled = activated and bool(options.get('enabled')) and options.get('retry_failed_patch_on_update', True)
             requested = upgrade_requests.pending(root, directory, 'watchdog') if activated else None
             if not checkout_pending:
@@ -760,10 +667,10 @@ def _channel_update(root, options, *, verify_only=False):
                     result = {'status': 'ready', 'version': advanced, 'patches': []}
                     return result
             needs_reconciliation = checkout_pending or bool(requested) or (
-                activated and (version.needs_migration(root, runtime) or PatchServices(root, runtime).reconcile_needed()))
+                activated and (patch_admission.needs_migration(root, runtime) or PatchServices(root, runtime).reconcile_needed()))
 
             def migrate(fd):
-                if reason := training_blocker(allow_exited_continuous=checkout_pending and state.get('ordinary_git') is True):
+                if reason := maintenance_activity.training_blocker(allow_exited_continuous=checkout_pending and state.get('ordinary_git') is True):
                     return {'status': 'deferred', 'reason': reason}
                 try:
                     def apply(retry):
@@ -803,7 +710,7 @@ def _channel_update(root, options, *, verify_only=False):
                         if checkout_pending:
                             if (retry_enabled or requested) and state.get('version_verified_head') == state.get('target'):
                                 deadline = time.monotonic() + options.get('max_seconds', 45)
-                                head = _git(root, ['rev-parse', 'HEAD'], deadline)
+                                head = checkout.run_git(root, ['rev-parse', 'HEAD'], deadline)
                                 if head != state['target']:
                                     retry = requested['patch'] if requested and requested['head'] == head else None
                                     if not retry and retry_enabled:
@@ -837,12 +744,12 @@ def _channel_update(root, options, *, verify_only=False):
                 raise fetch_error
             if target is None:
                 raise GitUpdateError('No upstream commit was fetched')
-            before = _git(root, ['rev-parse', 'HEAD'], deadline)
+            before = checkout.run_git(root, ['rev-parse', 'HEAD'], deadline)
             if target == before:
                 upgrade_window.target_changed(store)
                 result = result or {'status': 'up_to_date'}
                 return result
-            if _git(root, ['merge-base', before, target], deadline, allow_failure=True) != before:
+            if checkout.run_git(root, ['merge-base', before, target], deadline, allow_failure=True) != before:
                 result = {'status': 'deferred', 'reason': 'local commits or divergent master'}
                 return result
             if reason := _contract_blocker(root, before, target):
@@ -851,15 +758,15 @@ def _channel_update(root, options, *, verify_only=False):
             if result.get('attempt_id'):
                 result['repair_head'] = target
             try:
-                change = experimental_upgrade.classify(lambda args: _git(root, args, deadline), before, target)
+                change = experimental_upgrade.classify(lambda args: checkout.run_git(root, args, deadline), before, target)
             except (ValueError, SyntaxError, version.MigrationError) as exc:
                 result = dict(result, status='blocked', reason=str(exc))
                 return result
             confirmed_git = change.kind != 'ordinary'
 
             def unchanged():
-                return (_git(root, ['rev-parse', 'HEAD'], deadline) == before
-                        and _git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline) == target)
+                return (checkout.run_git(root, ['rev-parse', 'HEAD'], deadline) == before
+                        and checkout.run_git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline) == target)
 
             if confirmed_git:
                 reason = upgrade_window.reserve(store, directory, before, target, change.kind, interval, unchanged)
@@ -872,7 +779,8 @@ def _channel_update(root, options, *, verify_only=False):
             if reason:
                 result = dict(result, status='deferred', reason=reason)
                 return result
-            check_training = training_blocker if confirmed_git else partial(training_blocker, allow_exited_continuous=True)
+            check_training = (maintenance_activity.training_blocker if confirmed_git else
+                              partial(maintenance_activity.training_blocker, allow_exited_continuous=True))
             with _checkout_leases(store, directory, version_upgrade=confirmed_git):
                 if reason := check_training():
                     result = dict(result, status='deferred', reason=reason)

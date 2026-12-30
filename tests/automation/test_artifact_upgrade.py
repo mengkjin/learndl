@@ -2,7 +2,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from src.ops.artifact_exchange.core import ArtifactSpec, Config, publish_artifacts, receive
+from src.ops.artifact_exchange.core import ArtifactSpec, publish_artifacts
+from src.shared.artifact_config import Config
+from src.ops.artifact_exchange.receiver import receive
 
 
 class ArtifactUpgradeTest(unittest.TestCase):
@@ -16,7 +18,7 @@ class ArtifactUpgradeTest(unittest.TestCase):
         self.rec = Config(True, 'receiver', self.shared, self.root / 'rec', self.root / 'client')
 
     def test_tensorboard_discovery_reads_legacy_and_current_paths(self):
-        from src.api.learndl_monitor.experiments import synced_sources
+        from src.api.learndl_monitor.experiment_sources import synced_sources
 
         self.shared.joinpath('.stfolder').mkdir()
         events = self.root / 'events'

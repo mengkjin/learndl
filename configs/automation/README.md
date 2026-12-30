@@ -12,6 +12,13 @@ Publish source and installed entrypoints together in an idle maintenance window.
 Historical service snapshots remain readable for rollback with matching old code.
 General mail, script locks and task database helpers remain in their existing packages.
 
+Use `scheduling.run_store.active_runs` for a read-only snapshot and
+`scheduling.maintenance_activity.training_blocker` for the full activity check.
+Read patch state through `src.ops.patch_ledger` and acquire leases through
+`src.ops.patch_admission`. The desktop worker in `src.ops.scheduling.desktop_upgrade`
+and the scheduled Git worker share bounded commands in `scheduling.checkout`.
+The desktop command, opt-in setting, manual upgrade procedure and lock files stay unchanged.
+
 This directory is the single editable source for non-training automation settings:
 `tasks.yaml` registers tasks, `updates.yaml` / `backfills.yaml` set calendar times,
 `maintenance.yaml` configures watchdog workers, `hosts/` supplies host overrides,

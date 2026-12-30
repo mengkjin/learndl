@@ -10,7 +10,7 @@ import re
 import time
 from typing import TypedDict
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.console import logger
 from src.ops.remote_operations.protocol import publisher_pairings

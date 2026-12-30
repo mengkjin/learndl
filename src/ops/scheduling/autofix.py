@@ -37,7 +37,7 @@ from .autofix_store import ACTIVE, ROOT, Store, state_dir
 from . import autofix_mailbox as mailbox
 from .config import runtime_dir
 
-from src.ops import version_patch
+from src.ops import patch_admission
 from src.ops.console import logger
 
 
@@ -65,7 +65,7 @@ def reconcile(store):
         # A supervisor crash does not prove its children have stopped.
         if row.get('scope'):
             try:
-                from .runtime import members
+                from .process_scope import members
                 if members(row['scope']):
                     active = True
                     continue
@@ -75,7 +75,7 @@ def reconcile(store):
         if row.get('pid'):
             try:
                 if row.get('cgroup'):
-                    from .runtime import members
+                    from .process_scope import members
                     if members(row):
                         active = True
                         continue
@@ -109,7 +109,7 @@ def discover(store, root):
 
 def supervise(store, now=None):
     """Watchdog backstop, using the scheduler's verified process-scope signalling."""
-    from .runtime import members, signal_members
+    from .process_scope import members, signal_members
     now = time.time() if now is None else now
     for row in store.rows():
         limit = row.get('effective', {}).get('timeout_seconds')
@@ -224,7 +224,7 @@ def _error_tail(path, params):
 def execute(store, root, row):
     """Caller holds exclusive maintenance permission. Claim precedes validation/spawn."""
     key = row['id']
-    from .runtime import process_cgroup, boot_id
+    from .process_scope import process_cgroup, boot_id
     created = psutil.Process().create_time()
     scope = {'pid': os.getpid(), 'runner_pid': os.getpid(), 'process_created': created,
              'uid': os.getuid(), 'boot_id': boot_id(), 'cgroup': process_cgroup(os.getpid())}
@@ -299,8 +299,8 @@ def execute(store, root, row):
                 time.sleep(.2)
             code = process.wait()
             # Retain the exclusive lease until the whole supervised scope exits.
-            from .runtime import members
-            from .runtime import signal_members
+            from .process_scope import members
+            from .process_scope import signal_members
             termination_at = time.monotonic() if timed_out else None
             while live := members(store.get(key)):
                 if time.monotonic() >= deadline:
@@ -327,7 +327,7 @@ def execute(store, root, row):
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
         if process is not None and store.get(key).get('pid'):
-            from .runtime import members
+            from .process_scope import members
             try:
                 if members(store.get(key)):
                     store.event(key + ':interrupted', dict(store.get(key), kind='interrupted', error=f'{type(exc).__name__}: {exc}; surviving processes require reconciliation'))
@@ -380,10 +380,10 @@ def worker_observation(store, status, reason, *, code=0, **fields):
 
 def worker():
     from .maintenance_gate import MaintenanceBusy, configured, permit
-    from .git_update import training_blocker
+    from .maintenance_activity import training_blocker
     if not configured():
         return worker_observation(None, 'disabled', 'Autofix activation is disabled; verify scheduling installation')
-    from .runtime import process_cgroup
+    from .process_scope import process_cgroup
     if sys.platform != 'linux' or not (process_cgroup(os.getpid()) or '').endswith('/learndl-autofix.service'):
         raise RuntimeError('The autofix worker must run in its installed systemd service')
     store = Store(state_dir())
@@ -408,7 +408,7 @@ def worker():
                 return worker_observation(store, 'idle', 'No eligible unattempted IDs; inspect task history for conflicts or terminal outcomes')
             (store.directory / 'pending').touch()
             with (permit(exclusive=True, blocking=False, task_class='autofix', automatic=True),
-                  version_patch.business_lease(runtime_dir())):
+                  patch_admission.business_lease(runtime_dir())):
                 blocker = training_blocker() or recorded_task_blocker()
                 if blocker:
                     return worker_observation(store, 'waiting', blocker)
@@ -423,7 +423,7 @@ def worker():
                     worker_observation(store, 'completed_attempt', outcome.get('error') or outcome['phase'], task_id=outcome['id'], phase=outcome['phase'])
             if not any(r['phase'] == 'queued' for r in store.rows()):
                 (store.directory / 'pending').unlink(missing_ok=True)
-    except (portalocker.LockException, MaintenanceBusy, version_patch.CodeBusy) as exc:
+    except (portalocker.LockException, MaintenanceBusy, patch_admission.CodeBusy) as exc:
         return worker_observation(store, 'waiting', f'Worker/maintenance permit occupied: {type(exc).__name__}: {exc}')
     return 0
 
@@ -452,7 +452,7 @@ def _channel_worker(store):
     if groups and not channels.reserve(store, owner, groups):
         return worker_observation(store, 'waiting', 'Maintenance admission occupied or cooling down')
     try:
-        with permit(blocking=False, task_class=owner, automatic=True), version_patch.business_lease(runtime_dir()):
+        with permit(blocking=False, task_class=owner, automatic=True), patch_admission.business_lease(runtime_dir()):
             if groups:
                 channels.running(store, owner)
             execute(store, ROOT, row)
@@ -461,7 +461,7 @@ def _channel_worker(store):
                 channels.release(store, owner)
             return worker_observation(store, outcome['phase'], outcome.get('error', ''),
                                       code=int(outcome['phase'] != 'success'), task_id=row['id'])
-    except version_patch.CodeBusy as exc:
+    except patch_admission.CodeBusy as exc:
         return worker_observation(store, 'waiting', str(exc), task_id=row['id'])
     except (MaintenanceBusy, portalocker.LockException) as exc:
         from .maintenance_notice import record_failure

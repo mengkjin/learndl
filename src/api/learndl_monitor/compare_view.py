@@ -113,7 +113,7 @@ class ComparisonShelf:
             raise ValueError('Invalid source selection')
         if extra and guest:
             raise PermissionError
-        from .artifact_library import real_tree
+        from src.shared.file_ops import real_tree
         from src.ops.model_management import inventory
 
         records = inventory(self.catalog.management_context()) if selected else {}

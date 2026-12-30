@@ -36,7 +36,8 @@ def _fits_occupied():
 
 
 def _managed_alive(identity):
-    from .runtime import RunStore, members
+    from .process_scope import members
+    from .run_store import RunStore
     run = RunStore().get(identity)
     if run.get('phase') not in ('starting', 'running', 'terminating', 'finalizing') or not run.get('pid'):
         return False
@@ -277,7 +278,7 @@ def pause_request():
         if state.get('promotion'):
             waiting.append(state['promotion'])
         if request_kind(row) in ('rl', 'non_production'):
-            from .runtime import RunStore
+            from .run_store import RunStore
 
             waiting.extend({'id': run['id'], 'kind': automatic_kind(run), 'resource': 'all',
                             'requested_at': run.get('training_requested_at', run['queued_at'])}
@@ -318,7 +319,7 @@ def status(mode=None):
             state['target'] = mode
             _reconcile(state)
         result = dict(state)
-    from .runtime import RunStore
+    from .run_store import RunStore
     from .training_maintenance import candidates
     if available():
         store = RunStore()

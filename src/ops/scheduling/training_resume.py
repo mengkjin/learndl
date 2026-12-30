@@ -30,7 +30,7 @@ def execute(request):
         return resume(ticket)
     if ticket['entry'] == 'promotion':
         from . import model_lifecycle
-        from .runtime import RunStore
+        from .run_store import RunStore
         from src.res.model.lifecycle.lifecycle_promotion import still_requested
         from .worklist_state import AutomaticDeferred
         if not still_requested(ticket['promotion_request']):

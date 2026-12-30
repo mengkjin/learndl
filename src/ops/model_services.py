@@ -66,7 +66,7 @@ class ManagedExperiments:
         register(spec, 'model_compare', str(directory))
 
     def inspect_delivery(self, roots: Mapping[str, Path]):
-        from src.ops.artifact_exchange.core import Config
+        from src.shared.artifact_config import Config
 
         c = Config.load()
         records = []

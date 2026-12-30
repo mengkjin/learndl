@@ -154,7 +154,7 @@ def maintain(task_db, email_sender, *, directory: Path | None = None, now: float
     delivered = True
     if not directory.exists():
         return True
-    from src.ops.scheduling.runtime import operator_task_stop_ids
+    from src.ops.scheduling.run_store import operator_task_stop_ids
     operator_stops = operator_task_stop_ids()
     for path in directory.glob('*/run.json'):
         folder = path.parent

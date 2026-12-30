@@ -6,7 +6,9 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 
-from .core import ArtifactSpec, Config, atomic_json, publish_artifacts
+from .core import ArtifactSpec, publish_artifacts
+from src.shared.artifact_config import Config
+from src.shared.file_ops import atomic_json
 from .share import component
 
 __all__ = ['DEFAULT_TASKS', 'freeze_task_attachments', 'publish_archive']

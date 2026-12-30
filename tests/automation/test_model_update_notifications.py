@@ -8,7 +8,8 @@ from unittest.mock import Mock, patch
 
 from src.api.task_monitor.model_update_history import mail_classification
 from src.ops.scheduling import model_update_notifications as notice
-from src.ops.scheduling.runtime import RunStore, deliver_timeout_events
+from src.ops.scheduling.run_notifications import deliver_timeout_events
+from src.ops.scheduling.run_store import RunStore
 from src.shared.model_update_activity import MODEL_UPDATE
 
 

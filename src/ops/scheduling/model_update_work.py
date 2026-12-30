@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .config import installed_config
-from .runtime import RunStore
+from .run_store import RunStore
 from src.shared.model_update_activity import AutomaticUpdateWaiting, MODEL_UPDATE, is_model_update
 
 if TYPE_CHECKING:

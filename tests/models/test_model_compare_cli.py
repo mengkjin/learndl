@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.api.cli.model_compare import CompareModels, comparison_schema, parse_parameters
-from src.api.cli.ask import AskFlag
+from src.api.interaction.ask import AskFlag
 from src.res.model.analytic.compare import CompareConfig
 
 
@@ -56,7 +56,7 @@ class CompareCliTest(unittest.TestCase):
                      patch('src.api.cli.model_compare.comparison_model_choices', return_value=['a', 'b']), \
                      patch('src.api.cli.model_compare.comparison_schema', return_value=schema), \
                      patch('src.api.cli.model_compare.AskFor.Selections', side_effect=select), \
-                     patch('src.api.cli.model_compare.AskFor.ScriptKwargs', side_effect=configure), \
+                     patch('src.api.cli.script_params.prompt_script_kwargs', side_effect=configure), \
                      patch('src.res.model.analytic.compare.compare_models', side_effect=calculate) as compute:
                     CompareModels().run()
                 self.assertEqual(events, ['select', 'select', 'configure'] + ([] if cancel else ['calculate']))

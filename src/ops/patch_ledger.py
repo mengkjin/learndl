@@ -21,7 +21,7 @@ __all__ = [
     'MIN_DATA_VERSION', 'VERSION_FILE', 'PATCH_DIRECTORY', 'DEFAULT_TIMEOUT', 'VERSION', 'FILENAME',
     'MigrationError', 'version_key', 'code_version', 'parse_code_version', 'Patch', 'AttemptRecord',
     'MigrationStatus', 'discover', 'ledger_path', 'connect', 'read_state', 'inspect', 'preview_pending',
-    'status', 'git',
+    'status', 'git', 'committed_catalog', 'support_paths',
 ]
 
 MIN_DATA_VERSION = '0.7.1'
@@ -354,3 +354,58 @@ def status(root: Path, runtime: Path, *, required: bool = True) -> MigrationStat
 def git(root: Path, *args: str, timeout: float = 15) -> bytes:
     return subprocess.check_output(['git', '-C', str(root), *args], timeout=timeout, stderr=subprocess.DEVNULL,
                                    env=dict(os.environ, GIT_OPTIONAL_LOCKS='0'))
+
+
+def support_paths(folder: Path) -> list[Path]:
+    directory = folder / 'support'
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        raise MigrationError(f'Expected a regular patch support directory: {directory}')
+    paths = sorted(directory.glob('*.py'))
+    for path in paths:
+        if not path.stem.isidentifier() or path.is_symlink() or not path.is_file():
+            raise MigrationError(f'Invalid patch support file: {path}')
+    return paths
+
+
+def committed_catalog(root: Path, commit: str, target: str) -> None:
+    """Do not advance over a patch hidden by a working tree deletion."""
+    entries = git(root, 'ls-tree', '-rz', commit, '--', VERSION_FILE, PATCH_DIRECTORY)
+    tracked = set()
+    expected = {VERSION_FILE}
+    for entry in entries.split(b'\0'):
+        if not entry:
+            continue
+        info, raw_name = entry.split(b'\t', 1)
+        name = os.fsdecode(raw_name)
+        relative = Path(name)
+        if name != VERSION_FILE:
+            parts = relative.parts
+            entrypoint = len(parts) == 4 and (relative.suffix == '.py' or relative.name == 'timeouts.json')
+            support = len(parts) == 5 and parts[3] == 'support' and relative.suffix == '.py'
+            if (not (entrypoint or support) or not VERSION.fullmatch(parts[2])
+                    or version_key(parts[2]) > version_key(target)):
+                continue
+        if not info.startswith((b'100644 blob ', b'100755 blob ')) or (root / name).is_symlink():
+            raise MigrationError(f'Expected a regular committed file: {name}')
+        # Admission also checks pending catalogs. Compare the Git blob ID from
+        # ls-tree directly to avoid starting a Git process per patch per worker.
+        oid = info.split()[2]
+        content = (root / name).read_bytes()
+        digest = hashlib.new('sha256' if len(oid) == 64 else 'sha1', f'blob {len(content)}\0'.encode())
+        digest.update(content)
+        if digest.hexdigest().encode() != oid:
+            raise MigrationError(f'Patch input differs from committed source: {name}')
+        tracked.add(name)
+    for patch in discover(root, target).values():
+        expected.add(patch.relative_path)
+    base = root / PATCH_DIRECTORY
+    if base.is_dir():
+        for folder in base.iterdir():
+            if not VERSION.fullmatch(folder.name) or version_key(folder.name) > version_key(target):
+                continue
+            manifest = folder / 'timeouts.json'
+            if manifest.exists():
+                expected.add(manifest.relative_to(root).as_posix())
+            expected.update(path.relative_to(root).as_posix() for path in support_paths(folder))
+    if tracked != expected:
+        raise MigrationError('The migration catalog differs from the committed checkout')

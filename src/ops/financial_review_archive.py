@@ -8,7 +8,7 @@ import io
 import json
 from pathlib import Path
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.maintenance_jobs.financial_journal import REPLAY_REVISION
 from src.ops.maintenance_jobs.financial_conflicts import _baseline_inventory

@@ -1,7 +1,7 @@
 """Coordinate cooperative data maintenance and supervise its safe checkpoints."""
 from __future__ import annotations
 
-__all__ = ['TASK', 'Checkpoint', 'configured', 'enabled', 'priority_scope', 'checkpoint', 'tick', 'head',
+__all__ = ['TASK', 'LIMIT', 'WorkProgress', 'Checkpoint', 'configured', 'enabled', 'priority_scope', 'checkpoint', 'tick', 'head',
            'read', 'report', 'snapshot', 'priority_fds', 'expired_checkpoint', 'record_timeout', 'MaintenanceYield',
            'checkpoint_item', 'show_progress', 'ReplayEvent', 'ReplayWorker', 'timeout_checkpoint']
 
@@ -25,8 +25,8 @@ from src.ops.paths import ROOT
 from src.shared.file_ops import atomic_json
 
 from .config import installed_config, runtime_dir
+from .maintenance_activity import CONTINUOUS_TASK as TASK
 
-TASK = 'continuous_maintenance'
 LIMIT = 900
 _PRIORITY = frozenset(('daily_update', 'daily_update_force', 'production_model_update',
                        'weekly_update', 'nightly_maintenance', 'rcquant_sec_none'))
@@ -468,9 +468,10 @@ def record_timeout(run):
 def tick():
     """Run the installed one-shot supervisor. The timer owns idle polling."""
     from .maintenance_gate import MaintenanceBusy, permit
-    from .runtime import RunStore, members
+    from .process_scope import members
+    from .run_store import RunStore
     from .runner import _run
-    from src.ops import version_patch
+    from src.ops import patch_admission
     from src.ops.maintenance_work import ready, finish_empty, reconcile_continuous
 
     config = installed_config()
@@ -478,7 +479,7 @@ def tick():
         return 0
     try:
         with (_lock('supervisor', portalocker.LOCK_EX), permit(blocking=False, task_class='data', automatic=True),
-              version_patch.business_lease(runtime_dir()) as fd):
+              patch_admission.business_lease(runtime_dir()) as fd):
             commit = head()
             store = RunStore()
             quarantine = read('quarantine')
@@ -516,7 +517,7 @@ def tick():
             if result.code not in (0, 75) and read('quarantine').get('head') != commit and read(TASK).get('status') != 'error':
                 from src.ops.maintenance_work import failure
                 failure(TASK, result.reason or f'Business process returned {result.code}')
-    except (MaintenanceBusy, version_patch.CodeBusy) as exc:
+    except (MaintenanceBusy, patch_admission.CodeBusy) as exc:
         _report_awaiting(str(exc))
     except portalocker.LockException:
         pass

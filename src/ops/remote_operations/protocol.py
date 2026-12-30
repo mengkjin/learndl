@@ -14,7 +14,7 @@ from time import time
 from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
-from src.ops.artifact_exchange.core import Config, sandboxed
+from src.shared.artifact_config import Config, sandboxed
 from src.shared.file_ops import real_tree
 
 __all__ = ['LIMIT', 'ProtocolError', 'Operation', 'OPERATIONS', 'Pairing', 'Request', 'Receipt',

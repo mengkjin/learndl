@@ -178,7 +178,7 @@ class BackendTaskRecorder:
             pid = int(os.environ['LEARNDL_AUTOFIX_HOST_PID'])
         self.task_db.record_start(self.task_id, pid=pid, start_time=start_time, claim=self._claim_pending)
         if os.getenv('LEARNDL_MANAGED_RUN'):
-            from src.ops.scheduling.runtime import register_task
+            from src.ops.scheduling.run_store import register_task
             register_task(self.task_id)
         return self
 

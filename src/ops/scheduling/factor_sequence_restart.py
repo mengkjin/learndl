@@ -95,7 +95,7 @@ def delete_planned(targets, journal):
 def check_managed_scopes(run_id, runtime):
     """A dead parent is insufficient: its supervised session/cgroup must also be empty."""
     import sqlite3
-    from .runtime import members
+    from .process_scope import members
     database=Path(runtime)/'runs.sqlite'
     with sqlite3.connect(database.resolve().as_uri()+'?mode=ro',uri=True,timeout=3) as conn:
         rows=conn.execute("SELECT data FROM runs WHERE json_extract(data,'$.request_id')=? "

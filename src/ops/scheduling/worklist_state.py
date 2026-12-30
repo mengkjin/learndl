@@ -153,7 +153,7 @@ class WorklistState(WorklistRecord):
         """Project a settled operator stop for the exact durable request under the worklist lock."""
         if self.remote_request_ended(marker):
             return
-        from .runtime import RunStore
+        from .run_store import RunStore
 
         if record.get('revisions', {}).get('training_request') != marker:
             return

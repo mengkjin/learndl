@@ -7,8 +7,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.ops.artifact_exchange.core import Config, digest
-from src.ops.artifact_exchange.model_builds import ALIAS, INDEX, adopt_history, apply_update, validate_model_members
+from src.shared.artifact_config import Config
+from src.shared.file_ops import file_sha256 as digest
+from src.ops.artifact_exchange.model_builds import ALIAS, INDEX, adopt_history, apply_update
+from src.ops.artifact_exchange.manifest import validate_model_members
 from src.proj import PATH
 from src.shared.file_ops import atomic_json
 

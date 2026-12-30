@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from src.proj import PATH
 from src.ops.tasks.task import TaskDatabase, TaskItem
-from src.ops.scheduling.runtime import RunStore
+from src.ops.scheduling.run_store import RunStore
 from src.proj.util.script.task_journal import journal_path, read_journal, save_journal
 
 __all__ = ['CompletionJournalTest']
@@ -22,7 +22,7 @@ class CompletionJournalTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.enterContext(patch.object(PATH, 'runtime', self.root / 'runtime'))
         self.enterContext(patch.object(TaskDatabase, 'get_db_path', return_value=self.root / 'tasks.db'))
-        self.enterContext(patch('src.ops.scheduling.runtime.runtime_dir', return_value=self.root))
+        self.enterContext(patch('src.ops.scheduling.run_store.runtime_dir', return_value=self.root))
         self.db = TaskDatabase()
         self.task = TaskItem(str(PATH.scpt / 'train.py'), cmd='python train.py', create_time=123,
                              status='running', pid=999999, start_time=123)
@@ -81,7 +81,7 @@ class CompletionJournalTest(unittest.TestCase):
         import os
         from src.ops.tasks.recorder import BackendTaskRecorder
         from src.api.task_monitor.core import TaskMonitorRepository
-        from src.ops.scheduling import recovery, runtime
+        from src.ops.scheduling import recovery, process_scope, run_store, runtime
         from src.proj.util.script import ScriptResult, TaskRecorder
         from src.ops.tasks import AutoRunTask
 
@@ -92,7 +92,7 @@ class CompletionJournalTest(unittest.TestCase):
         store.put(run)
         store.link(self.task.id, run['id'])
         self.enterContext(patch.object(recovery, 'RunStore', return_value=store))
-        self.enterContext(patch.object(runtime, 'RunStore', return_value=store))
+        self.enterContext(patch.object(run_store, 'RunStore', return_value=store))
         self.enterContext(patch.dict(os.environ, LEARNDL_MANAGED_RUN=run['id']))
         job = AutoRunTask('production_model_update', email=True)
         self.enterContext(patch.object(job, 'catchers'))
@@ -114,7 +114,7 @@ class CompletionJournalTest(unittest.TestCase):
         self.assertEqual((self.recorded().status, self.recorded().exit_message), ('skipped', reason))
 
         store.put(dict(run, returncode=0))
-        with patch.object(runtime, 'members', return_value=[]):
+        with patch.object(process_scope, 'members', return_value=[]):
             runtime.inspect_timeouts(store, now=200)
         repo = TaskMonitorRepository(self.db.get_db_path(), self.root, autofix_path=self.root / 'no-autofix')
         parent, = repo.list_tasks(window='history', statuses={'skipped'}).tasks

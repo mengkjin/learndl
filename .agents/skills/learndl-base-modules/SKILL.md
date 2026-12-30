@@ -49,7 +49,7 @@ before adding an encoder, replacing an existing file, or handling a legacy index
 | Process pools, proxy/cache callers | `src/proj/util/proxy/` |
 | Script locks and generic script results | `src/proj/util/script/` |
 | Script lifecycle and task records | `src/ops/tasks/` |
-| Terminal launch and CLI widgets | `src/ops/terminal/` and `src/api/cli/` |
+| Terminal launch and CLI widgets | `src/ops/terminal/`, `src/api/cli/` and reusable prompts in `src/api/interaction/` |
 | Watchdog, scheduling, autofix, installation | `src/ops/`; use `learndl-automation` skill |
 | Factor tensors, rolling, neutralize, rank | `src/shared/numeric/tensor.py` |
 | Index align, fillna, `index_merge` | `src/shared/numeric/basic.py` |

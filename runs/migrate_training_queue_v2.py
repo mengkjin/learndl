@@ -16,7 +16,7 @@ from src.ops.paths import ROOT
 from src.ops.scheduling import channels, install_request, priority, training_scheduler
 from src.ops.scheduling.autofix_store import Store, state_dir
 from src.ops.scheduling.config import runtime_dir
-from src.ops.scheduling.git_update import training_blocker
+from src.ops.scheduling.maintenance_activity import training_blocker
 from src.ops.scheduling.idle_worklist import queue_lock
 from src.ops.scheduling.maintenance_gate import permit
 from src.ops.version_patch import code_lease

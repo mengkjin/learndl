@@ -13,7 +13,7 @@ from typing import NotRequired, TypedDict
 
 from yaml import YAMLError
 
-from src.ops import version_patch
+from src.ops import patch_admission
 from src.ops.paths import ROOT, config_directory
 from src.ops.scheduling import install_check, install_request, installer
 from src.ops.scheduling.config import load_config
@@ -152,7 +152,7 @@ def _installation(directory: Path) -> _Installation:
     result: _Installation = {'phase': phase if isinstance(phase, str) else None, 'checked': False, 'changes': []}
     try:
         # Use the installer comparison without requesting sudo or changing installation state.
-        lease = version_patch.code_lease(directory, shared=True) if (directory / 'git_update.lock').is_file() else nullcontext()
+        lease = patch_admission.code_lease(directory, shared=True) if (directory / 'git_update.lock').is_file() else nullcontext()
         with lease:
             _, plan, *_ = install_check.snapshot()
         differences = plan['differences']

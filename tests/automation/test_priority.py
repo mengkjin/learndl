@@ -106,7 +106,7 @@ class PriorityTests(unittest.TestCase):
     def test_calendar_duplicate_trigger_and_busy_queue(self):
         with patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.directory), \
              patch.object(runner, 'runtime_dir', return_value=self.directory), \
-             patch.object(runner.version_patch, 'admission_reason', return_value=None), \
+             patch.object(runner.patch_admission, 'admission_reason', return_value=None), \
              patch.object(maintenance_gate, 'state_dir', return_value=self.directory), \
              patch.object(runner, '_run', return_value=runner.CalendarExit(0)) as execute, \
              patch.dict(os.environ, {'LEARNDL_SCHEDULE_SLOT': '123'}):
@@ -130,12 +130,12 @@ class PriorityTests(unittest.TestCase):
         priority.write(self.store, {'phase': 'checkout', 'target': 'new', 'last_completed': 0})
         with patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.directory), \
              patch.object(git_update, 'repository_blocker', return_value=None), \
-             patch.object(git_update, '_git', return_value='old'):
+             patch('src.ops.scheduling.checkout.run_git', return_value='old'):
             self.assertEqual(git_update._admitted_update(self.root, {})['status'], 'blocked')
             self.assertTrue(priority.git_due(self.store))
         with patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.directory), \
              patch.object(git_update, 'repository_blocker', return_value=None), \
-             patch.object(git_update, '_git', return_value='new'):
+             patch('src.ops.scheduling.checkout.run_git', return_value='new'):
             self.assertEqual(git_update._admitted_update(self.root, {})['status'], 'verified')
             self.assertFalse(priority.git_due(self.store))
 
@@ -239,13 +239,13 @@ class PriorityTests(unittest.TestCase):
 class HelperQueueTests(unittest.TestCase):
     def test_failed_delivery_survives_snapshot_cleanup_without_duplicate_receipt(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(config, 'runtime_dir', return_value=Path(temp)):
-            for target in ('src.ops.scheduling.runtime.deliver_timeout_events',
+            for target in ('src.ops.scheduling.run_notifications.deliver_timeout_events',
                            'src.ops.scheduling.install_request.deliver',
                            'src.ops.scheduling.git_update.deliver_update_emails',
                            'src.ops.tasks.interactive.maintain',
                            'src.ops.cli_recovery.deliver'):
                 self.enterContext(patch(target, return_value=True))
-            self.enterContext(patch('src.ops.scheduling.runtime.timeout_task_ids', return_value=set()))
+            self.enterContext(patch('src.ops.scheduling.run_store.timeout_task_ids', return_value=set()))
             self.enterContext(patch.object(maintenance_gate, 'configured', return_value=False))
             context = MagicMock()
             context.task_db.get_task.return_value = None

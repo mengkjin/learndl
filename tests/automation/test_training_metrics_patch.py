@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.proj import PATH, Save
 from src.res.model.evaluation.metric.stage_metrics import ModelMetrics
 from src.res.model.evaluation.metric.workbooks import EPOCH_KEYS

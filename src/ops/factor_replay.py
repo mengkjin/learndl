@@ -97,7 +97,7 @@ def _settings(guard: Checkpoint) -> dict:
 
 
 def _training_active() -> bool:
-    from src.ops.scheduling.runtime import RunStore
+    from src.ops.scheduling.run_store import RunStore
 
     return any((run.get('training_priority') or run.get('owner') == 'idle_worklist')
                and run['phase'] in ('starting', 'running', 'terminating')
@@ -312,7 +312,7 @@ def _metric_sample(seconds: float) -> TimingSample:
 
 
 def _admitted_identity(profile: Profile) -> ReplayIdentity:
-    from src.ops.scheduling.runtime import RunStore
+    from src.ops.scheduling.run_store import RunStore
 
     identity = replay_identity(profile)
     run_id = os.environ.get('LEARNDL_MANAGED_RUN')

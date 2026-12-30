@@ -340,7 +340,7 @@ def main():
                 self.reply({'error': str(exc)}, 400)
 
         def upgrade_operation(self, operation, code=200):
-            from src.ops.version_patch import MigrationError
+            from src.ops.patch_ledger import MigrationError
             import sqlite3
 
             try:

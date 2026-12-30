@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.shared.file_ops import real_tree
 from .protocol import Pairing, canonical
 

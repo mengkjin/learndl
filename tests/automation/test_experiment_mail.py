@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from src.api.learndl_monitor.experiment_mail import send_experiment
 from src.ops.artifact_exchange.experiment_archives import unpack_experiment
-from src.api.learndl_monitor.experiments import Instances
+from src.api.learndl_monitor.instances import Instances
 
 __all__ = []
 

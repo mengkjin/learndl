@@ -1,7 +1,7 @@
 """Public API for the fixed remote operation registry."""
 from __future__ import annotations
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.remote_operations.managed import ManagedOperation, managed_operations, model_tickets
 from src.ops.remote_operations.protocol import Pairing, ProtocolError, Receipt
 from src.ops.remote_operations.service import Delivery, OperationsClient

@@ -13,7 +13,7 @@ from typing import Final
 from .file_ops import real_tree
 from .project_root import find_project_root
 
-__all__ = ['Config', 'ROOT', 'DEFAULT_CONFIG', 'MAX_BYTES', 'MAX_FILES', 'PACKAGE_DIRECTORY', 'TASK_LOG_CLEANUP']
+__all__ = ['Config', 'sandboxed', 'ROOT', 'DEFAULT_CONFIG', 'MAX_BYTES', 'MAX_FILES', 'PACKAGE_DIRECTORY', 'TASK_LOG_CLEANUP']
 
 ROOT = find_project_root(__file__)
 DEFAULT_CONFIG = ROOT / '.local_resources/artifact_exchange/config.json'
@@ -21,6 +21,10 @@ MAX_BYTES = 4 * 1024**3
 MAX_FILES = 50000
 PACKAGE_DIRECTORY = 'artifact_exchange'
 TASK_LOG_CLEANUP: Final = 'receiver_archive'
+
+
+def sandboxed():
+    return bool(os.environ.get('LEARNDL_AUTOFIX_ID')) or Path('/run/learndl-autofix.json').exists()
 
 
 @dataclass

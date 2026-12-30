@@ -182,7 +182,7 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
 
 
 def _read():
-    from src.ops.artifact_exchange.core import Config
+    from src.shared.artifact_config import Config
     from src.ops.scheduling.config import runtime_dir
     from .services import ROOT
 

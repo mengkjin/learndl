@@ -4,7 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import production
-from .core import Config
+from .manifest import relative_path
+from src.shared.artifact_config import Config
 
 __all__ = ['sync_current', 'sync_current_safe']
 
@@ -29,7 +30,7 @@ def _inventory(root: Path) -> list[Path]:
             if not path.is_file():
                 continue
             try:
-                production.relative_path(path.relative_to(root).as_posix())
+                relative_path(path.relative_to(root).as_posix())
             except ValueError:
                 continue
             paths.append(path)

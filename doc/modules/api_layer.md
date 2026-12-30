@@ -19,7 +19,9 @@ src/api/
 │   ├── update.py         # UpdateAPI
 │   ├── notification.py   # NotificationAPI
 │   ├── dashboard.py      # DashboardAPI, TSBoardAPI, OptunaDBAPI
+│   ├── storage.py        # create_storage_report for console and CLI
 │   └── test.py           # TestAPI
+├── interaction/          # Prompts, session state, history and dashboard selection
 ├── cli/                   # DirectCall operations
 │   ├── app.py            # LaunchLearndlMonitor, LaunchTaskMonitor
 │   ├── computer.py       # Machine / environment helpers
@@ -36,9 +38,13 @@ src/api/
 
 ## Import Conventions
 
+Business entry points and the console can use shared prompts without loading terminal commands. The [interaction package](../../src/api/interaction/) depends on neither `cli` nor `pkgs`. For command-specific script forms use `src.api.cli.script_params.prompt_script_kwargs`. See [calling services without a menu](interactive_app.md#calling-services-without-a-menu).
+
 | Use case | Import |
 |----------|--------|
 | Pipeline scripts & notebooks | `from src.api.pkgs import DataAPI, ModelAPI, …` |
+| Shared prompts | `from src.api.interaction.ask import AskFor` |
+| Storage report | `from src.api.pkgs.storage import create_storage_report` |
 | One-off CLI actions | `from src.api.cli.files import ArchiveCurrentModel` |
 | Launch the terminal menu | `python -m src.ops.launcher cli` |
 | Endpoint schema | `from src.api.contract import APIEndpoint` |

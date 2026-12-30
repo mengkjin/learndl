@@ -13,7 +13,7 @@ from src.ops.tasks import business_schedule
 from src.ops.paths import config_directory
 from src.ops.scheduling.config import load_config
 from src.ops.scheduling.recovery import record
-from src.ops.scheduling.runtime import RunStore
+from src.ops.scheduling.run_store import RunStore
 
 __all__ = []
 

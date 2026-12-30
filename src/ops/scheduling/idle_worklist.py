@@ -33,9 +33,11 @@ import psutil
 
 from .config import installed_config, runtime_dir
 from .worklists import version
-from .runtime import RunStore, members, process_cgroup, boot_id, finish_idle_event
+from .process_scope import members, process_cgroup, boot_id
+from .run_store import RunStore
+from .runtime import finish_idle_event
 
-from src.ops import version_patch
+from src.ops import patch_admission
 from src.ops.console import logger
 from src.shared.model_update_activity import AutomaticUpdateWaiting, MODEL_UPDATE, is_model_update
 
@@ -231,9 +233,9 @@ def dispatch(options: dict, store: RunStore | None = None) -> dict:
     if paused():
         return {'idle_worklist': PAUSE_REASON}
     try:
-        with version_patch.business_lease(runtime_dir()):
+        with patch_admission.business_lease(runtime_dir()):
             return _dispatch(options, store or RunStore(), admit_update_resumes=False)
-    except version_patch.CodeBusy as exc:
+    except patch_admission.CodeBusy as exc:
         return {'idle_worklist': str(exc)}
 
 
@@ -453,7 +455,7 @@ def worker() -> int:
     if paused():
         return 0
     try:
-        with (version_patch.business_lease(runtime_dir()) as code_fd,
+        with (patch_admission.business_lease(runtime_dir()) as code_fd,
               ScriptLock('idle_worklist_worker', timeout=1, wait_time=2), ExitStack() as leases):
             store = RunStore()
             mode, switching = scheduler.policy()
@@ -557,7 +559,7 @@ def worker() -> int:
                 request.update(phase='starting', started_at=time.time())
                 store.put(request)
             return _launch(request, store, code_fd)
-    except version_patch.CodeBusy as exc:
+    except patch_admission.CodeBusy as exc:
         logger.info('Idle worklist waiting: %s', exc)
         return 0
     except (portalocker.LockException, BlockingIOError, TimeoutError):

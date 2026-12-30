@@ -109,8 +109,8 @@ class InstallationCheckTest(unittest.TestCase):
               patch.object(check, 'snapshot', return_value=self.data),
               patch.object(check, 'permission', return_value=self.grant),
               patch.object(check.install_request, 'current', return_value={}),
-              patch.object(check.version_patch, 'code_lease', return_value=nullcontext()),
-              patch.object(check.version_patch, 'needs_migration', return_value=True),
+              patch.object(check.patch_admission, 'code_lease', return_value=nullcontext()),
+              patch.object(check.patch_admission, 'needs_migration', return_value=True),
               patch.object(check.install_flow, 'transact') as transact,
               patch.object(check, 'notify') as notify):
             check.check()
@@ -123,8 +123,8 @@ class InstallationCheckTest(unittest.TestCase):
               patch.object(check, 'snapshot', return_value=self.data),
               patch.object(check, 'permission', return_value=self.grant),
               patch.object(check.install_request, 'current', return_value={}),
-              patch.object(check.version_patch, 'code_lease', side_effect=lambda *a, **k: nullcontext()),
-              patch.object(check.version_patch, 'needs_migration', return_value=False),
+              patch.object(check.patch_admission, 'code_lease', side_effect=lambda *a, **k: nullcontext()),
+              patch.object(check.patch_admission, 'needs_migration', return_value=False),
               patch.object(check.install_flow, 'admission', side_effect=lambda **k: nullcontext()),
               patch.object(check.install_flow, 'transact', transact),
               patch.object(check, 'notify')):
@@ -152,8 +152,8 @@ class InstallationCheckTest(unittest.TestCase):
               patch.object(check, 'snapshot', return_value=data),
               patch.object(check, 'permission', side_effect=AssertionError('sudo authorization read')),
               patch.object(check.install_request, 'current', return_value={}),
-              patch.object(check.version_patch, 'code_lease', side_effect=lambda *a, **k: nullcontext()),
-              patch.object(check.version_patch, 'needs_migration', return_value=False),
+              patch.object(check.patch_admission, 'code_lease', side_effect=lambda *a, **k: nullcontext()),
+              patch.object(check.patch_admission, 'needs_migration', return_value=False),
               patch.object(check.install_flow, 'admission', side_effect=lambda **k: nullcontext()),
               patch.object(check.install_flow, 'transact') as transact):
             check.check()
@@ -257,7 +257,7 @@ class InstallationSnapshotTest(unittest.TestCase):
                     path.write_bytes(bytes.fromhex(encoded))
                 self.assertEqual(check.snapshot()[-1], {})
                 self.assertEqual(check.installation_summary(), 'Watchdog installation: current')
-                with (patch.object(check.version_patch, 'code_lease', return_value=nullcontext()),
+                with (patch.object(check.patch_admission, 'code_lease', return_value=nullcontext()),
                       patch.object(check, 'clear_episode') as clear, patch.object(check, 'notify') as notify):
                     check.check()
                     clear.assert_called_once()

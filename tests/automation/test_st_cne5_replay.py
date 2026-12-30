@@ -41,7 +41,7 @@ class STCNE5Test(unittest.TestCase):
         self.enterContext(patch.object(cne5, 'DATAVENDOR', vendor))
         self.enterContext(patch.object(job, 'active_financial_versions', return_value=object()))
         self.use_history = self.enterContext(patch.object(stock_info, 'use_st_history', return_value=nullcontext()))
-        self.check = self.enterContext(patch.object(job, 'check_factor_difference'))
+        self.check = self.enterContext(patch.object(job, 'compare_values', autospec=True))
         self.enterContext(patch.object(job, '_model_dates', return_value=self.days))
         self.enterContext(patch.object(job.DB, 'load', side_effect=lambda src, key, d: self.tables[d].reset_index()))
         self.published = []

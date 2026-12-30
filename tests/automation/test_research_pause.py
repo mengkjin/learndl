@@ -11,7 +11,7 @@ from unittest.mock import patch
 import psutil
 
 from src.ops.scheduling import idle_worklist, research_pause, training_scheduler
-from src.ops.scheduling.runtime import RunStore
+from src.ops.scheduling.run_store import RunStore
 
 __all__ = ['ResearchPauseTest']
 

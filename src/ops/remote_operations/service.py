@@ -10,7 +10,7 @@ from subprocess import TimeoutExpired, run
 from time import time
 from typing import Literal, NotRequired, TypedDict
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.console import logger
 from src.ops.scheduling.host_status import FILENAME, host_directory, read_host_status
@@ -111,7 +111,7 @@ def accept(config: Config, envelope: Mapping[str, object], *, now: float | None 
 
         lease_directory = runtime_dir()
         lease_directory.mkdir(parents=True, exist_ok=True)
-    from src.ops.version_patch import code_lease
+    from src.ops.patch_admission import code_lease
     with (code_lease(lease_directory, shared=True) if lease_directory is not None else nullcontext()), closing(sqlite3.connect(database, timeout=2)) as connection, connection:
         connection.execute('''CREATE TABLE IF NOT EXISTS remote_receipt (
             actor TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, receipt TEXT NOT NULL,

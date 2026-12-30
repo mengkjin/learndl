@@ -18,7 +18,8 @@ from src.ops.tasks.remote_archive import TaskArchive
 from src.ops.tasks.remote_transport import Publisher, RETENTION, handoff_path
 from src.ops.tasks.log_handoff import task_key
 from src.api.task_monitor.web_api import TaskCenter
-from src.ops.artifact_exchange.core import Config, receive
+from src.shared.artifact_config import Config
+from src.ops.artifact_exchange.receiver import receive
 from src.shared.file_ops import atomic_json
 from tests.task_monitor.test_core import _create_database
 
@@ -63,7 +64,8 @@ from pathlib import Path
 import sys
 from unittest.mock import patch
 
-from src.ops.artifact_exchange.core import Config, receive
+from src.shared.artifact_config import Config
+from src.ops.artifact_exchange.receiver import receive
 from src.ops.debug_knowledge import shadow
 from src.ops.tasks.remote_archive import TaskArchive
 from src.ops.tasks.remote_reader import RemoteCache

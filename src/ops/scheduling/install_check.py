@@ -19,14 +19,16 @@ import portalocker
 
 from src.ops.console import logger
 from src.ops.paths import ROOT, config_directory
-from src.ops import version_patch
+from src.ops import patch_admission
 from . import installer, install_flow, install_request
 from .config import installed_config, load_config, runtime_dir, schedule_slots
 from .install_impact import generation, publish, safe_parameters
 from .install_state import render_changes
 from . import retiming_privileged as privileged
 
-__all__ = ['RETIMING', 'privileged_command', 'check', 'authorize', 'installation_summary']
+__all__ = ['RETIMING', 'privileged_command', 'check', 'authorize', 'installation_summary',
+           'authorized', 'clear_episode', 'context', 'notify', 'online_parameters', 'permission',
+           'permission_directory', 'publish_parameters', 'retiming_tasks', 'snapshot']
 
 RETIMING: ContextVar[bool] = ContextVar('authorized_retiming', default=False)
 
@@ -216,7 +218,7 @@ def _decision(data, directory):
     parameters = online_parameters(data)
     if not parameters and not authorized(data, permission()):
         return 'authorization required', {}, None
-    if version_patch.needs_migration(ROOT, directory.parent):
+    if patch_admission.needs_migration(ROOT, directory.parent):
         return 'blocked by version patch', {}, None
     failure_path = directory / 'automatic-retiming-failure.json'
     if failure_path.exists():
@@ -252,7 +254,7 @@ def check():
         report = partial(notify, checked_at=time.time())
         location = context()
         try:
-            with version_patch.code_lease(directory, shared=True):
+            with patch_admission.code_lease(directory, shared=True):
                 data = snapshot()
                 location, plan, old, manifest, actual, changes = data
                 event, parameters, error = _decision(data, directory)
@@ -289,7 +291,7 @@ def check():
                     finally:
                         RETIMING.reset(token)
                 report('retiming completed', changes, location, applied=True)
-        except (version_patch.CodeBusy, portalocker.exceptions.LockException, install_flow.MaintenanceBusy):
+        except (patch_admission.CodeBusy, portalocker.exceptions.LockException, install_flow.MaintenanceBusy):
             return
         except Exception as exc:
             logger.error('Installation check failed: %s', exc)

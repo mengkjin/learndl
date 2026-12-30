@@ -13,9 +13,10 @@ from src.api.task_monitor.core import TaskMonitorRepository
 from src.ops.tasks.remote import collect
 from src.ops.tasks.remote_archive import TaskArchive
 from src.ops.tasks.remote_transport import Publisher
-from src.ops.artifact_exchange.core import Config, receive
+from src.shared.artifact_config import Config
+from src.ops.artifact_exchange.receiver import receive
 from src.ops.debug_knowledge.shadow import collect as observe_logs
-from src.ops.scheduling.runtime import RunStore
+from src.ops.scheduling.run_store import RunStore
 from src.ops.tasks.launch import capture_launch, parse_launch
 from src.ops.tasks.task import TaskDatabase, TaskItem
 from src.proj import PATH
@@ -67,7 +68,7 @@ class LaunchTest(unittest.TestCase):
         db_path = self.root / 'tasks.db'
         repo = TaskMonitorRepository(db_path, self.root / 'runtime')
         with (patch.object(TaskDatabase, 'get_db_path', return_value=db_path),
-              patch('src.ops.scheduling.runtime.timeout_override', return_value={})):
+              patch('src.ops.scheduling.run_store.timeout_override', return_value={})):
             db = TaskDatabase()
             task = TaskItem(str(PATH.scpt / 'test.py'), create_time=111.0, status='starting').set_task_db(db)
             task.dump()

@@ -9,7 +9,8 @@ from uuid import uuid4
 
 import portalocker
 
-from src.ops.artifact_exchange.core import Config, locked
+from src.shared.artifact_config import Config
+from src.ops.artifact_exchange.core import locked
 from src.ops.console import logger
 from src.ops.artifact_exchange.model_builds import load
 from src.shared.file_ops import atomic_json, real_tree

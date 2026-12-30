@@ -15,7 +15,8 @@ import time
 import portalocker
 
 from .autofix_store import Store, state_dir
-from .runtime import RunStore, members, signal_members
+from .process_scope import members, signal_members
+from .run_store import RunStore
 from .maintenance_gate import MaintenanceBusy
 
 IDENTITY = ('pid', 'process_created', 'runner_pid', 'uid', 'boot_id', 'cgroup')

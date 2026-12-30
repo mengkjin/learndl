@@ -9,7 +9,7 @@ from src.api.cli.base import DirectCall
 from src.proj import Logger, PATH
 from src.api.cli import AskFor
 
-__all__ = ['CompareModels']
+__all__ = ['CompareModels', 'comparison_schema', 'parse_parameters']
 
 
 def comparison_schema():
@@ -98,9 +98,11 @@ class CompareModels(DirectCall):
 
         names = [choices[i - 1] for i in selected.results]
         Logger.note('Selected models: ' + ', '.join(names))
+        from src.api.cli.script_params import prompt_script_kwargs
+
         schema = comparison_schema()
         while True:
-            parameters = AskFor.ScriptKwargs(
+            parameters = prompt_script_kwargs(
                 schema, help_description='Use comparison defaults or customize dates, metrics and output analysis.',
             )
             if not parameters.valid or parameters.result is None:

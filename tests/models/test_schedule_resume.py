@@ -15,7 +15,7 @@ import torch
 import yaml
 
 from src.res.model.training import recording
-from src.api.cli import resume as cli_resume
+from src.api.interaction import resume as cli_resume
 from src.proj import PATH
 from src.res.model.lifecycle import schedule_resume as recovery
 from src.res.model.lifecycle import training_history as history

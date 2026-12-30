@@ -7,7 +7,10 @@ import unittest
 from unittest.mock import patch
 
 from src.api.learndl_monitor.artifact_library import Library
-from src.ops.artifact_exchange.core import ArtifactSpec, Config, atomic_json, publish_artifacts, receive
+from src.ops.artifact_exchange.core import ArtifactSpec, publish_artifacts
+from src.shared.artifact_config import Config
+from src.shared.file_ops import atomic_json
+from src.ops.artifact_exchange.receiver import receive
 from src.ops.artifact_exchange.model_builds import archived_builds, load, INDEX, PENDING
 from src.res.model.identity.model_identity import build_identity
 
@@ -19,7 +22,7 @@ class ModelBuildTest(unittest.TestCase):
         work = TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name).resolve()
-        self.enterContext(patch('src.ops.artifact_exchange.core.ROOT', self.root))
+        self.enterContext(patch('src.ops.artifact_exchange.receiver.ROOT', self.root))
         share = self.root / 'share'
         (share / '.stfolder').mkdir(parents=True)
         self.pub = Config(True, 'publisher', share, self.root / 'pub', self.root / 'pub-results', source_host='server')
@@ -204,7 +207,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertEqual(receive(self.rec)[0]['status'], 'received')
 
         library = Library('model_preview', self.rec, self.root / 'monitor')
-        self.enterContext(patch('src.api.learndl_monitor.experiments.Instances.discover', return_value=[]))
+        self.enterContext(patch('src.api.learndl_monitor.instances.Instances.discover', return_value=[]))
 
         def execute(action, build, value=None):
             entry = next(row for row in inventory(library.management_context()).values() if row['build'] == build['name'])
@@ -248,7 +251,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertEqual((numbered / 'results/report.txt').read_text(), 'update')
         self.assertEqual(report.read_text(), 'new build')
 
-        from src.api.learndl_monitor.experiments import synced_sources
+        from src.api.learndl_monitor.experiment_sources import synced_sources
 
         for rows in synced_sources(self.rec.results).values():
             source, = rows
@@ -281,7 +284,7 @@ class ModelBuildTest(unittest.TestCase):
         self.enterContext(patch.object(PATH, 'model_nn', base / 'nn'))
         self.enterContext(patch.object(PATH, 'model_archive', archive))
         self.enterContext(patch('src.res.model.core.model_path.ModelPath.log_file'))
-        self.enterContext(patch('src.api.learndl_monitor.experiments.Instances.discover', return_value=[]))
+        self.enterContext(patch('src.api.learndl_monitor.instances.Instances.discover', return_value=[]))
         library = Library('model_preview', self.rec, self.root / 'monitor')
 
         def plan(operation, entry, value=None):
@@ -386,7 +389,7 @@ class ModelBuildTest(unittest.TestCase):
 
         self.enterContext(patch.object(PATH, 'lc_machine', self.root / 'machine'))
         self.enterContext(patch('src.res.model.core.model_path.source_models', return_value=[]))
-        self.enterContext(patch('src.api.learndl_monitor.experiments.Instances.discover', return_value=[]))
+        self.enterContext(patch('src.api.learndl_monitor.instances.Instances.discover', return_value=[]))
         atomic_json(self.rec.state / 'model_builds_ready.json', {})
         (self.base / 'results/report.txt').write_text('legacy')
         self.publish('legacy', ['results/report.txt'])
@@ -418,7 +421,7 @@ class ModelBuildTest(unittest.TestCase):
         from src.proj import PATH
         self.enterContext(patch.object(PATH, 'lc_machine', self.root / 'machine'))
         self.enterContext(patch('src.res.model.core.model_path.source_models', return_value=[]))
-        self.enterContext(patch('src.api.learndl_monitor.experiments.Instances.discover', return_value=[]))
+        self.enterContext(patch('src.api.learndl_monitor.instances.Instances.discover', return_value=[]))
         build = build_identity(self.base, fresh=True)
         report = self.base / 'results/report.txt'
         report.write_text('before')

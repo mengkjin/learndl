@@ -36,7 +36,7 @@ def _execute(folder: Path, managed: bool) -> None:
     for name in list(os.environ):
         if name.lower() in {'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'}:
             del os.environ[name]
-    from src.ops.version_patch import business_lease, code_lease
+    from src.ops.patch_admission import business_lease, code_lease
     directory = folder.parent / 'scheduling'
     directory.mkdir(parents=True, exist_ok=True)
     lease = business_lease(directory) if managed else code_lease(directory, shared=True)

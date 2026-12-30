@@ -6,7 +6,7 @@ import sqlite3
 from subprocess import run
 import sys
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.console import logger
 
 from .managed import interactive_upgrade_command, managed_operations, model_tickets
@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
             return outcome.returncode if outcome.returncode >= 0 else 128 - outcome.returncode
         config = Config.load()
         if args.mode == 'accept':
-            from src.ops.version_patch import CodeBusy
+            from src.ops.patch_admission import CodeBusy
 
             try:
                 reply = accept(config, load_json(sys.stdin.buffer.read(LIMIT + 1)), guard_checkout=True)

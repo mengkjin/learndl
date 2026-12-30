@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.console import logger
 
 from .inventory import management_context
@@ -32,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if config.role == 'publisher':
                 from src.ops.scheduling.config import runtime_dir
-                from src.ops.version_patch import CodeBusy, business_lease
+                from src.ops.patch_admission import CodeBusy, business_lease
 
                 try:
                     with business_lease(runtime_dir()):

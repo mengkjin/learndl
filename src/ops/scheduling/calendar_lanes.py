@@ -18,14 +18,15 @@ from zoneinfo import ZoneInfo
 
 import portalocker
 
-from src.ops import version_patch
+from src.ops import patch_admission
 from src.ops.console import logger
 from src.ops.paths import ROOT
 
 from .config import EntrypointError, require_installed_config, runtime_dir
 from .nightly_window import NIGHTLY_ENTRYPOINTS, load_window
 from .autofix_store import Store, state_dir
-from .runtime import RunStore, members
+from .process_scope import members
+from .run_store import RunStore
 from .task_pause import PAUSE_REASON, paused, replay_slots
 
 
@@ -155,7 +156,7 @@ def worker(task_id):
     task = config['tasks'][task_id]
     store = Store(state_dir())
     try:
-        with (version_patch.business_lease(runtime_dir()) as code_fd,
+        with (patch_admission.business_lease(runtime_dir()) as code_fd,
               portalocker.Lock(str(store.directory / f'lane-{task_id}.lock'), timeout=0)):
             for key, name in store.scheduled():
                 if name != task_id:
@@ -234,7 +235,7 @@ def worker(task_id):
                     observation(store, key, status='waiting', reason=str(exc))
                 # At most one request per worker tick; the next tick re-reads state.
                 break
-    except version_patch.CodeBusy as exc:
+    except patch_admission.CodeBusy as exc:
         logger.info('Calendar task %s waiting: %s', task_id, exc)
     except portalocker.LockException:
         pass

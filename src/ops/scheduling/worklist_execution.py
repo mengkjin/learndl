@@ -234,7 +234,7 @@ class ScheduleWorklist:
                         effective_resume, reason = True, 'maintenance continuation'
                     if automatic and (recovery_run_id := self.kwargs.get('recovery_run_id')):
                         from .recovery import validate_recovery_request
-                        from .runtime import RunStore
+                        from .run_store import RunStore
                         store = RunStore()
                         validate_recovery_request(store, store.get(recovery_run_id), schedule_name,
                                                  self.kwargs['expected_version'])

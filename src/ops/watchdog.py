@@ -155,7 +155,7 @@ def _run_task_lifecycle(context: _WatchdogContext) -> JobResult:
     # external kills. Do not send a second generic killed-task email.
     pending = {task_id for task_id in pending
                if (task := context.task_db.get_task(task_id)) is None or task.source not in {'cli-reconstruct', 'autofix'}}
-    from src.ops.scheduling.runtime import timeout_task_ids
+    from src.ops.scheduling.run_store import timeout_task_ids
     pending.difference_update(timeout_task_ids())
     return JobResult(
         stats={'reconciled_count': len(changed), 'reconciled_task_ids': sorted(changed)},
@@ -475,7 +475,7 @@ def _deliver_alerts(
 ) -> bool:
     alerts = state['alerts']
     pending_tasks = set(str(value) for value in alerts.get('pending_tasks', []))
-    from src.ops.scheduling.runtime import timeout_task_ids
+    from src.ops.scheduling.run_store import timeout_task_ids
     pending_tasks.difference_update(timeout_task_ids())
     already_alerted = set(alerts.get('task_alerted', []))
     pending_tasks.difference_update(already_alerted)
@@ -644,7 +644,7 @@ def run_watchdog(
         task_db=task_db, state=state, unit_failures=unit_failures,
         state_path=state_path, email_sender=email_sender,
     )
-    from src.ops.scheduling.runtime import deliver_timeout_events
+    from src.ops.scheduling.run_notifications import deliver_timeout_events
     if email_sender is None:
         from src.proj.util.web.emailer import Email
         email_sender = Email.send

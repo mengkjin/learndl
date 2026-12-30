@@ -135,17 +135,17 @@ class RestartTests(unittest.TestCase):
                     ),
                 )
             with patch(
-                "src.ops.scheduling.runtime.members", return_value=[Mock()]
+                "src.ops.scheduling.process_scope.members", return_value=[Mock()]
             ):
                 with self.assertRaisesRegex(RuntimeError, "still has members"):
                     restart.check_managed_scopes("old", tmp)
-            with patch("src.ops.scheduling.runtime.members", return_value=[]):
+            with patch("src.ops.scheduling.process_scope.members", return_value=[]):
                 restart.check_managed_scopes("old", tmp)
 
     def test_historical_shared_service_uses_original_session(self):
         import sqlite3
         import psutil
-        from src.ops.scheduling import runtime
+        from src.ops.scheduling import process_scope
 
         with TemporaryDirectory() as tmp:
             row = dict(
@@ -164,13 +164,13 @@ class RestartTests(unittest.TestCase):
             current.uids.return_value = Mock(real=1000)
             current.status.return_value = psutil.STATUS_RUNNING
             with (
-                patch.object(runtime, "previous_boot", return_value=False),
+                patch.object(process_scope, "previous_boot", return_value=False),
                 patch.object(
-                    runtime.psutil, "Process", side_effect=psutil.NoSuchProcess(123)
+                    process_scope.psutil, "Process", side_effect=psutil.NoSuchProcess(123)
                 ),
-                patch.object(runtime.psutil, "process_iter", return_value=[current]),
-                patch.object(runtime, "process_cgroup", return_value=row["cgroup"]),
-                patch.object(runtime.os, "getsid", return_value=456) as sid,
+                patch.object(process_scope.psutil, "process_iter", return_value=[current]),
+                patch.object(process_scope, "process_cgroup", return_value=row["cgroup"]),
+                patch.object(process_scope.os, "getsid", return_value=456) as sid,
             ):
                 # Later worker shares the service, but not the old session.
                 restart.check_managed_scopes("old", tmp)
@@ -193,7 +193,7 @@ class RestartTests(unittest.TestCase):
                 conn.execute("CREATE TABLE runs(data TEXT)")
                 conn.execute("INSERT INTO runs VALUES (?)", (json.dumps(row),))
             with patch(
-                "src.ops.scheduling.runtime.members", return_value=[]
+                "src.ops.scheduling.process_scope.members", return_value=[]
             ) as members:
                 restart.check_managed_scopes("old", tmp)
             members.assert_called_once_with(row)

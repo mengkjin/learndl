@@ -421,7 +421,7 @@ class ScanTest(unittest.TestCase):
             self.assertEqual(git(checkout, 'rev-parse', 'HEAD').decode().strip(), original)
             raise MaintenanceYield('priority')
 
-        with (patch('src.ops.version_patch.business_lease', return_value=nullcontext()),
+        with (patch('src.ops.patch_admission.business_lease', return_value=nullcontext()),
               patch.object(replay, 'preflight', return_value='test'),
               patch.object(replay, '_coordinate', side_effect=inspect_scan)):
             with self.assertRaises(MaintenanceYield):
@@ -453,7 +453,7 @@ class ScanTest(unittest.TestCase):
             self.assertEqual((repo / 'src/version').read_text(), 'new')
             raise MaintenanceYield('priority')
 
-        with (patch('src.ops.version_patch.business_lease', return_value=nullcontext()),
+        with (patch('src.ops.patch_admission.business_lease', return_value=nullcontext()),
               patch.object(replay, 'preflight', return_value='test'),
               patch('src.ops.financial_pit_preflight.queue_report'),
               patch.object(replay, '_coordinate', side_effect=inspect) as run):
@@ -498,8 +498,8 @@ class ScanTest(unittest.TestCase):
                 raise MaintenanceYield('daily priority')
             return 0
 
-        with (patch('src.ops.version_patch.business_lease', return_value=nullcontext()),
-              patch('src.ops.version_patch.git', side_effect=lambda _, cmd, *args: b'123' if cmd == 'rev-parse' else b''),
+        with (patch('src.ops.patch_admission.business_lease', return_value=nullcontext()),
+              patch('src.ops.patch_ledger.git', side_effect=lambda _, cmd, *args: b'123' if cmd == 'rev-parse' else b''),
               patch.object(replay, 'preflight', return_value='test'), patch.object(replay, 'tarfile'),
               patch.object(replay.subprocess, 'run'), patch.object(replay, '_isolated_command', side_effect=simulate),
               patch.object(replay, '_coordinate', side_effect=run),
@@ -831,8 +831,8 @@ class ScanTest(unittest.TestCase):
             (scan_output / 'report.json').write_text(json.dumps(report))
             return ['test-scan']
 
-        with (patch('src.ops.version_patch.business_lease', return_value=nullcontext()),
-              patch('src.ops.version_patch.git', side_effect=lambda _, cmd, *args: b'123' if cmd == 'rev-parse' else b''),
+        with (patch('src.ops.patch_admission.business_lease', return_value=nullcontext()),
+              patch('src.ops.patch_ledger.git', side_effect=lambda _, cmd, *args: b'123' if cmd == 'rev-parse' else b''),
               patch.object(replay, 'preflight', return_value='test'), patch.object(replay, 'tarfile'),
               patch.object(replay.subprocess, 'run'), patch.object(replay, '_isolated_command', side_effect=simulate),
               patch.object(replay, '_coordinate', return_value=0) as execute,

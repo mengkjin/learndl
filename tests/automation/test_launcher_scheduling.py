@@ -13,7 +13,7 @@ from src.api.cli.app import ManageTaskSchedules, WatchdogManager
 from src.api.cli.launcher import DirectCallHub, _TOP_LEVEL_LABELS
 from src.api.cli.source_code import GitClearPull
 from src.api.cli.base import ProcessReload
-from src.api.cli.ask import AskFlag
+from src.api.interaction.ask import AskFlag
 
 
 class SchedulingMenuTest(unittest.TestCase):
@@ -142,7 +142,7 @@ class SchedulingMenuTest(unittest.TestCase):
                 AskFlag('valid').set_result(['Run Pipeline Script']),
             ]),
             patch('src.ops.cli_recovery.menu_idle', return_value=True),
-            patch('src.api.cli.session.git_head', side_effect=['old', 'old', 'new']),
+            patch('src.api.interaction.session.git_head', side_effect=['old', 'old', 'new']),
             patch.object(DirectCallHub, '_dispatch_top_level') as dispatch,
         ):
             with self.assertRaisesRegex(ProcessReload, 'git HEAD changed'):

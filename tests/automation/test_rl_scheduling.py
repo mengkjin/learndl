@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch
 import portalocker
 import yaml
 
-from src.ops.scheduling import idle_worklist as idle, rl_experiment as rl, runtime
+from src.ops.scheduling import idle_worklist as idle, rl_experiment as rl, run_notifications, run_store, runtime
 from src.ops.scheduling.config import resolve_entrypoint
 from src.ops.scheduling.recovery import evidence, recovery_plan
 from src.proj import PATH
@@ -42,11 +42,11 @@ class RLSchedulingTest(unittest.TestCase):
         # before deleting that directory so later subprocess tests can start.
         self.addCleanup(os.chdir, Path.cwd())
         self.root = Path(temp.name)
-        self.store = runtime.RunStore(self.root / 'state/runs.sqlite')
+        self.store = run_store.RunStore(self.root / 'state/runs.sqlite')
         self.enterContext(patch.object(rl, 'settings', return_value={'enabled': True, 'interval_seconds': 0}))
         self.enterContext(patch.object(PATH, 'main', self.root))
         self.enterContext(patch.object(idle, 'runtime_dir', return_value=self.root / 'runtime'))
-        self.enterContext(patch.object(idle.version_patch, 'admission_reason', return_value=None))
+        self.enterContext(patch.object(idle.patch_admission, 'admission_reason', return_value=None))
         self.enterContext(patch.object(rl, 'runtime_dir', return_value=self.root / 'runtime'))
         self.enterContext(patch.object(idle, 'idle_reason', return_value=None))
         self.git('init', '-q')
@@ -100,7 +100,7 @@ class RLSchedulingTest(unittest.TestCase):
         self.assertEqual(self.store.get(queued[0]['id'])['phase'], 'queued')
         queued[0]['phase'] = 'error'
         self.store.put(queued[0])
-        next_request = require_rl(runtime.RunStore(self.store.path))
+        next_request = require_rl(run_store.RunStore(self.store.path))
         self.assertNotIn('resume_request_id', next_request)
         self.resume_request('resume-two')
         self.assertEqual(require_rl(self.store)['resume_request_id'], 'resume-two')
@@ -136,7 +136,7 @@ class RLSchedulingTest(unittest.TestCase):
         request = require_rl(self.store)
         self.assertEqual(request['config']['experiment']['kind'], 'top50_supervised')
         self.store.put(request | dict(id='top50', owner=idle.OWNER, phase='complete', returncode=0))
-        restarted = runtime.RunStore(self.store.path)
+        restarted = run_store.RunStore(self.store.path)
         self.assertIsNone(rl.observe(restarted))
         self.assertEqual(rl.status(restarted)['status'], 'complete')
         self.assertIsNone(rl.status(restarted).get('error'))
@@ -179,7 +179,7 @@ class RLSchedulingTest(unittest.TestCase):
             request = require_rl(self.store)
             request.update(id=phase, phase=phase, owner=idle.OWNER)
             self.store.put(request)
-            self.assertIsNone(rl.observe(runtime.RunStore(self.store.path)))
+            self.assertIsNone(rl.observe(run_store.RunStore(self.store.path)))
             self.assertFalse(recovery_plan(self.store, request, {})['retry'])
             self.doc['rerun_mark'] = phase
             self.commit()
@@ -281,7 +281,7 @@ class RLSchedulingTest(unittest.TestCase):
         self.assertFalse(runtime.idle_exit_needs_email(self.store, request))
         self.store.event(request, 'started', 'start')
         sender = Mock(return_value=True)
-        runtime.deliver_timeout_events(sender, self.store)
+        run_notifications.deliver_timeout_events(sender, self.store)
         sender.assert_not_called()
 
     def test_fit_guard_nonblocking_and_released(self):
@@ -382,7 +382,7 @@ class RLSchedulingTest(unittest.TestCase):
         with patch.object(rl, 'settings', return_value={'enabled': True, 'interval_seconds': 120}):
             with patch.object(rl, 'git_revision', side_effect=rl.GitProbeUnavailable('timeout')) as probe:
                 self.assertIsNone(rl.observe(self.store, throttle=True))
-                self.assertIsNone(rl.observe(runtime.RunStore(self.store.path), throttle=True))
+                self.assertIsNone(rl.observe(run_store.RunStore(self.store.path), throttle=True))
                 probe.assert_called_once()
             self.assertIsInstance(require_rl(self.store), dict)  # Fresh worker does not use the backoff cache.
 
@@ -412,13 +412,13 @@ class RLSchedulingTest(unittest.TestCase):
         self.commit()
         rl.observe(self.store)
         sender = Mock(return_value=True)
-        runtime.deliver_timeout_events(sender, self.store)
+        run_notifications.deliver_timeout_events(sender, self.store)
         self.assertEqual(sender.call_args.kwargs['recipient'], 'research@example.invalid')
         self.doc['no_email'] = True
         self.commit()
         rl.observe(self.store)
         sender.reset_mock()
-        runtime.deliver_timeout_events(sender, self.store)
+        run_notifications.deliver_timeout_events(sender, self.store)
         sender.assert_not_called()
 
     def test_shared_worker_installed_when_only_rl_is_enabled(self):

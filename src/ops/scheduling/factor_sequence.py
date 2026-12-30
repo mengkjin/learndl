@@ -107,7 +107,7 @@ def execute(request, store):
                 # Keep confirmed receipts for audit and legacy notification compatibility.
                 receipt = PATH.rslt_custom / 'factor_sequence' / request['request_id'] / 'mail_status.json'
                 if receipt.exists() and json.loads(receipt.read_text()).get('status') == 'sent':
-                    from .runtime import record_script_email
+                    from .run_store import record_script_email
                     suite = json.loads((receipt.parent / 'suite.json').read_text())
                     record_script_email(success=suite['status'] == 'passed' and not suite.get('training_mail_failed',0))
         record(store, request['id'], script_outcome='success')

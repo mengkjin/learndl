@@ -33,7 +33,7 @@ class TaskLifecycleTest(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(PATH, "runtime", root / "runtime"))
         self.enterContext(patch.object(TaskDatabase, "get_db_path", return_value=root / "tasks.db"))
-        self.enterContext(patch("src.ops.scheduling.runtime.timeout_override", return_value={}))
+        self.enterContext(patch("src.ops.scheduling.run_store.timeout_override", return_value={}))
         self.db = TaskDatabase()
         self.task = TaskItem(str(PATH.scpt / "fixture.py"), create_time=789.0, status="running",
                              pid=891234, start_time=790.0).set_task_db(self.db)

@@ -9,7 +9,7 @@ import portalocker
 
 from src.shared.model_update_activity import MODEL_UPDATE
 from . import channels
-from .runtime import RunStore
+from .run_store import RunStore
 from .task_pause import paused
 from .training_maintenance import publish_request
 from .training_scheduler import active_admissions

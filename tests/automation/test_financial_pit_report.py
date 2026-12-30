@@ -13,7 +13,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from src.ops.artifact_exchange import core, mail_spool
+from src.ops.artifact_exchange import mail_spool
+from src.ops.artifact_exchange.receiver import receive
+from src.shared.artifact_config import Config
 from src.proj.util.web import mail_notifications
 from src.ops.financial_pit_report import deliver_scan, render_scan
 from src.proj.util.web import emailer
@@ -86,11 +88,11 @@ class FinancialPitReportTest(unittest.TestCase):
         self.smtp.assert_called_once()
         share = self.root / 'share'
         (share / '.stfolder').mkdir(parents=True)
-        publisher = core.Config(True, 'publisher', share, self.root / 'pub', self.root / 'server', source_host='server')
-        receiver = core.Config(True, 'receiver', share, self.root / 'rec', self.root / 'local', source_host='local')
+        publisher = Config(True, 'publisher', share, self.root / 'pub', self.root / 'server', source_host='server')
+        receiver = Config(True, 'receiver', share, self.root / 'rec', self.root / 'local', source_host='local')
         result = mail_spool.deliver_pending(self.outbox, config=publisher)
         self.assertEqual(result['published'], 1, result)
-        core.receive(receiver)
+        receive(receiver)
         local, = (self.root / 'local').rglob('*-financial-pit-report.json.gz')
         self.assertEqual(gzip.decompress(local.read_bytes()), self.source.read_bytes())
 

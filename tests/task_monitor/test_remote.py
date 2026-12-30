@@ -45,7 +45,7 @@ class RemotePublicationTest(unittest.TestCase):
         from src.api.task_monitor.core import TaskMonitorRepository
         from src.ops.tasks.remote import collect
         from src.api.task_monitor.web_api import TaskCenter
-        from src.ops.scheduling.runtime import RunStore
+        from src.ops.scheduling.run_store import RunStore
         from tests.task_monitor.test_core import _create_database
 
         runtime = self.root / 'runtime'
@@ -165,7 +165,7 @@ class RemotePublicationTest(unittest.TestCase):
     def test_published_queue_entries_disappear_when_linked_or_deferred(self):
         from src.api.task_monitor.core import TaskMonitorRepository
         from src.ops.tasks.remote import collect
-        from src.ops.scheduling.runtime import RunStore
+        from src.ops.scheduling.run_store import RunStore
 
         runtime = self.root / 'runtime'
         store = RunStore(runtime / 'scheduling' / 'runs.sqlite')
@@ -417,7 +417,7 @@ class RemotePublicationTest(unittest.TestCase):
 
     def test_worker_drains_restart_backlog_without_waiting_for_next_timer(self):
         from types import SimpleNamespace
-        from src.ops.artifact_exchange.core import Config
+        from src.shared.artifact_config import Config
         from src.ops.tasks.remote import publish_once
         from src.ops.tasks.remote_transport import ROUND_BYTES
         self.log.write_bytes(b'first')

@@ -15,7 +15,8 @@ import psutil
 from src.shared.file_ops import atomic_json, real_tree
 
 from .config import runtime_dir
-from .runtime import RunStore, boot_id
+from .process_scope import boot_id
+from .run_store import RunStore
 
 __all__ = ['ResearchPause', 'apply', 'active', 'blocks_run', 'blocks_kind', 'is_research_run',
            'checkpoint_request', 'mark_saving', 'commit_checkpoint', 'status', 'state_path', 'installed_compatible']

@@ -185,7 +185,7 @@ def main():
         # maintenance access. Its business dispatchers have their own read lease.
         if kind not in {'watchdog', 'email_outbox'} and {'version_patch', 'version_autofix'} & config.keys():
             from src.ops.console import logger
-            from src.ops.version_patch import activation, admission_reason
+            from src.ops.patch_admission import activation, admission_reason
             if activation(config) and (reason := admission_reason(Path(settings['root']), runtime.parent)):
                 logger.error('%s', reason)
                 return 0

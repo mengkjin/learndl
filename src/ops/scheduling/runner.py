@@ -23,9 +23,11 @@ import psutil
 
 from .config import resolve_entrypoint, installed_config, runtime_dir
 from .nightly_window import NIGHTLY_ENTRYPOINTS, latest_nightly_slot, load_window, manual_nightly_slot
-from .runtime import CalendarExit, RunStore, calendar_exit, members, nightly_hard_deadline
+from .process_scope import members
+from .run_store import RunStore, nightly_hard_deadline
+from .runtime import CalendarExit, calendar_exit
 
-from src.ops import version_patch
+from src.ops import patch_admission
 from src.ops.console import logger
 
 
@@ -61,9 +63,9 @@ def run(task_id: str, *, deferred: bool = False) -> int:
             except portalocker.LockException:
                 pass
     try:
-        with permit(blocking=False, priority=deferred, automatic=True), version_patch.business_lease(runtime_dir()) as code_fd:
+        with permit(blocking=False, priority=deferred, automatic=True), patch_admission.business_lease(runtime_dir()) as code_fd:
             return _run(task_id, code_fd=code_fd, retry_busy=deferred).code
-    except (MaintenanceBusy, version_patch.CodeBusy) as exc:
+    except (MaintenanceBusy, patch_admission.CodeBusy) as exc:
         logger.info('Calendar task %s waiting: %s', task_id, exc)
         if state_dir().exists() and not deferred:
             # Calendar slots in the existing scheduler have minute precision.
@@ -77,7 +79,7 @@ def run_deferred(store) -> None:
     for key, task in store.scheduled():
         try:
             with (permit(blocking=False, priority=True, task_class='calendar', automatic=True),
-                  version_patch.business_lease(runtime_dir()) as code_fd):
+                  patch_admission.business_lease(runtime_dir()) as code_fd):
                 store.schedule_state(key, 'starting')
                 try:
                     result = _run(task, code_fd=code_fd, retry_busy=True, scheduled_at=int(key.rsplit(':', 1)[1]) * 60)
@@ -88,7 +90,7 @@ def run_deferred(store) -> None:
                 store.schedule_state(key, state)
                 if state == 'queued':
                     break
-        except (MaintenanceBusy, version_patch.CodeBusy) as exc:
+        except (MaintenanceBusy, patch_admission.CodeBusy) as exc:
             logger.info('Calendar task %s waiting: %s', task, exc)
             break
 
@@ -99,7 +101,7 @@ def deferred_worker() -> int:
         return 0  # Version 3 per-task services own deferred requests.
     import portalocker
     from .autofix_store import Store, state_dir
-    from .runtime import process_cgroup
+    from .process_scope import process_cgroup
     if not state_dir().exists():
         return 0
     if not (process_cgroup(os.getpid()) or '').endswith('/learndl-deferred.service'):
@@ -132,7 +134,7 @@ def supervise_nightly_script(entrypoint: str, *, script_args: list[str] | None =
         if nightly_idle(load_window(PATH.main, time.time(), manual=True).tasks):
             raise SystemExit(0)
     try:
-        with (priority_scope(entrypoint), version_patch.business_lease(runtime_dir()) as fd,
+        with (priority_scope(entrypoint), patch_admission.business_lease(runtime_dir()) as fd,
               permit(blocking=False, task_class='independent')):
             config = installed_config() or {}
             # Honor the active policy during the one-time timer rename.
@@ -143,7 +145,7 @@ def supervise_nightly_script(entrypoint: str, *, script_args: list[str] | None =
                 task_id = 'nightly_maintenance'
             code = _run(task_id, code_fd=fd, config_snapshot=config,
                         script_args=sys.argv[1:] if script_args is None else script_args).code
-    except (MaintenanceBusy, version_patch.CodeBusy) as exc:
+    except (MaintenanceBusy, patch_admission.CodeBusy) as exc:
         logger.info('Manual nightly maintenance deferred: %s', exc)
         code = 75
     raise SystemExit(code)
@@ -191,7 +193,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
                       'timeout_seconds': task['timeout_seconds'], 'uid': os.getuid(), 'lock_group': task['lock_group'],
                       'request_id': request_id, 'schedule_config': dict(task), 'channel': task.get('channel', 'data'),
                       'invocation_id': os.environ.get('INVOCATION_ID')}
-        from .runtime import boot_id
+        from .process_scope import boot_id
 
         run_record['boot_id'] = boot_id()
         run_record['registered_at'] = run_record['started_at']
@@ -243,7 +245,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
                                  pass_fds=(read_fd, lock_fd, code_fd, *pass_fds(), *priority_fds()))
         os.close(read_fd)
         try:
-            from .runtime import process_cgroup
+            from .process_scope import process_cgroup
             run_record.update(launch=launch, pid=child.pid, runner_pid=os.getpid(), runner_created=psutil.Process().create_time(), process_created=psutil.Process(child.pid).create_time(), phase='running', started_at=time.time())
             cgroup = process_cgroup(child.pid)
             if cgroup and cgroup.endswith((f'/learndl-schedule-{task_id}.service', f'/learndl-lane-{task_id}.service', '/learndl-deferred.service')):
@@ -315,12 +317,12 @@ def legacy(task_id: str, arguments: list[str]) -> int:
     config = installed_config()
     if not config or not state_dir().exists():
         try:
-            with permit(blocking=False), version_patch.business_lease(runtime_dir()) as code_fd:
+            with permit(blocking=False), patch_admission.business_lease(runtime_dir()) as code_fd:
                 return subprocess.call([sys.executable, str(resolve_entrypoint(task_id, PATH.main)),
                                         '--source=bash', '--email=1', *arguments],
                                        cwd=PATH.main, env=_script_environment(PATH.main),
                                        pass_fds=(code_fd, *pass_fds()))
-        except (MaintenanceBusy, version_patch.CodeBusy) as exc:
+        except (MaintenanceBusy, patch_admission.CodeBusy) as exc:
             logger.info('Calendar task %s waiting: %s', task_id, exc)
             return 75
     normalized = normalize_args(arguments)

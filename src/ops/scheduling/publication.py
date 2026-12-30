@@ -68,7 +68,8 @@ def catch_up(directory, config, units, start, end):
     if not config or config.get('scheduler_version', 1) < 3 or not state_dir().exists():
         return
     store = Store(state_dir())
-    from .runtime import RunStore, members
+    from .process_scope import members
+    from .run_store import RunStore
     runs = RunStore(directory / 'runs.sqlite').active()
     from .calendar_lanes import observation
     for task, _, request_slot in elapsed_slots(config, units, start, end):

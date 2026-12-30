@@ -24,7 +24,8 @@ import time
 
 import psutil
 
-from .runtime import RunStore, boot_id
+from .process_scope import boot_id
+from .run_store import RunStore
 
 RECOVERABLE_EXITS = {'oom', 'unknown_exit', 'native_crash', 'reboot'}
 _CALENDAR_STOP_GRACE = 120

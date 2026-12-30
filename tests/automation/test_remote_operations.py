@@ -11,7 +11,7 @@ from time import time
 import unittest
 from unittest.mock import patch
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.remote_operations.protocol import Pairing, canonical, ProtocolError, read_message
 from src.ops.remote_operations.service import OperationsClient, accept, mailbox_tick, receipt_database
 from src.ops.scheduling.host_status import FILENAME, host_directory

@@ -294,7 +294,7 @@ def preferred_maintenance(store, task_class):
             return 'An authorized installation is eligible to run first'
     git = request(store, 'git')
     if task_class != 'git' and git.get('phase') == 'waiting' and available(None, code_exclusive=True):
-        from .git_update import training_blocker
+        from .maintenance_activity import training_blocker
         if not training_blocker():
             return 'Git maintenance is eligible to run first'
     return None

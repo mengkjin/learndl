@@ -113,7 +113,7 @@ class CheckoutLauncherTest(unittest.TestCase):
             source.write_text('from phase4_checkout_probe import VALUE\nassert VALUE == "selected"\n')
             with patch.object(PATH, 'main', checkout), patch.object(runner, 'installed_config', return_value=None), \
                  patch.object(runner, 'resolve_entrypoint', return_value=source), \
-                 patch.object(runner.version_patch, 'business_lease', return_value=nullcontext(2)), \
+                 patch.object(runner.patch_admission, 'business_lease', return_value=nullcontext(2)), \
                  patch('src.ops.scheduling.maintenance_gate.permit', return_value=nullcontext()), \
                  patch('src.ops.scheduling.maintenance_gate.pass_fds', return_value=()):
                 self.assertEqual(runner.legacy('daily_update', []), 0)

@@ -136,7 +136,7 @@ dynamic_choices('linear_schedules')
                 self.assertIsNone(ScriptParamSchema.from_source(path))
 
     def test_cancel_does_not_load_script(self):
-        from src.api.cli.ask import AskFlag
+        from src.api.interaction.ask import AskFlag
         from src.api.cli.script_params import run_script_interactive
         runner = SimpleNamespace(script=TRAIN_SCRIPT)
         with patch('src.ops.tasks.ScriptRunner.from_key', return_value=runner), \
@@ -146,7 +146,7 @@ dynamic_choices('linear_schedules')
         load.assert_not_called()
 
     def test_confirm_loads_and_calls_script(self):
-        from src.api.cli.ask import AskFlag
+        from src.api.interaction.ask import AskFlag
         from src.api.cli.script_params import run_script_interactive
         runner = SimpleNamespace(script=TRAIN_SCRIPT)
         main = Mock()

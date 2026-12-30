@@ -10,6 +10,7 @@ __all__ = [
     'rollback_plan',
     'transact',
     'verify',
+    'finish_verified',
     'register',
     'run_interactive',
     'worker',
@@ -38,7 +39,7 @@ from . import install_request as requests
 from .autofix_store import initialize, state_dir
 from .config import ENTRYPOINTS, entrypoint_pattern, load_config, runtime_dir
 from .maintenance_gate import MaintenanceBusy, permit
-from .runtime import boot_id
+from .process_scope import boot_id
 from src.ops.paths import config_directory
 
 from src.ops.console import logger
@@ -88,7 +89,7 @@ def preview(plan: dict, *, concise: bool = False) -> None:
 
 def check_business_tasks(plan: dict, *, exclude_pid: int | None = None) -> None:
     from .autofix import recorded_task_blocker
-    from .git_update import training_blocker
+    from .maintenance_activity import training_blocker
     impact = plan.get('impact', {})
     if impact.get('mode') in {'config', 'compatible'}:
         return
@@ -113,7 +114,7 @@ def check_business_tasks(plan: dict, *, exclude_pid: int | None = None) -> None:
     from src.proj import PATH
     entrypoints = [entrypoint_pattern(name, PATH.main) for name in ENTRYPOINTS]
     wrappers = {str(PATH.runs / name) for name in ('daily_update.sh', 'weekly_update.sh', 'rcquant_sec_backfill.sh')}
-    from .runtime import RunStore
+    from .run_store import RunStore
     owned = {run.get('pid'): run for run in RunStore().active()} if groups is not None else {}
     for process in psutil.process_iter(['pid', 'cmdline']):
         registered = owned.get(process.pid)

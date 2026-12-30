@@ -17,7 +17,7 @@ import psutil
 
 from src.api.task_monitor.actions import KillTarget, kill_task, kill_unavailable_reason, prepare_kill
 from src.ops.tasks.snapshots import TaskSnapshot
-from src.ops.scheduling import runtime
+from src.ops.scheduling import run_notifications, run_store
 
 
 def snapshot(**changes):
@@ -39,7 +39,7 @@ class MonitorActionsTest(unittest.TestCase):
         self.proc.wait.return_value = -15
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.directory = Path(directory)
-        self.enterContext(patch.object(runtime, 'runtime_dir', return_value=self.directory))
+        self.enterContext(patch.object(run_store, 'runtime_dir', return_value=self.directory))
         self.db_patch = patch('src.api.task_monitor.actions.TaskDatabase', return_value=self.db)
         self.proc_patch = patch('src.api.task_monitor.actions.psutil.Process', return_value=self.proc)
         self.db_patch.start()
@@ -92,7 +92,7 @@ class MonitorActionsTest(unittest.TestCase):
         self.assertIsInstance(values['end_time'], float)
         self.assertIs(self.db.record_operator_stop.call_args.args[1], self.item)
         sender = MagicMock(return_value=True)
-        self.assertTrue(runtime.deliver_timeout_events(sender))
+        self.assertTrue(run_notifications.deliver_timeout_events(sender))
         sender.assert_called_once()
         self.assertIn('No Crash Protector output', sender.call_args.args[1])
 
@@ -103,9 +103,9 @@ class MonitorActionsTest(unittest.TestCase):
         self.item.exit_files = ['previous.log']
 
         def wait(**kwargs):
-            self.assertIn(self.target.task_id, runtime.timeout_task_ids())
+            self.assertIn(self.target.task_id, run_store.timeout_task_ids())
             sender = MagicMock()
-            self.assertTrue(runtime.deliver_timeout_events(sender))
+            self.assertTrue(run_notifications.deliver_timeout_events(sender))
             sender.assert_not_called()
             with log.open('a') as output:
                 output.write('during shutdown\n')
@@ -118,9 +118,9 @@ class MonitorActionsTest(unittest.TestCase):
         self.assertEqual(previous, 'previous.log')
         self.assertEqual(Path(attachment).read_text(), 'before stop\nduring shutdown\n')
         sender = MagicMock(side_effect=[False, True])
-        self.assertFalse(runtime.deliver_timeout_events(sender))
-        self.assertTrue(runtime.deliver_timeout_events(sender))
-        self.assertTrue(runtime.deliver_timeout_events(sender))
+        self.assertFalse(run_notifications.deliver_timeout_events(sender))
+        self.assertTrue(run_notifications.deliver_timeout_events(sender))
+        self.assertTrue(run_notifications.deliver_timeout_events(sender))
         self.assertEqual(sender.call_count, 2)
         self.assertEqual(sender.call_args_list[0], sender.call_args_list[1])
         self.assertEqual(sender.call_args.kwargs['attachments'], [Path(attachment)])
@@ -130,23 +130,23 @@ class MonitorActionsTest(unittest.TestCase):
         self.assertEqual(kill_task(self.target).status, 'failed')
         self.proc.kill.assert_called_once_with()
         self.db.record_operator_stop.assert_not_called()
-        self.assertNotIn(self.target.task_id, runtime.timeout_task_ids())
+        self.assertNotIn(self.target.task_id, run_store.timeout_task_ids())
         sender = MagicMock()
-        self.assertTrue(runtime.deliver_timeout_events(sender))
+        self.assertTrue(run_notifications.deliver_timeout_events(sender))
         sender.assert_not_called()
 
     def test_watchdog_recovers_email_if_monitor_exits_during_stop(self):
-        store = runtime.RunStore()
+        store = run_store.RunStore()
         attachment = self.directory / 'retained.md'
         attachment.write_text('last line\n')
-        run = dict(id=f'{runtime.OPERATOR_TASK_PREFIX}{self.target.task_id}', task=self.target.script,
+        run = dict(id=f'{run_store.OPERATOR_TASK_PREFIX}{self.target.task_id}', task=self.target.script,
                    pid=self.target.pid, process_created=self.target.process_created, stop_requested_at=100,
                    operator_crash_logs={self.target.task_id: [str(attachment)]})
-        store.event(run, runtime.OPERATOR_STOP_EVENT, 'Operator stop', awaiting_exit=True)
+        store.event(run, run_store.OPERATOR_STOP_EVENT, 'Operator stop', awaiting_exit=True)
         self.proc.status.return_value = psutil.STATUS_ZOMBIE
         sender = MagicMock(return_value=True)
-        with patch.object(runtime.time, 'time', return_value=120):
-            self.assertTrue(runtime.deliver_timeout_events(sender, store))
+        with patch.object(run_notifications.time, 'time', return_value=120):
+            self.assertTrue(run_notifications.deliver_timeout_events(sender, store))
         self.assertEqual(sender.call_args.kwargs['attachments'], [attachment])
 
     def test_changed_or_finished_record_is_rejected(self):
@@ -200,7 +200,7 @@ class MonitorActionDatabaseTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             db_path = Path(directory) / 'tasks.db'
             with patch.object(TaskDatabase, 'get_db_path', return_value=db_path), \
-                 patch.object(runtime, 'runtime_dir', return_value=Path(directory)):
+                 patch.object(run_store, 'runtime_dir', return_value=Path(directory)):
                 db = TaskDatabase()
                 task = TaskItem(str(PATH.scpt / 'monitor_test.py'), status='running',
                                 create_time=100, start_time=100, pid=424242).set_task_db(db)

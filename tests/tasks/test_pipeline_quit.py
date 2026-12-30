@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.api.cli.script import RunPipelineScript
-from src.api.cli.ask import AskFor, AskFlag, LoopFlag
+from src.api.interaction.ask import AskFor, AskFlag, LoopFlag
 from src.ops.tasks.param_schema import ScriptParamSchema
 from src.ops.tasks.script import ScriptParamInput
 from src.ops.terminal.util.pausing import compose_with_done_action, EXPLICIT_QUIT_CODE
@@ -30,7 +30,7 @@ class PipelineQuitTest(unittest.TestCase):
               patch('src.ops.scheduling.maintenance_gate.script_permit', return_value=nullcontext()),
               patch('src.ops.tasks.param_schema.ScriptParamSchema.from_source', return_value=schema),
               patch.object(AskFor, 'LoopTillExit', return_value=iter([LoopFlag(), LoopFlag(), LoopFlag()])),
-              patch.object(AskFor, 'ScriptKwargs', side_effect=[
+              patch('src.api.cli.script_params.prompt_script_kwargs', side_effect=[
                   AskFlag('valid').set_result([{'x': 1}]), AskFlag('valid').set_result([{'x': 2}]),
                   AskFlag('exit')]) as params,
               patch.object(AskFor, 'Retry', side_effect=[

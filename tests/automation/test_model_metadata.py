@@ -6,7 +6,10 @@ import unittest
 from unittest.mock import patch
 
 from src.api.learndl_monitor.artifact_library import Library
-from src.ops.artifact_exchange.core import Config, atomic_json, publish_artifacts, receive
+from src.shared.artifact_config import Config
+from src.shared.file_ops import atomic_json
+from src.ops.artifact_exchange.core import publish_artifacts
+from src.ops.artifact_exchange.receiver import receive
 from src.ops.artifact_exchange.model_metadata import metadata_specs
 from src.shared.model_provenance import read_properties
 from src.res.model.lifecycle.model_properties import Phase

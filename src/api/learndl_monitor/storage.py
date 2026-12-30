@@ -23,7 +23,7 @@ from .warnings import warning_response
 from .services import STATE, SERVICES, service_activity
 from .access import project_origin
 
-__all__ = ['main']
+__all__ = ['main', 'report_warnings']
 
 
 class _StorageStatus(TypedDict):
@@ -68,10 +68,10 @@ def _publish_record(path: Path, address: str) -> None:
 def main():
     from src.proj import MACHINE, PATH
     from src.proj.env.path import storage_reports
-    from src.api.cli.computer import ProjectStorageReport
+    from src.api.pkgs.storage import create_storage_report
     from src.proj.util.filesys.storage_browser import StorageReportServer
     from src.ops.artifact_exchange.storage_insights import ReportCatalog, daily_storage_reports, publish_daily_safe
-    from src.ops.artifact_exchange.core import Config
+    from src.shared.artifact_config import Config
     config = Config.load()
     catalog = ReportCatalog(config.shared_root)
     root = PATH.production.resolve()
@@ -171,9 +171,7 @@ def main():
 
     def scan(email: bool):
         try:
-            result = ProjectStorageReport(root=PATH.production, email=email, progress=progress).run()
-            if result is None:
-                raise RuntimeError('Report generation was cancelled')
+            result = create_storage_report(root=PATH.production, email=email, progress=progress)
             if email and result['email_sent'] is False:
                 status['error'] = '报告已生成，但邮件发送失败 / Report generated; email delivery failed'
             publish_daily_safe(PATH.production, 0, force=True, report=result['report'])

@@ -9,21 +9,21 @@ from typing import Any, Generic, Literal, Self, TypeAlias, TypeVar
 import questionary
 from IPython.core.getipython import get_ipython
 
-from src.api.cli.help_context import AskHelpContext, build_option_help_map, set_ask_help_context
-from src.api.cli.prompts import prompt_checkbox, prompt_confirm, prompt_select, prompt_text
-from src.api.cli.session import GitHeadWatcher, ProcessReload
+from src.api.interaction.help_context import AskHelpContext, build_option_help_map, set_ask_help_context
+from src.api.interaction.prompts import prompt_checkbox, prompt_confirm, prompt_select, prompt_text
+from src.api.interaction.session import GitHeadWatcher, ProcessReload
 from src.proj.log import Logger
 
-__all__ = ['AskFlag', 'AskFlagType', 'AskFor', 'AskHelpContext', 'LoopFlag', 'ExitFlags', 'EXIT_MENU_VALUE']
+__all__ = ['AskFlag', 'AskFlagType', 'AskFor', 'AskHelpContext', 'LoopFlag', 'ExitFlags', 'EXIT_MENU_VALUE', 'EXIT_MENU_LABEL']
 
 AskFlagType: TypeAlias = Literal['valid', 'invalid', 'exit']
 ExitFlags: frozenset[str] = frozenset(['q'])
 EXIT_MENU_VALUE = '__ask__:exit'
 EXIT_MENU_LABEL = '« Back (q) »'
-T = TypeVar('T')
+_T = TypeVar('_T')
 
 
-class AskFlag(Generic[T]):
+class AskFlag(Generic[_T]):
     """Result wrapper for :class:`AskFor` prompts."""
 
     def __init__(self, flag: AskFlagType):
@@ -42,8 +42,8 @@ class AskFlag(Generic[T]):
         self._flag = flag
         return self
 
-    def set_result(self, results: list[T]) -> Self:
-        self._results: list[T] = results
+    def set_result(self, results: list[_T]) -> Self:
+        self._results: list[_T] = results
         return self
 
     @property
@@ -63,12 +63,12 @@ class AskFlag(Generic[T]):
         return self._flag == 'invalid'
 
     @property
-    def result(self) -> T | None:
+    def result(self) -> _T | None:
         assert len(self.results) <= 1, 'result must be a single value'
         return self.results[0] if self.results else None
 
     @property
-    def results(self) -> list[T]:
+    def results(self) -> list[_T]:
         if not hasattr(self, '_results'):
             return []
         return self._results
@@ -141,8 +141,8 @@ class AskFor:
     @classmethod
     def _normalize_grouped_options(
         cls,
-        options: list[T] | Mapping[str, list[T]],
-    ) -> tuple[list[T], dict[str, list[T]] | None]:
+        options: list[_T] | Mapping[str, list[_T]],
+    ) -> tuple[list[_T], dict[str, list[_T]] | None]:
         if isinstance(options, Mapping):
             groups = {name: list(items) for name, items in options.items()}
             flat = [item for group in groups.values() for item in group]
@@ -152,9 +152,9 @@ class AskFor:
     @classmethod
     def _print_options(
         cls,
-        options: list[T],
+        options: list[_T],
         *,
-        option_groups: Mapping[str, list[T]] | None = None,
+        option_groups: Mapping[str, list[_T]] | None = None,
     ) -> None:
         Logger.stdout(f'There are {len(options)} options available...')
         if option_groups is None:
@@ -344,7 +344,7 @@ class AskFor:
     @classmethod
     def check_interactive(cls) -> bool:
         """Check if the current environment is interactive."""
-        if sys.stdin.isatty():
+        if sys.stdin is not None and sys.stdin.isatty():
             return True
         try:
             shell = get_ipython().__class__.__name__
@@ -385,7 +385,7 @@ class AskFor:
         help_description: str = '',
         extra_help_lines: Sequence[str] = (),
     ) -> AskFlag[str]:
-        from src.api.cli.prompts import prompt_project_path
+        from src.api.interaction.prompts import prompt_project_path
 
         if not cls.check_interactive():
             return AskFlag('exit')
@@ -404,8 +404,8 @@ class AskFor:
 
     @classmethod
     def Confirmation(
-        cls, 
-        timeout: int = -1, ask_times: int = 1, title: str = '' , * , 
+        cls,
+        timeout: int = -1, ask_times: int = 1, title: str = '' , * ,
         help_description: str = '', extra_help_lines: Sequence[str] = ()
     ) -> AskFlag[None]:
         assert ask_times > 0, f'ask_times must be greater than 0 , but got {ask_times}'
@@ -503,7 +503,7 @@ class AskFor:
     @classmethod
     def Options(
         cls,
-        options: list[T] | Mapping[str, list[T]],
+        options: list[_T] | Mapping[str, list[_T]],
         confirm: bool = True,
         multiple: bool = False,
         title: str = '',
@@ -514,7 +514,7 @@ class AskFor:
         help_description: str = '',
         option_help: Mapping[Any, str] | Sequence[str] | None = None,
         extra_help_lines: Sequence[str] = (),
-    ) -> AskFlag[T]:
+    ) -> AskFlag[_T]:
         if not cls.check_interactive():
             return AskFlag('exit')
         flat_options, option_groups = cls._normalize_grouped_options(options)
@@ -541,28 +541,6 @@ class AskFor:
         if flag.valid:
             new_flag.set_result([flat_options[i - 1] for i in flag.results])
         return new_flag
-
-    @classmethod
-    def ScriptKwargs(
-        cls,
-        schema: Any,
-        *,
-        preset: dict[str, Any] | None = None,
-        skip: frozenset[str] = frozenset(),
-        previous: Mapping[str, Any] | None = None,
-        help_description: str = '',
-        extra_help_lines: tuple[str, ...] = (),
-    ) -> AskFlag[dict[str, Any]]:
-        """Edit a script form and return an explicitly submitted set of values."""
-        from src.api.cli.script_params import prompt_script_kwargs
-        return prompt_script_kwargs(
-            schema,
-            preset=preset,
-            skip=skip,
-            previous=previous,
-            help_description=help_description,
-            extra_help_lines=extra_help_lines,
-        )
 
     @classmethod
     def LoopTillExit(

@@ -11,11 +11,11 @@ from unittest.mock import Mock, patch
 
 import psutil
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.remote_operations import stop as remote_stop
 from src.ops.remote_operations.protocol import Pairing, ProtocolError, Request, new_request
 from src.ops.remote_operations.service import accept
-from src.ops.scheduling import operator_stop, runtime
+from src.ops.scheduling import operator_stop, process_scope, run_store
 from src.shared.file_ops import atomic_json
 
 __all__ = ['RemoteStopTest']
@@ -35,9 +35,9 @@ class RemoteStopTest(unittest.TestCase):
                            'role': 'codex', 'key': os.urandom(32).hex()})
         path.chmod(0o600)
         self.peer = Pairing.load(self.config)
-        self.store = runtime.RunStore(self.root / 'runs.sqlite')
+        self.store = run_store.RunStore(self.root / 'runs.sqlite')
         for item in (patch.object(operator_stop, 'runtime_dir', return_value=self.root),
-                     patch.object(runtime, 'boot_id', return_value='boot'),
+                     patch.object(process_scope, 'boot_id', return_value='boot'),
                      patch.object(remote_stop, 'boot_id', return_value='boot'),
                      patch.object(remote_stop, 'installed_compatible', return_value=True),
                      patch('src.ops.scheduling.research_pause.installed_compatible', return_value=True)):

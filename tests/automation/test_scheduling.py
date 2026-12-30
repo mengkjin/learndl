@@ -32,7 +32,9 @@ from src.ops import version_patch
 from src.ops.mail_policy import routine_run
 from src.ops.scheduling.installer import apply_plan, build_plan, command, service, validate_unit
 from src.ops.scheduling.maintenance_gate import MaintenanceBusy
-from src.ops.scheduling.runtime import RunStore, inspect_timeouts, members
+from src.ops.scheduling.process_scope import members
+from src.ops.scheduling.run_store import RunStore
+from src.ops.scheduling.runtime import inspect_timeouts
 from src.ops.watchdog import default_jobs
 
 
@@ -219,7 +221,7 @@ class TimeoutTest(unittest.TestCase):
         self.store.put(self.run_record)
 
     def test_term_grace_then_kill_without_sleeping(self):
-        target = 'src.ops.scheduling.runtime.'
+        target = 'src.ops.scheduling.process_scope.'
         with patch(target + 'members', return_value=[MagicMock()]), patch(target + 'signal_members') as send:
             inspect_timeouts(self.store, now=109)
             send.assert_not_called()
@@ -238,7 +240,7 @@ class TimeoutTest(unittest.TestCase):
             self.assertEqual(connection.execute('SELECT count(*) FROM events').fetchone()[0], 1)
 
     def test_permission_failure_is_not_marked_killed(self):
-        with patch('src.ops.scheduling.runtime.members', side_effect=psutil.AccessDenied(100)):
+        with patch('src.ops.scheduling.process_scope.members', side_effect=psutil.AccessDenied(100)):
             inspect_timeouts(self.store, now=110)
             inspect_timeouts(self.store, now=170)
         self.assertEqual(self.store.get('run1')['phase'], 'running')
@@ -246,14 +248,14 @@ class TimeoutTest(unittest.TestCase):
             self.assertEqual(connection.execute('SELECT count(*) FROM events').fetchone()[0], 1)
 
     def test_pid_reuse_never_signalled(self):
-        with patch('src.ops.scheduling.runtime.psutil.Process') as process:
+        with patch('src.ops.scheduling.process_scope.psutil.Process') as process:
             process.return_value.create_time.return_value = 2.
             with self.assertRaisesRegex(RuntimeError, 'reused'):
                 members(self.run_record)
 
     def test_calendar_timeout_excludes_the_stop_observer_and_the_next_tick(self):
         from src.ops.scheduling.autofix_store import state_dir
-        from src.ops.scheduling.runtime import signal_members
+        from src.ops.scheduling.process_scope import signal_members
 
         unit, invocation = 'learndl-lane-daily_update.service', 'a' * 32
         run = dict(self.run_record, calendar_service_unit=unit, invocation_id=invocation)
@@ -265,9 +267,9 @@ class TimeoutTest(unittest.TestCase):
         child.cmdline.return_value = [sys.executable, 'script.py']
         observer.cmdline.return_value = [sys.executable, str(state_dir() / 'worker_bootstrap.py'), 'calendar-stop', unit]
         next_tick.environ.return_value = {'INVOCATION_ID': 'b' * 32}
-        with (patch('src.ops.scheduling.runtime.in_run_scope', return_value=True),
-              patch('src.ops.scheduling.runtime.psutil.Process', return_value=child),
-              patch('src.ops.scheduling.runtime.psutil.process_iter', return_value=[child, observer, next_tick])):
+        with (patch('src.ops.scheduling.process_scope.in_run_scope', return_value=True),
+              patch('src.ops.scheduling.process_scope.psutil.Process', return_value=child),
+              patch('src.ops.scheduling.process_scope.psutil.process_iter', return_value=[child, observer, next_tick])):
             self.assertEqual(members(run), [child])
             signal_members(run, [child, observer, next_tick], signal.SIGTERM)
         child.send_signal.assert_called_once_with(signal.SIGTERM)
@@ -279,7 +281,7 @@ class TimeoutTest(unittest.TestCase):
         self.store.put(run)
         self.store.link('task1', run['id'])
         task = MagicMock(pid=run['pid'])
-        with patch('src.ops.scheduling.runtime.members', return_value=[]), \
+        with patch('src.ops.scheduling.process_scope.members', return_value=[]), \
              patch('src.ops.tasks.task.TaskDatabase') as database:
             database.return_value.get_task.return_value = task
             database.return_value.update_task.side_effect = RuntimeError('temporary DB failure')
@@ -292,7 +294,7 @@ class TimeoutTest(unittest.TestCase):
 
     def test_normal_finish_and_no_timeout(self):
         self.store.put(dict(self.run_record, id='null-code', returncode=None))
-        with patch('src.ops.scheduling.runtime.members', return_value=[]):
+        with patch('src.ops.scheduling.process_scope.members', return_value=[]):
             inspect_timeouts(self.store, now=105)
         self.assertEqual(self.store.get('run1')['phase'], 'error')
         self.assertEqual(self.store.get('null-code')['phase'], 'error')
@@ -328,7 +330,7 @@ class TimeoutTest(unittest.TestCase):
                 current = dict(run, **override)
                 self.store.put(current)
                 self.assertEqual(calendar_exit(self.store, current).queue_state, 'skipped')
-                with patch('src.ops.scheduling.runtime.members', return_value=[]):
+                with patch('src.ops.scheduling.process_scope.members', return_value=[]):
                     inspect_timeouts(self.store, now=105)
                 finished = self.store.get(run['id'])
                 self.assertEqual(finished['phase'], 'skipped')
@@ -362,8 +364,8 @@ class TimeoutTest(unittest.TestCase):
             self.store.put(dict(run, returncode=2))
             raise psutil.NoSuchProcess(pid)
 
-        with (patch('src.ops.scheduling.runtime.members', return_value=[]),
-              patch('src.ops.scheduling.runtime.psutil.Process') as process):
+        with (patch('src.ops.scheduling.process_scope.members', return_value=[]),
+              patch('src.ops.scheduling.process_scope.psutil.Process') as process):
             process.return_value.create_time.return_value = run['runner_created']
             process.return_value.status.return_value = psutil.STATUS_RUNNING
             inspect_timeouts(self.store, now=105)
@@ -378,7 +380,7 @@ class TimeoutTest(unittest.TestCase):
         from src.ops.tasks.readonly_sqlite import read_rows
 
         run, _ = self._record_calendar_skip()
-        with (patch('src.ops.scheduling.runtime.members', return_value=[]),
+        with (patch('src.ops.scheduling.process_scope.members', return_value=[]),
               patch('src.ops.tasks.readonly_sqlite.read_rows', side_effect=sqlite3.OperationalError('database is locked')) as read):
             inspect_timeouts(self.store, now=105)
             self.assertEqual(self.store.get(run['id'])['phase'], 'running')
@@ -394,7 +396,7 @@ class TimeoutTest(unittest.TestCase):
         journal = Path(self.temp.name) / 'completion.json'
         with (closing(sqlite3.connect(path)) as db,
               patch('src.proj.util.script.task_journal.journal_path', return_value=journal),
-              patch('src.ops.scheduling.runtime.members', return_value=[])):
+              patch('src.ops.scheduling.process_scope.members', return_value=[])):
             with db:
                 db.execute("UPDATE task_records SET status='running', end_time=NULL, exit_code=NULL")
             save_journal(self.store.links(run['id'])[0], 'completion', {'status': 'skipped', 'exit_code': 0, 'end_time': 102})
@@ -414,9 +416,9 @@ class TimeoutTest(unittest.TestCase):
         run, _ = self._record_calendar_skip(calendar_service_unit=unit, boot_id='boot',
                                             runner_pid=200, runner_created=2., invocation_id=invocation)
         active = subprocess.CompletedProcess([], 0, f'Id={unit}\nInvocationID={invocation}\nActiveState=deactivating\n')
-        with (patch('src.ops.scheduling.runtime.members', return_value=[]),
-              patch('src.ops.scheduling.runtime.previous_boot', return_value=False),
-              patch('src.ops.scheduling.runtime.psutil.Process', side_effect=psutil.NoSuchProcess(200)),
+        with (patch('src.ops.scheduling.process_scope.members', return_value=[]),
+              patch('src.ops.scheduling.process_scope.previous_boot', return_value=False),
+              patch('src.ops.scheduling.process_scope.psutil.Process', side_effect=psutil.NoSuchProcess(200)),
               patch.object(recovery, 'boot_id', return_value='boot'),
               patch.object(recovery.subprocess, 'run', side_effect=[subprocess.TimeoutExpired('systemctl show', 2), active]) as systemctl):
             inspect_timeouts(self.store, now=105)
@@ -441,7 +443,7 @@ class TimeoutTest(unittest.TestCase):
             mark_run(store, current['id'], 'install1')
             return receipt
 
-        with patch('src.ops.scheduling.runtime.members', return_value=[]):
+        with patch('src.ops.scheduling.process_scope.members', return_value=[]):
             with patch('src.ops.scheduling.runtime._linked_calendar_skip', side_effect=observe_skip):
                 inspect_timeouts(self.store, now=105)
             stopped = self.store.get(run['id'])
@@ -462,7 +464,7 @@ class TimeoutTest(unittest.TestCase):
             store.put(dict(current, returncode=2))
             return receipt
 
-        with patch('src.ops.scheduling.runtime.members', return_value=[]):
+        with patch('src.ops.scheduling.process_scope.members', return_value=[]):
             with patch('src.ops.scheduling.runtime._linked_calendar_skip', side_effect=observe_skip):
                 inspect_timeouts(self.store, now=105)
             self.assertEqual(self.store.get(run['id'])['phase'], 'running')
@@ -480,7 +482,7 @@ class TimeoutTest(unittest.TestCase):
         self.assertEqual(calendar_exit(self.store, dict(run, returncode=-9)).status, 'killed')
         self.assertEqual(calendar_exit(self.store, dict(run, returncode=143)).queue_state, 'failed')
         self.store.put(dict(run, returncode=None, term_at=110, phase='terminating'))
-        with (patch('src.ops.scheduling.runtime.members', return_value=[]),
+        with (patch('src.ops.scheduling.process_scope.members', return_value=[]),
               patch('src.ops.tasks.task.TaskDatabase') as database):
             inspect_timeouts(self.store, now=120)
             self.assertEqual(database.return_value.update_task.call_args.kwargs['status'], 'killed')
@@ -499,14 +501,14 @@ class TimeoutTest(unittest.TestCase):
 
     def test_production_reports_dont_treat_a_recovered_skip_as_failure(self):
         run, _ = self._record_calendar_skip(task='production_model_update')
-        with patch('src.ops.scheduling.runtime.members', return_value=[]):
+        with patch('src.ops.scheduling.process_scope.members', return_value=[]):
             inspect_timeouts(self.store, now=105)
         self.assertEqual(self.store.get(run['id'])['phase'], 'skipped')
         with self.store.connect() as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM events').fetchone()[0], 0)
 
     def test_production_exit_notice_keeps_script_summary_and_falls_back_once(self):
-        from src.ops.scheduling.runtime import deliver_timeout_events
+        from src.ops.scheduling.run_notifications import deliver_timeout_events
 
         run = dict(self.run_record, task='production_model_update', returncode=1)
         self.store.put(run)
@@ -515,7 +517,7 @@ class TimeoutTest(unittest.TestCase):
         self.store.put(dict(run, id='no_models', returncode=0))
         self.store.put(dict(run, id='data_wait', returncode=75))
         send = MagicMock(return_value=True)
-        with (patch('src.ops.scheduling.runtime.members', return_value=[]),
+        with (patch('src.ops.scheduling.process_scope.members', return_value=[]),
               patch('src.ops.tasks.task.TaskDatabase')):
             for _ in range(2):
                 inspect_timeouts(self.store, now=105)
@@ -541,7 +543,7 @@ class TimeoutTest(unittest.TestCase):
             proc.wait(timeout=5)
             with patch('src.ops.tasks.task.TaskDatabase'):
                 inspect_timeouts(self.store, now=141)
-                from src.ops.scheduling.runtime import deliver_timeout_events
+                from src.ops.scheduling.run_notifications import deliver_timeout_events
                 send = MagicMock(side_effect=[False, True])
                 self.assertFalse(deliver_timeout_events(send, self.store))
                 self.assertTrue(deliver_timeout_events(send, self.store))
@@ -613,7 +615,7 @@ class InstallerTransactionTest(unittest.TestCase):
             patch.object(sys, 'platform', 'linux'),
             patch.object(os, 'getuid', return_value=1000),
             patch('src.ops.scheduling.maintenance_gate.permit') as permit,
-            patch('src.ops.scheduling.git_update.training_blocker', return_value='training is active') as blocker,
+            patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value='training is active') as blocker,
             patch.object(ManualPull, 'incoming_head', return_value=commit),
             patch.object(ManualPull, 'run') as pull,
             patch.object(subprocess, 'run') as child,
@@ -723,7 +725,7 @@ class InstallerTransactionTest(unittest.TestCase):
               patch.object(install_check, 'context', return_value=location),
               patch.object(install_check, 'installed_config',
                            side_effect=lambda: json.loads((self.state / 'installed.json').read_text())),
-              patch.object(install_check.version_patch, 'code_lease', side_effect=lambda *a, **kw: nullcontext()),
+              patch.object(install_check.patch_admission, 'code_lease', side_effect=lambda *a, **kw: nullcontext()),
               patch.object(install_check, 'clear_episode') as clear,
               patch.object(install_check, 'notify') as notify):
             install_check.check()
@@ -1016,7 +1018,7 @@ class RunnerTest(unittest.TestCase):
             shutil.copyfile(ROOT / 'tests/automation/fixtures/scheduler_probe.py', directory / '93_daily_update.py')
             with self.scheduling_runtime(root), \
                  patch('src.ops.scheduling.runner.installed_config', return_value=config), \
-                 patch('src.ops.scheduling.runtime.runtime_dir', return_value=root), \
+                 patch('src.ops.scheduling.run_store.runtime_dir', return_value=root), \
                  patch.object(ScriptLockMultiple, 'LOCK_DIR', root / 'locks'), \
                  patch('src.ops.scheduling.runner.resolve_entrypoint', side_effect=lambda name, _: resolve_entrypoint(name, root)):
                 self.assertEqual(run('daily_update'), 0)

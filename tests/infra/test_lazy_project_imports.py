@@ -44,7 +44,7 @@ assert PATH is direct_path
 from src.shared.git import git_head
 from src.shared.process import check_status
 assert callable(git_head) and callable(check_status)
-assert 'src.api.cli.ask' not in sys.modules
+assert 'src.api.interaction.ask' not in sys.modules
 assert 'src.ops.terminal.shell' not in sys.modules
 """)
 
@@ -213,7 +213,7 @@ class ScriptDefaultTest(unittest.TestCase):
     def test_cli_reads_header_and_literal_defaults(self):
         from unittest.mock import patch
 
-        from src.api.cli.ask import AskFlag, AskFor
+        from src.api.interaction.ask import AskFlag, AskFor
         from src.api.cli.script_params import prompt_script_kwargs
         from src.proj.log import Logger
         from src.ops.tasks.param_schema import ScriptParamSchema

@@ -217,7 +217,7 @@ class DataAPI:
         from src.api.pkgs.preprocess import PreProcessorTask
 
         if confirm:
-            from src.api.cli.ask import AskFor
+            from src.api.interaction.ask import AskFor
 
             if not AskFor.Confirmation(title='Are you sure to update the preprocessed data?').valid:
                 return

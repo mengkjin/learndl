@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.scheduling.model_dependency_state import FILENAME, read_health
 

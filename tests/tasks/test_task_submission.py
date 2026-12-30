@@ -27,7 +27,7 @@ class TaskSubmissionTest(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(PATH, 'app_db', self.root))
         self.enterContext(patch.object(PATH, 'runtime', self.root / 'runtime'))
-        self.enterContext(patch('src.ops.scheduling.runtime.timeout_override', return_value={}))
+        self.enterContext(patch('src.ops.scheduling.run_store.timeout_override', return_value={}))
         self.second = 1797436800
         clock = self.enterContext(patch('src.ops.tasks.identity.datetime'))
         clock.now.return_value = datetime.fromtimestamp(self.second)

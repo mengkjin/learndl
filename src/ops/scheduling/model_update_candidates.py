@@ -12,7 +12,7 @@ from src.shared.model_manifest import json_digest
 from src.shared.model_update_activity import is_model_update
 from src.res.model.workflow.model_update import ModelUpdate, model_update_session
 
-from .runtime import RunStore
+from .run_store import RunStore
 
 __all__ = ['CandidateChecks']
 

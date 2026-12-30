@@ -50,7 +50,7 @@
 | 所有者与位置解析 | 稳定键与证据 | 恢复时的核对 |
 | --- | --- | --- |
 | [版本补丁账本](../../src/ops/patch_ledger.py) 的 `ledger_path`，以及[安装配置](../../src/ops/scheduling/config.py) 的 `runtime_dir` | Git SHA、补丁 ID、`installed.json` 生效代次和进程契约。架构基线 leases/queue/ledger/resume_ticket 为 2/2/1/3 | 配置摘要和数据修订必须对应。恢复旧 ledger 后核查兼容性与已登记补丁，禁止自动重打 |
-| [任务数据库](../../src/ops/tasks/database.py) 的 `TaskDatabase.get_db_path` 与 [RunStore](../../src/ops/scheduling/runtime.py) 的 `runs.sqlite` | Task ID、Run ID、队列关联、原时段、完成与输出日志、`installation_stops` | 按持久证据判终态。核对 WAL 在线快照、未决队列和人工停止 |
+| [任务数据库](../../src/ops/tasks/database.py) 的 `TaskDatabase.get_db_path` 与 [RunStore](../../src/ops/scheduling/run_store.py) 的 `runs.sqlite` | Task ID、Run ID、队列关联、原时段、完成与输出日志、`installation_stops` | 按持久证据判终态。核对 WAL 在线快照、未决队列和人工停止 |
 | [持续维护](../../src/ops/maintenance_work.py) 和 [AutoFix](../../src/ops/scheduling/autofix_store.py) | `runtime_dir()/data-maintenance/work.sqlite` 与受保护 `state_dir()` 的 ledger、可移植的身份字段。按任务、阶段、修订、分项回执关联 | 临时冻结或跨库校验修订，保留原进度。恢复端重新核对安装根与主机身份 |
 | [数据回滚](../../src/ops/scheduling/rollback_control.py) 和[事务日志](../../src/ops/rollback/transaction.py) | 原请求 ID、`data-rollback.json`、冻结 D 与截止日、`rollback-journal` 的写前副本和阶段结果 | 成组校验输入、已提交结果和写前副本。缺项时保留影响范围内的准入保护 |
 | [训练维护](../../src/ops/scheduling/training_maintenance.py) 和 [Worklist](../../src/ops/scheduling/worklist_state.py) | `runtime_dir()/maintenance-resumes` 票据、`WorklistState.request_path`、配置与数据修订、模型 build 和断点摘要 | 检查被引用的节点和断点文件。按原计划优先级和回滚限制核对单次续跑 |

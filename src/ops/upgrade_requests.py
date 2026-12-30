@@ -10,10 +10,10 @@ from typing import NotRequired, TypedDict
 
 import portalocker
 
-from src.ops import version_patch as version
+from src.ops import patch_admission, patch_ledger
 from src.shared.file_ops import atomic_json
 
-__all__ = ['ACTIVE', 'read', 'execution_mode', 'watchdog_blocker', 'preview', 'submit',
+__all__ = ['ACTIVE', 'waiting', 'read', 'execution_mode', 'watchdog_blocker', 'preview', 'submit',
            'pending', 'run_requested', 'desktop_tick', 'finish_ledger_request', 'cancel_automatic']
 
 ACTIVE = {'queued', 'running'}
@@ -55,7 +55,7 @@ def _save(directory, row, phase, reason=''):
 
 
 def _revision(root):
-    return version.git(root, 'rev-parse', 'HEAD').decode().strip()
+    return patch_ledger.git(root, 'rev-parse', 'HEAD').decode().strip()
 
 
 def execution_mode():
@@ -79,7 +79,7 @@ def watchdog_blocker(directory):
     from src.ops.scheduling.config import installed_config
 
     config = installed_config() or {}
-    if config.get('scheduler_version', 1) < 3 or not version.activation(config):
+    if config.get('scheduler_version', 1) < 3 or not patch_admission.activation(config):
         return 'watchdog_not_configured'
     interval = config.get('watchdog', {}).get('jobs', {}).get('git_auto_update', {}).get('interval_seconds', 60)
     channel = read(directory, 'git-channel.json')
@@ -89,7 +89,7 @@ def watchdog_blocker(directory):
 
 
 def _preview(root, directory, current, mode):
-    status = version.status(root, directory.parent)
+    status = patch_ledger.status(root, directory.parent)
     head = _revision(root)
     failure = status['failed']
     result = _UpgradePreview(
@@ -139,7 +139,7 @@ def submit(root, directory, identifier, *, automatic_head: str | None = None):
                 mode != 'desktop' or offered['action'] != 'upgrade' or offered['head'] != automatic_head
                 or (current.get('head') == automatic_head and current.get('phase') == 'failed')):
             raise ValueError('This upgrade requires manual review')
-        version.committed_catalog(root, offered['head'], offered['target'])
+        patch_ledger.committed_catalog(root, offered['head'], offered['target'])
         row: dict[str, str | bool | None] = dict(id=identifier, head=offered['head'], target=offered['target'], mode=offered['mode'],
                    action=offered['action'], attempt=offered.get('attempt'), patch=offered['patch'])
         if automatic_head is not None:
@@ -189,7 +189,7 @@ def run_requested(root, directory, mode, execute, *, automatic_check=None):
         if _revision(root) != row['head']:
             _save(directory, row, 'cancelled', 'checkout_changed')
             return None
-        status = version.status(root, directory.parent)
+        status = patch_ledger.status(root, directory.parent)
         if status['ready']:
             _save(directory, row, 'success')
             return {'status': 'ready', 'version': status['target'], 'patches': []}
@@ -232,7 +232,9 @@ def finish_ledger_request(root, directory, row, target):
 
 def desktop_tick(root, directory, *, automatic_check=None):
     from src.ops.scheduling.maintenance_gate import MaintenanceBusy, pass_fds, permit
-    from src.ops.scheduling.git_update import queue_version_failure, training_blocker
+    from src.ops import version_patch as version
+    from src.ops.scheduling.maintenance_activity import training_blocker
+    from src.ops.scheduling.git_update import queue_version_failure
 
     row = pending(root, directory, 'desktop')
     if row and row.get('automatic'):

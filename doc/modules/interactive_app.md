@@ -4,6 +4,13 @@ Start the terminal menu with `python -m src.ops.launcher cli`, `bash runs/launch
 
 Pipeline headers declare a string parameter and an optional dynamic choice source. For example, set `type: str` and `choices: schedules` for a schedule name. Supported sources are `modules`, `schedules`, `linear_schedules`, `models`, `factors`, `trackingports`, `backtestports`. The CLI reads current choices and checks the selected value again before submitting. The seven legacy `Options.available_*()` declarations still work as static aliases. Python scripts that imported the removed `Options` class should call the underlying domain queries. The CLI no longer uses `options_cache.json`.
 
+### Calling services without a menu
+
+The CLI and console share [create_storage_report](../../src/api/pkgs/storage.py). Callers supply the output and mail options. Scanning does not import CLI commands.
+[DashboardAPI](../../src/api/pkgs/dashboard.py) accepts `optuna_dashboard(db_path=...)` and `tensorboard(log_dir=...)`. Omit the path to use the existing chooser. Reusable prompts and session state live in [interaction](../../src/api/interaction/). Script forms remain in [cli/script_params.py](../../src/api/cli/script_params.py).
+
+The console reads [experiment sources](../../src/api/learndl_monitor/experiment_sources.py) and manages [instances](../../src/api/learndl_monitor/instances.py) independently of the HTTP handler. Its desktop upgrade command still runs in a fresh process. The [worker](../../src/ops/scheduling/desktop_upgrade.py) rechecks the live preference before changing the checkout.
+
 ## Pipeline scripts and training
 
 **Run Pipeline Script** opens a pane for selecting numbered scripts and reviewing the parameter form. The form reads YAML header defaults and the script signature, refreshes dynamic options, and supports individual edits, restoring defaults, and preview. Only **Run script** submits the task. Choose session reuse to recall business parameters for the same script. The pane discards recalled values when it closes and always uses current defaults for execution IDs and sensitive fields.

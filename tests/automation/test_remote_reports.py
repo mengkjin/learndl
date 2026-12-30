@@ -14,12 +14,13 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from src.ops.artifact_exchange.core import Config, receive
+from src.shared.artifact_config import Config
+from src.ops.artifact_exchange.receiver import receive
 from src.ops.remote_operations import report_content, reports
 from src.ops.remote_operations.protocol import Pairing, ProtocolError, Request, new_request
 from src.ops.remote_operations.service import accept, receipt_database
 from src.ops.scheduling import config as scheduling_config
-from src.ops.scheduling.runtime import RunStore
+from src.ops.scheduling.run_store import RunStore
 from src.proj import PATH
 from src.shared.file_ops import atomic_json
 from src.shared.model_provenance import metadata_path

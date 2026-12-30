@@ -12,7 +12,7 @@ from prompt_toolkit.key_binding.key_processor import KeyPressEvent
 from prompt_toolkit.keys import Keys
 
 from src.proj import PATH
-from src.api.cli.magic import magic_autocomplete_tokens
+from src.api.interaction.magic import magic_autocomplete_tokens
 
 __all__ = [
     'EXCLUDED_DIRNAMES',
@@ -146,7 +146,7 @@ class MagicOrProjectPathCompleter(Completer):
     """Delegate to magic or project path completion based on current input."""
 
     def __init__(self) -> None:
-        from src.api.cli.magic import MagicCommandCompleter
+        from src.api.interaction.magic import MagicCommandCompleter
 
         self._path = ProjectPathCompleter()
         self._magic = MagicCommandCompleter()

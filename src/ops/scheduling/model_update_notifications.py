@@ -11,12 +11,12 @@ import re
 import time
 from typing import Iterator, Literal
 
-from src.shared.model_update_activity import MODEL_UPDATE, is_model_update
+from src.shared.model_update_activity import MODEL_UPDATE, has_model_update_identity, is_model_update
 
-from .runtime import RunStore
+from .run_store import RunStore
 
 __all__ = ['BATCH_SIZE', 'KINDS', 'MAX_BATCH_AGE', 'model_update_warnings', 'collect', 'completed_node', 'mark_phase', 'finish', 'scan_finished',
-           'record_input_issues', 'resolve_inputs', 'has_success_tail', 'deliver', 'enabled_for']
+           'record_input_issues', 'resolve_inputs', 'has_success_tail', 'deliver']
 
 BATCH_SIZE = 10
 MAX_BATCH_AGE = 86400
@@ -46,10 +46,6 @@ _State = tuple[RunStore, str, str]
 _current: ContextVar[_State | None] = ContextVar('model_update_node_receipts', default=None)
 
 
-def enabled_for(run: dict) -> bool:
-    return bool(run.get('model_update_work_id') and is_model_update(run))
-
-
 @contextmanager
 def _transaction(store: RunStore):
     with closing(store.connect()) as db, db:
@@ -61,7 +57,7 @@ def _transaction(store: RunStore):
 
 @contextmanager
 def collect(store: RunStore, run: dict) -> Iterator[None]:
-    token = _current.set((store, run['model_update_work_id'], run['id']) if enabled_for(run) else None)
+    token = _current.set((store, run['model_update_work_id'], run['id']) if has_model_update_identity(run) else None)
     try:
         yield
     finally:
@@ -154,7 +150,7 @@ def resolve_inputs(store: RunStore, builds: list[str], *, verified_checkpoints: 
 
 
 def finish(store: RunStore, run: dict, evidence: dict, detail: str) -> None:
-    if not enabled_for(run):
+    if not has_model_update_identity(run):
         return
     work = run['model_update_work_id']
     plan = run.get('model_plan') or {}

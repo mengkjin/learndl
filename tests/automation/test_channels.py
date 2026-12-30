@@ -21,7 +21,7 @@ import portalocker
 
 from src.ops.scheduling import channels, calendar_lanes, priority, maintenance_gate, runner
 from src.ops.scheduling.autofix_store import initialize, Store
-from src.ops.scheduling.runtime import RunStore
+from src.ops.scheduling.run_store import RunStore
 
 
 class ChannelsTest(unittest.TestCase):
@@ -62,7 +62,7 @@ class ChannelsTest(unittest.TestCase):
             (75, 'killed', 'killed'), (75, 'paused', 'queued'), (0, 'complete', 'finished'),
         )
         with (patch.object(maintenance_gate, 'permit', return_value=nullcontext()),
-              patch.object(runner.version_patch, 'business_lease', return_value=nullcontext(0)),
+              patch.object(runner.patch_admission, 'business_lease', return_value=nullcontext(0)),
               patch.object(runner, '_run') as launch):
             for slot, (code, status, expected) in enumerate(outcomes):
                 with self.subTest(code=code, status=status):
@@ -102,7 +102,7 @@ class ChannelsTest(unittest.TestCase):
         with (patch.object(channels, 'checkout_blocker', side_effect=inspect),
               patch.object(maintenance_gate.time, 'sleep', side_effect=release),
               patch.object(maintenance_gate, '_script_code_lease', return_value=nullcontext()) as lease,
-              patch('src.ops.version_patch.activation', return_value=False)):
+              patch('src.ops.patch_admission.activation', return_value=False)):
             with maintenance_gate.permit(directory=self.control, code=True):
                 self.assertEqual(waits, [1, 3])
         self.assertEqual(lease.call_count, 2)
@@ -306,7 +306,7 @@ class ChannelsTest(unittest.TestCase):
         task_pause.control('pause-tasks', self.control)
         with (patch.object(task_pause, 'state_dir', return_value=self.control),
               patch.object(MACHINE, 'platform_server', True),
-              patch.object(idle_worklist.version_patch, 'business_lease') as code,
+              patch.object(idle_worklist.patch_admission, 'business_lease') as code,
               patch.object(git_update, '_channel_update') as update):
             self.assertEqual(idle_worklist.worker(), 0)
             self.assertEqual(idle_worklist.dispatch({}), {'idle_worklist': task_pause.PAUSE_REASON})
@@ -435,7 +435,7 @@ class ChannelsTest(unittest.TestCase):
         self.store.enqueue(task, 103)
         with (patch.object(calendar_lanes, 'runtime_dir', return_value=self.base),
               patch.object(maintenance_gate, 'state_dir', return_value=self.control),
-              patch.object(runner.version_patch, 'admission_reason', return_value=None),
+              patch.object(runner.patch_admission, 'admission_reason', return_value=None),
               patch.object(calendar_lanes, 'eligibility', return_value=('ready', '')) as ready,
               patch.object(runner, '_run', return_value=runner.CalendarExit(0)) as launch):
             calendar_lanes.worker(task)
@@ -481,7 +481,7 @@ class ChannelsTest(unittest.TestCase):
         with (patch.object(task_pause, 'time', return_value=1000) as clock,
               patch.object(calendar_lanes, 'runtime_dir', return_value=self.base),
               patch.object(maintenance_gate, 'state_dir', return_value=self.control),
-              patch.object(runner.version_patch, 'admission_reason', return_value=None),
+              patch.object(runner.patch_admission, 'admission_reason', return_value=None),
               patch.object(calendar_lanes, 'eligibility', return_value=('ready', '')),
               patch.object(runner, '_run', side_effect=[runner.CalendarExit(76), runner.CalendarExit(0)]) as launch):
             task_pause.control('pause-tasks', self.control, minutes=1)
@@ -597,7 +597,7 @@ class ChannelsTest(unittest.TestCase):
               patch.object(runner, 'RunStore', return_value=self.runs),
               patch.object(runner, 'runtime_dir', return_value=self.base),
               patch.object(maintenance_gate, 'state_dir', return_value=self.control),
-              patch.object(runner.version_patch, 'admission_reason', return_value=None),
+              patch.object(runner.patch_admission, 'admission_reason', return_value=None),
               patch.object(ScriptLockMultiple, 'LOCK_DIR', self.base / 'locks'),
               patch.object(runner, 'resolve_entrypoint', return_value=script),
               ThreadPoolExecutor(max_workers=1) as pool):
@@ -630,7 +630,7 @@ class ChannelsTest(unittest.TestCase):
         self.assertEqual(self.store.scheduled(), [('weekly_update:101', 'weekly_update')])
         with patch.object(calendar_lanes, 'eligibility', return_value=('ready', '')), \
              patch.object(calendar_lanes, 'runtime_dir', return_value=self.base), \
-             patch.object(runner.version_patch, 'admission_reason', return_value=None), \
+             patch.object(runner.patch_admission, 'admission_reason', return_value=None), \
              patch.object(maintenance_gate, 'state_dir', return_value=self.control), \
              patch.object(runner, '_run', return_value=runner.CalendarExit(0)) as run:
             calendar_lanes.worker('weekly_update')
@@ -648,7 +648,7 @@ class ChannelsTest(unittest.TestCase):
 
         with (patch.object(calendar_lanes, 'eligibility', return_value=('ready', '')),
               patch.object(calendar_lanes, 'runtime_dir', return_value=self.base),
-              patch.object(runner.version_patch, 'admission_reason', return_value=None),
+              patch.object(runner.patch_admission, 'admission_reason', return_value=None),
               patch.object(maintenance_gate, 'state_dir', return_value=self.control),
               patch.object(runner, '_run', side_effect=[runner.CalendarExit(code) for code in (76, 0, 0)]) as run):
             calendar_lanes.worker('production_model_update')
@@ -686,7 +686,7 @@ class ChannelsTest(unittest.TestCase):
 
         with (patch.object(calendar_lanes, 'eligibility', return_value=('ready', '')),
               patch.object(calendar_lanes, 'runtime_dir', return_value=self.base),
-              patch.object(runner.version_patch, 'admission_reason', return_value=None),
+              patch.object(runner.patch_admission, 'admission_reason', return_value=None),
               patch.object(maintenance_gate, 'state_dir', return_value=self.control),
               patch.object(runner, '_run', side_effect=[runner.CalendarExit(75, 'paused', 'Data stale'),
                                                         runner.CalendarExit(0, 'skipped', 'No due models')]) as run,
@@ -737,7 +737,7 @@ class ChannelsTest(unittest.TestCase):
         with patch.object(git_update, 'runtime_dir', return_value=self.base), \
              patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control), \
              patch.object(git_update, 'repository_blocker', return_value=None), \
-             patch.object(git_update, '_git', side_effect=git), \
+             patch('src.ops.scheduling.checkout.run_git', side_effect=git), \
              patch.object(maintenance_gate, 'permit', side_effect=AssertionError('must not reserve')):
             result = git_update._channel_update(self.root, {'enabled': True})
         self.assertEqual(result['status'], 'up_to_date')
@@ -755,7 +755,7 @@ class ChannelsTest(unittest.TestCase):
                   patch.object(git_update, 'runtime_dir', return_value=self.base),
                   patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control),
                   patch.object(git_update, 'repository_blocker', return_value=dirty),
-                  patch.object(git_update, '_git', side_effect=failure or ['', 'remote', "__version__ = '0.7.3'", '', 'local', 'other'])):
+                  patch('src.ops.scheduling.checkout.run_git', side_effect=failure or ['', 'remote', "__version__ = '0.7.3'", '', 'local', 'other'])):
                 channels.set_install_git_check(self.store, 'installation')
                 self.assertEqual(git_update._channel_update(self.root, {'enabled': True})['status'], status)
                 self.assertIsNone(channels.pending_install_git_check(self.control))
@@ -782,7 +782,7 @@ class ChannelsTest(unittest.TestCase):
              patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control), \
              patch.object(maintenance_gate, 'state_dir', return_value=self.control), \
              patch.object(git_update, 'repository_blocker', return_value=None), \
-             patch.object(git_update, '_git', side_effect=git), \
+             patch('src.ops.scheduling.checkout.run_git', side_effect=git), \
              patch.object(git_update, '_contract_blocker', return_value=None) as compatibility, \
              patch.object(git_update, '_admitted_update') as update, \
              (self.control/'gate.lock').open('r+') as stream:
@@ -832,7 +832,7 @@ class ChannelsTest(unittest.TestCase):
         from src.ops.scheduling import data_maintenance, training_maintenance as training, idle_worklist
         self.enterContext(patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control))
         self.enterContext(patch.object(maintenance_gate, 'state_dir', return_value=self.control))
-        self.enterContext(patch.object(runner.version_patch, 'admission_reason', return_value=None))
+        self.enterContext(patch.object(runner.patch_admission, 'admission_reason', return_value=None))
         for module in (data_maintenance, training, calendar_lanes):
             self.enterContext(patch.object(module, 'runtime_dir', return_value=self.base))
         self.enterContext(patch.object(calendar_lanes, 'eligibility', return_value=('ready', '')))

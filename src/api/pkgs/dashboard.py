@@ -3,14 +3,19 @@ API for launching dashboard of this project.
 """
 
 from __future__ import annotations
-import os , shutil , subprocess , webbrowser , time , socket
-from pathlib import Path
-from src.proj import PATH , Logger , Base
-from src.api.cli import AskFor
 
-__all__ = ['DashboardAPI', 'OptunaDBAPI', 'TSBoardAPI', 'archived_tensorboard_index',
-           'model_tensorboard', 'saved_optuna_databases',
-    'get_free_port', 'open_url',
+import socket
+import subprocess
+import time
+import webbrowser
+from pathlib import Path
+
+from src.proj import Base, Logger, PATH
+
+__all__ = [
+    'DashboardAPI', 'OptunaDBAPI', 'TSBoardAPI', 'archived_tensorboard_index',
+    'model_tensorboard', 'saved_optuna_databases',
+    'get_free_port', 'open_url', 'tensorboard_snapshot_ready',
 ]
 
 def get_free_port(start_port=8080):
@@ -32,11 +37,9 @@ def open_url(host : str , port: int):
 class DashboardAPI:
     """API for launching dashboard of this project."""
     @classmethod
-    def optuna_dashboard(cls):
+    def optuna_dashboard(cls, db_path: Base.strPath | None = None, *, open_browser: bool = True):
         """
-        CLI menu to launch Optuna Dashboard for local runs, saved databases, or trained-model logs.
-
-        ``**kwargs`` reserved for future options; currently uses ``stdin`` prompts.
+        Launch a specified study database or show the interactive Optuna menu.
 
         [API Interaction]:
           expose: true
@@ -49,14 +52,15 @@ class DashboardAPI:
           execution_time: immediate
           memory_usage: medium
         """
-        OptunaDBAPI.launch(open_browser = True)
+        if db_path is None:
+            OptunaDBAPI.launch(open_browser=open_browser)
+        else:
+            OptunaDBAPI.call_optuna_dashboard(db_path, open_browser=open_browser)
 
     @classmethod
-    def tensorboard(cls):
+    def tensorboard(cls, log_dir: Base.strPath | None = None, *, open_browser: bool = True):
         """
-        CLI menu to launch TensorBoard for local runs, trained models, archived models, or packed archives.
-
-        ``**kwargs`` reserved for future options; currently uses ``stdin`` prompts.
+        Launch a specified log directory or show the interactive TensorBoard menu.
 
         [API Interaction]:
           expose: true
@@ -69,7 +73,10 @@ class DashboardAPI:
           execution_time: immediate
           memory_usage: medium
         """
-        TSBoardAPI.launch(open_browser = True)
+        if log_dir is None:
+            TSBoardAPI.launch(open_browser=open_browser)
+        else:
+            TSBoardAPI.call_tensorboard(log_dir, open_browser=open_browser)
 
 def saved_optuna_databases(paths=PATH):
     canonical = {p for pattern in ('*/*/results/optuna/*.sqlite3', '*/results/optuna/*.sqlite3')
@@ -97,7 +104,7 @@ class OptunaDBAPI:
             if open_browser:
                 import threading
                 threading.Thread(target=open_url, args=("127.0.0.1",port)).start()
-            subprocess.run(['optuna-dashboard' , db_path , '--port' , str(port)]) 
+            subprocess.run(['optuna-dashboard' , db_path , '--port' , str(port)])
         except KeyboardInterrupt:
             Logger.alert1("Optuna Dashboard stopped.")
         except Exception as e:
@@ -118,80 +125,15 @@ class OptunaDBAPI:
         cls.call_optuna_dashboard(candidates[0] , open_browser = open_browser)
 
     @classmethod
-    def run_saved_optuna_dashboard(cls , * , open_browser : bool = False , **kwargs):
-        """
-        Interactively pick a saved Optuna Dashboard database and launch it.
-        """
-        candidates = saved_optuna_databases()
-        if not candidates:
-            Logger.alert1("No available Optuna Dashboard databases found")
-            return
-        flag = AskFor.Options(candidates,
-            confirm=False , multiple=False , 
-            title = f'Choose from available Optuna Dashboard databases:',
-            help_description='SQLite studies under model results and the standalone study directory; sorted by modification time elsewhere.',
-        )
-        if flag.result is None:
-            return
-        cls.call_optuna_dashboard(flag.result , open_browser = open_browser)
+    def launch(cls, *, open_browser: bool = False):
+        """Select a study interactively only when no database was supplied."""
+        from src.api.interaction.dashboard import OptunaMenu
 
-    @classmethod
-    def choose_to_delete_optuna_record(cls , **kwargs):
-        """
-        Interactively pick Optuna Dashboard database(s) to delete.
-        """
-        for loop in AskFor.LoopTillExit(message = f'Do you want to delete more Optuna Dashboard databases?'):
-            candidates = saved_optuna_databases()
-            if not candidates:
-                Logger.alert1("No available Optuna Dashboard databases found")
-                return
-            flag = AskFor.Options(
-                candidates,
-                multiple=True , confirm=True ,
-                title = f'Choose from available Optuna Dashboard databases to delete:',
-                help_description='Permanently removes the selected SQLite study files.',
-            )
-            if loop.set_flag(flag):
-                for db_path in flag.results:
-                    Path(db_path).unlink()
-                Logger.success(f"Deleted {len(flag.results)} Optuna Dashboard databases")
+        OptunaMenu(saved_optuna_databases, cls.run_latest_optuna_dashboard,
+                   cls.call_optuna_dashboard).launch(open_browser=open_browser)
 
-    @classmethod
-    def launch_option_menu(cls , * , open_browser : bool = False):
-        """
-        launch Optuna Dashboard CLI menu for local runs, saved databases.
-        """
-        os.chdir(PATH.main)
-        Logger.success("What do you want to do with Optuna Dashboard?")
-        options = {
-            "Latest Run Optuna Dashboard database" : cls.run_latest_optuna_dashboard ,
-            "Select Saved Optuna Dashboard database" : cls.run_saved_optuna_dashboard ,
-            "Clear Optuna Dashboard database" : cls.choose_to_delete_optuna_record ,
-        }
-        option_help = {
-            "Latest Run Optuna Dashboard database": 'Open the most recently modified study SQLite file.',
-            "Select Saved Optuna Dashboard database": 'Pick any saved study database interactively.',
-            "Clear Optuna Dashboard database": 'Delete one or more study SQLite files.',
-        }
-        flag = AskFor.Options(
-            list(options.keys()) , multiple=False , confirm=False , allow_back=False ,
-            title = f'What do you want to do with Optuna Dashboard?',
-            help_description='Local Optuna Dashboard launcher; requires optuna-dashboard in the environment.',
-            option_help=option_help,
-        )
-        if flag.result:
-            options[flag.result](open_browser = open_browser)
-        return flag
 
-    @classmethod
-    def launch(cls , * , open_browser : bool = False):
-        """
-        launch Optuna Dashboard menu iteratively.
-        """
-        for loop in AskFor.LoopTillExit(False):
-            loop.set_flag(cls.launch_option_menu(open_browser = open_browser))
-
-def _tensorboard_snapshot_ready(tb_dir : Path) -> bool:
+def tensorboard_snapshot_ready(tb_dir : Path) -> bool:
     """True when a tensorboard snapshot has a run folder with more than one file."""
     if not tb_dir.is_dir():
         return False
@@ -242,7 +184,7 @@ def archived_tensorboard_index(root : Path) -> dict[str , dict[str , list[Path]]
         if not path.is_dir():
             continue
         keys = _archived_model_keys(path.name)
-        if keys is None or not _tensorboard_snapshot_ready(model_tensorboard(path)):
+        if keys is None or not tensorboard_snapshot_ready(model_tensorboard(path)):
             continue
         module , model_name = keys
         entries.append((module , model_name , path.name.rpartition('.')[2] , path))
@@ -269,7 +211,7 @@ class TSBoardAPI:
             if open_browser:
                 import threading
                 threading.Thread(target=open_url, args=("localhost",port)).start()
-            subprocess.run(['uv' , 'run' , '--frozen' , 'tensorboard' , '--logdir' , log_dir , '--port' , str(port)]) 
+            subprocess.run(['uv' , 'run' , '--frozen' , 'tensorboard' , '--logdir' , log_dir , '--port' , str(port)])
         except KeyboardInterrupt:
             Logger.alert1("TensorBoard stopped.")
         except Exception as e:
@@ -289,147 +231,24 @@ class TSBoardAPI:
         cls.call_tensorboard(log_dir , open_browser = open_browser)
 
     @classmethod
-    def run_trained_models_tensorboard(cls , * , open_browser : bool = False    ):
-        """
-        Interactively pick a trained model with preserved tensorboard snapshots and launch TB.
-        """
-        from src.api.pkgs.model import ModelAPI
-        from src.res.model.core.model_path import ModelPath
-        candidates = [ModelPath(model) for model in ModelAPI.available_models(include_short_test = True)]
-        candidates = [model for model in candidates if _tensorboard_snapshot_ready(model_tensorboard(model.base))]
-        if len(candidates) == 0:
-            Logger.alert1("No available models with tensorboard logs found")
-            return
-        flag = AskFor.Options(
-            [model.full_name for model in candidates] , 
-            multiple=False , confirm=False ,
-            title = f'Which model to launch TensorBoard?',
-            help_description='Models with results/tensorboard subfolders containing event files.',
-        )
-        if flag.result is None:
-            return
-        cls.call_tensorboard(model_tensorboard(ModelPath(flag.result).base) , open_browser = open_browser)
+    def launch(cls, *, open_browser: bool = False):
+        """Supply the terminal menu with lazy data sources and launch operations."""
+        from src.api.interaction.dashboard import TensorBoardMenu
 
-    @classmethod
-    def run_archived_models_tensorboard(cls , * , open_browser : bool = False , **kwargs):
-        """
-        Pick an archived model by module, model name, then archive folder, and launch TensorBoard.
-        """
-        grouped = archived_tensorboard_index(PATH.model_archive)
-        if not grouped:
-            Logger.alert1("No archived models with tensorboard logs found")
-            return
-        modules = sorted(grouped)
-        while True:
-            flag = AskFor.Options(
-                modules , multiple=False , confirm=False , allow_back=True ,
-                title = 'Choose module of archived models:',
-                help_description='Archived models under PATH.model_archive that contain TensorBoard results.',
-            )
-            if not flag.valid or flag.result is None:
-                return
-            module = flag.result
-            model_names = sorted(grouped[module])
-            while True:
-                flag = AskFor.Options(
-                    model_names , multiple=False , confirm=False , allow_back=True ,
-                    title = f'Choose model name under {module}:',
-                    help_description='Model names archived under the selected module.',
-                )
-                if not flag.valid or flag.result is None:
-                    break
-                model_name = flag.result
-                archives = grouped[module][model_name]
-                flag = AskFor.Options(
-                    [path.name for path in archives] , multiple=False , confirm=False , allow_back=True ,
-                    title = f'Choose archive of {module} / {model_name}:',
-                    help_description='Full archive folder name, newest timestamp first.',
-                )
-                if not flag.valid or flag.result is None:
-                    continue
-                chosen = next(path for path in archives if path.name == flag.result)
-                cls.call_tensorboard(model_tensorboard(chosen) , open_browser = open_browser)
-                return
+        TensorBoardMenu(
+            _trained_tensorboard_index, lambda: archived_tensorboard_index(PATH.model_archive),
+            model_tensorboard, cls.run_local_tensorboard, cls.call_tensorboard,
+        ).launch(open_browser=open_browser)
 
-    @classmethod
-    def run_packed_tensorboard(cls , * , open_browser : bool = False , **kwargs):
-        """
-        Interactively pick a packed ``.tar`` of TensorBoard logs, unpack to temp, and launch.
-        """
-        packed_tars = list(PATH.tsboard.glob('*.tar'))
-        if len(packed_tars) == 0:
-            Logger.alert1("No packed Tensorboard logs found in tar folder")
-            return
-        flag = AskFor.Options(
-            [packed_tar.name for packed_tar in packed_tars] , 
-            multiple=False , confirm=False ,
-            title = f'Choose from available packed Tensorboard tar files:',
-            help_description='Archived TensorBoard exports under PATH.tsboard; unpacked to temp before launch.',
-        )
-        if flag.result is None:
-            return
 
-        log_dir = PATH.tsboard.joinpath('temp_run')
-        shutil.rmtree(log_dir , ignore_errors=True)
-        log_dir.mkdir(parents=True, exist_ok=True)
-        shutil.unpack_archive(PATH.tsboard.joinpath(flag.result), log_dir)
-        cls.call_tensorboard(log_dir , open_browser = open_browser)
+def _trained_tensorboard_index() -> dict[str, Path]:
+    from src.api.pkgs.model import ModelAPI
+    from src.res.model.core.model_path import ModelPath
 
-    @classmethod
-    def choose_to_delete_tensorboard_record(cls , **kwargs):
-        """
-        Interactively pick TensorBoard log(s) to delete.
-        """
-        for loop in AskFor.LoopTillExit(message = f'Do you want to delete more TensorBoard logs?'):
-            candidates = list(PATH.tsboard.glob('*.tar'))
-            if not candidates:
-                Logger.alert1("No available TensorBoard logs found")
-                return
-            flag = AskFor.Options(
-                [log_dir.relative_to(PATH.tsboard) for log_dir in candidates] , 
-                multiple=True , confirm=True ,
-                title = f'Choose from available TensorBoard logs to delete:',
-                help_description='Delete packed .tar TensorBoard archives from PATH.tsboard.',
-            )
-            if loop.set_flag(flag):
-                for log_dir in flag.results:
-                    PATH.tsboard.joinpath(log_dir).resolve().unlink()
-                Logger.success(f"Deleted {len(flag.results)} TensorBoard logs")
-
-    @classmethod
-    def launch_option_menu(cls , * , open_browser : bool = False):
-        """
-        launch TensorBoard CLI menu for local runs, trained models, archived models, or packed archives.
-        """
-        os.chdir(PATH.main)
-        Logger.success("Will launch TensorBoard for the following options:")
-
-        options = {
-            "Latest Tensorboard logs in run folder" : cls.run_local_tensorboard ,
-            "Trained Models Tensorboard logs" : cls.run_trained_models_tensorboard ,
-            "Archived Models Tensorboard logs" : cls.run_archived_models_tensorboard ,
-            "Delete TensorBoard logs" : cls.choose_to_delete_tensorboard_record ,
-        }
-        option_help = {
-            "Latest Tensorboard logs in run folder": 'Serve PATH.tensorboard/run (current training session).',
-            "Trained Models Tensorboard logs": 'Pick a model checkpoint tree with saved TB snapshots.',
-            "Archived Models Tensorboard logs": 'Pick an archived model by module, model name, then archive folder.',
-            "Delete TensorBoard logs": 'Remove packed .tar archives from PATH.tsboard.',
-        }
-        flag = AskFor.Options(
-            list(options.keys()) , multiple=False , confirm=False , allow_back=False ,
-            title = f'What do you want to do with TensorBoard?',
-            help_description='Launch TensorBoard via uv; blocks until Ctrl+C in the serving pane.',
-            option_help=option_help,
-        )
-        if flag.result:
-            options[flag.result](open_browser = open_browser)
-        return flag
-
-    @classmethod
-    def launch(cls , * , open_browser : bool = False):
-        """
-        launch TensorBoard menu iteratively.
-        """
-        for loop in AskFor.LoopTillExit(False):
-            loop.set_flag(cls.launch_option_menu(open_browser = open_browser))
+    result: dict[str, Path] = {}
+    for model in ModelAPI.available_models(include_short_test=True):
+        candidate = ModelPath(model)
+        path = model_tensorboard(candidate.base)
+        if tensorboard_snapshot_ready(path):
+            result[candidate.full_name] = path
+    return result

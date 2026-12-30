@@ -18,7 +18,7 @@ from src.shared.file_ops import atomic_json
 
 from .autofix_store import Store
 from .maintenance_notice import flock_holders
-from .runtime import RunStore
+from .run_store import RunStore
 
 REQUEST = 'Git update ready for a continuous-maintenance checkpoint'
 _HANDOFF_SECONDS = 60.

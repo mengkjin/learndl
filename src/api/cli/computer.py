@@ -20,65 +20,28 @@ class ProjectStorageReport(DirectCall):
     category = 'Computer'
 
     def run(self):
-        from src.proj.env.path import storage_reports
-        from pathlib import Path
-        from src.api.cli.prompts import prompt_confirm
-        from src.proj.util.filesys.storage_report import generate_report, format_size
+        from src.api.pkgs.storage import create_storage_report
 
-        root = self.kwargs.get('root')
-        output = self.kwargs.get('output')
-        interactive = sys.stdin.isatty() and sys.stdout.isatty()
         open_local = False
-        if interactive:
+        if sys.stdin is not None and sys.stdout is not None and sys.stdin.isatty() and sys.stdout.isatty():
+            from src.api.interaction.prompts import prompt_confirm
+
             open_local = prompt_confirm(
                 'Open the report locally when ready? (Ctrl+C stops the browsing service)', default=False,
             )
             if open_local is None:
                 return None
-        root = Path(root or PATH.production).expanduser().resolve(strict=True)
-        if output is None:
-            output = storage_reports(root) / f'storage_{datetime.now():%Y%m%d_%H%M%S_%f}.html'
-        else:
-            output = Path(output).expanduser()
-            if not output.is_absolute():
-                output = root / output
-        if output.exists():
-            raise FileExistsError(f'Report already exists: {output}')
-        def progress(message):
-            Logger.stdout(message)
-            if callback := self.kwargs.get('progress'):
-                callback(message)
-
-        progress(f'Scanning project storage: {root}')
-        scan, report = generate_report(root, output, progress=progress)
-        progress(f'Storage report saved: {report}')
-        sent = None
-        if self.kwargs.get('email', True):
-            from src.proj.util.web.emailer import Email
-            progress('Sending report email…')
-            body = (f'Root: {root}\nAllocated space: {format_size(scan.node.size)}\n'
-                    f'Status: {"complete" if scan.node.complete else "INCOMPLETE"}\n'
-                    f'Errors: {scan.error_count}\nScan: {scan.started} — {scan.finished}\n'
-                    f'Local report: {report}\nOpen the attached HTML in a browser.')
-            try:
-                sent = Email.send(
-                    f'Project Storage Report {scan.finished}', body,
-                    recipient=self.kwargs.get('recipient'), attachments=[report],
-                    project_attachments=False, confirmation_message='Project Storage Report',
-                )
-            except Exception as exc:
-                sent = False
-                Logger.error(f'Report saved, but email failed: {exc}')
-            if sent:
-                progress('Storage report email sent successfully.')
-            else:
-                Logger.alert1('Report saved locally; email was not sent. Check email logs for retry or configuration status.')
+        result = create_storage_report(
+            root=self.kwargs.get('root') or PATH.production, output=self.kwargs.get('output'),
+            email=self.kwargs.get('email', True), recipient=self.kwargs.get('recipient'),
+            progress=self.kwargs.get('progress'),
+        )
         if open_local:
             try:
-                self._open_local_report(report)
+                self._open_local_report(result['report'])
             except Exception as exc:
                 Logger.error(f'Report saved, but local browsing failed: {exc}')
-        return {'report': report, 'scan': scan, 'email_sent': sent}
+        return result
 
     @staticmethod
     def _open_local_report(report):

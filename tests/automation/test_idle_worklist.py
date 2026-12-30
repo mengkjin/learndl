@@ -1,6 +1,8 @@
 """Idle dispatch, durable supervision and shared fit occupancy without GPUs."""
 from __future__ import annotations
 
+from src.ops import version_patch
+
 __all__ = [
     'require_candidate',
     'IdleTest',
@@ -24,7 +26,7 @@ import portalocker
 from src.ops.scheduling.worklists import version
 from src.ops.scheduling.worklist_state import WorklistState
 from src.ops.scheduling import idle_worklist as idle
-from src.ops.scheduling import runtime
+from src.ops.scheduling import process_scope, run_notifications, run_store, runtime
 from src.ops.scheduling.config import load_config
 from src.ops.scheduling.installer import build_plan, validate_unit
 from src.proj import PATH
@@ -47,8 +49,8 @@ class IdleTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.enterContext(patch.object(PATH, 'lc_machine', self.root))
         self.enterContext(patch.object(idle, 'runtime_dir', return_value=self.root))
-        self.enterContext(patch.object(idle.version_patch, 'admission_reason', return_value=None))
-        self.enterContext(patch.object(runtime, 'runtime_dir', return_value=self.root))
+        self.enterContext(patch.object(idle.patch_admission, 'admission_reason', return_value=None))
+        self.enterContext(patch.object(run_store, 'runtime_dir', return_value=self.root))
         self.enterContext(patch.object(training_history, 'git', return_value='test-commit'))
         self.worklist = self.root / 'worklists' / 'main.yaml'
         self.worklist.parent.mkdir()
@@ -58,7 +60,7 @@ class IdleTest(unittest.TestCase):
         self.schedule = self.root / 'schedule.yaml'
         self.schedule.write_text('model.module: gru\n')
         self.enterContext(patch.object(ScheduleConfig, 'find_path', return_value=self.schedule))
-        self.store = runtime.RunStore()
+        self.store = run_store.RunStore()
         self.enterContext(patch.object(idle, 'idle_reason', return_value=None))
         self.folder = self.root / 'model'
         self.folder.mkdir()
@@ -118,7 +120,7 @@ class IdleTest(unittest.TestCase):
             runtime.finish_idle_event(self.store, request, 'Duplicate finish.')
             sender = Mock(return_value=True)
             with patch('src.ops.tasks.task.TaskDatabase'), patch.object(idle, 'settings', return_value={}):
-                self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
+                self.assertTrue(run_notifications.deliver_timeout_events(sender, self.store))
             sender.assert_called_once()
             self.assertIn('Model Lifecycle', sender.call_args.args[0])
             self.assertIn('Accepted candidate: gru@research@2', sender.call_args.args[1])
@@ -136,7 +138,7 @@ class IdleTest(unittest.TestCase):
         self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
         sender = Mock(return_value=True)
         with patch('src.ops.tasks.task.TaskDatabase') as database:
-            self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
+            self.assertTrue(run_notifications.deliver_timeout_events(sender, self.store))
             database.assert_not_called()
         sender.assert_called_once()
         subject, body = sender.call_args.args
@@ -163,7 +165,7 @@ class IdleTest(unittest.TestCase):
             event.assert_not_called()
             # A fresh state/store instance behaves identically after restart.
             self.assertEqual(WorklistState.requested_schedules(), [])
-            self.assertIsNone(idle.candidate(runtime.RunStore(self.store.path)))
+            self.assertIsNone(idle.candidate(run_store.RunStore(self.store.path)))
         self.assertEqual(state.request_path.read_bytes(), marker)
         self.assertEqual(state.path.read_bytes(), completion)
 
@@ -221,20 +223,20 @@ class IdleTest(unittest.TestCase):
                 self.assertEqual(result['missing_schedules'], ['first', 'second'])
                 self.assertEqual(result['idle_worklist'], 'queued or active' if active else 'GPU memory busy: 30.0%')
         sender = Mock(return_value=True)
-        self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
+        self.assertTrue(run_notifications.deliver_timeout_events(sender, self.store))
         sender.assert_called_once()
 
     def test_missing_schedule_mail_retries_and_deduplicates_across_restart(self):
         with patch.object(ScheduleConfig, 'find_path', return_value=None):
             idle.dispatch(self.options, self.store)
             sender = Mock(side_effect=[False, OSError('SMTP unavailable'), True])
-            self.assertFalse(runtime.deliver_timeout_events(sender, self.store))
-            self.assertFalse(runtime.deliver_timeout_events(sender, self.store))
-            restarted = runtime.RunStore(self.store.path)
+            self.assertFalse(run_notifications.deliver_timeout_events(sender, self.store))
+            self.assertFalse(run_notifications.deliver_timeout_events(sender, self.store))
+            restarted = run_store.RunStore(self.store.path)
             idle.dispatch(self.options, restarted)
-            self.assertTrue(runtime.deliver_timeout_events(sender, restarted))
+            self.assertTrue(run_notifications.deliver_timeout_events(sender, restarted))
             idle.dispatch(self.options, restarted)
-            self.assertTrue(runtime.deliver_timeout_events(sender, restarted))
+            self.assertTrue(run_notifications.deliver_timeout_events(sender, restarted))
             self.assertEqual(sender.call_count, 3)
             self.assertEqual(restarted.owned(idle.OWNER), [])
             # A new worklist revision can notify again if it is still invalid.
@@ -242,7 +244,7 @@ class IdleTest(unittest.TestCase):
             idle.dispatch(self.options, restarted)
             sender.side_effect = None
             sender.return_value = True
-            self.assertTrue(runtime.deliver_timeout_events(sender, restarted))
+            self.assertTrue(run_notifications.deliver_timeout_events(sender, restarted))
             self.assertEqual(sender.call_count, 4)
 
     def test_adding_missing_config_allows_training_without_failure_suppression(self):
@@ -251,11 +253,11 @@ class IdleTest(unittest.TestCase):
             result = idle.dispatch(self.options, self.store)
         self.assertEqual(result['missing_schedules'], ['first'])
         sender = Mock(return_value=True)
-        runtime.deliver_timeout_events(sender, self.store)
+        run_notifications.deliver_timeout_events(sender, self.store)
         result = idle.dispatch(self.options, self.store)
         self.assertEqual(result['queued'], 'first')
         self.assertNotIn('missing_schedules', result)
-        runtime.deliver_timeout_events(sender, self.store)
+        run_notifications.deliver_timeout_events(sender, self.store)
         sender.assert_called_once()
 
     def test_one_queued_task_no_duplicate_and_force_once(self):
@@ -293,7 +295,7 @@ class IdleTest(unittest.TestCase):
         self.store.event(request, 'started', 'Automatic schedule process started.')
         sender = Mock(return_value=True)
         with patch('src.ops.tasks.task.TaskDatabase'):
-            self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
+            self.assertTrue(run_notifications.deliver_timeout_events(sender, self.store))
         self.assertIn('Rerun mark: 1', sender.call_args.args[1])
 
     def test_reset_worklist_invalidates_success_and_failure_once(self):
@@ -477,7 +479,7 @@ class IdleTest(unittest.TestCase):
             code = ('import os; fd=int(os.environ["LEARNDL_GATE_FD"]); '
                     'assert os.read(fd,1)==b"1"; os.close(fd); print("fit done", flush=True)')
             return popen([sys.executable, '-u', '-c', code], **kwargs)
-        with idle.version_patch.business_lease(self.root) as fd, patch.object(idle.subprocess, 'Popen', side_effect=probe):
+        with idle.patch_admission.business_lease(self.root) as fd, patch.object(idle.subprocess, 'Popen', side_effect=probe):
             self.assertEqual(idle._launch(request, self.store, fd), 0)
         runtime.inspect_timeouts(self.store)
         self.assertEqual(self.store.get(request['id'])['phase'], 'complete')
@@ -485,12 +487,12 @@ class IdleTest(unittest.TestCase):
         self.assertIn('fit done', Path(request['log_path']).read_text())
         with patch('src.ops.tasks.task.TaskDatabase'):
             send = Mock(return_value=False)
-            self.assertFalse(runtime.deliver_timeout_events(send, self.store))
+            self.assertFalse(run_notifications.deliver_timeout_events(send, self.store))
             send.return_value = True
-            self.assertTrue(runtime.deliver_timeout_events(send, self.store))
+            self.assertTrue(run_notifications.deliver_timeout_events(send, self.store))
             self.assertEqual(send.call_count, 2)  # Only start; success is mailed by the script.
             runtime.inspect_timeouts(self.store)
-            runtime.deliver_timeout_events(send, self.store)
+            run_notifications.deliver_timeout_events(send, self.store)
             self.assertEqual(send.call_count, 2)
 
     def test_training_child_keeps_patch_out_after_worker_exits(self):
@@ -502,7 +504,7 @@ class IdleTest(unittest.TestCase):
         def start_child(command, **kwargs):
             if command[0] == 'git':
                 return popen(command, **kwargs)
-            with self.assertRaises(idle.version_patch.CodeBusy), idle.version_patch.code_lease(self.root):
+            with self.assertRaises(idle.patch_admission.CodeBusy), idle.patch_admission.code_lease(self.root):
                 self.fail('Patch entered during training startup')
             kwargs['stdin'] = subprocess.PIPE
             child = popen([sys.executable, '-c', 'import sys; sys.stdin.buffer.read()'], **kwargs)
@@ -521,15 +523,15 @@ class IdleTest(unittest.TestCase):
             self.assertIsNone(children[0].poll())
             with (patch('src.ops.scheduling.config.runtime_dir', return_value=self.root),
                   patch('src.ops.scheduling.maintenance_gate.permit', return_value=nullcontext()),
-                  patch('src.ops.scheduling.git_update.training_blocker') as probe):
+                  patch('src.ops.scheduling.maintenance_activity.training_blocker') as probe):
                 for args in (['apply'], ['retry', '0.7.2/001']):
                     with self.subTest(args=args), patch.object(sys, 'argv', ['version_patch', *args]):
-                        self.assertEqual(idle.version_patch.main(), 1)
+                        self.assertEqual(version_patch.main(), 1)
                 probe.assert_not_called()  # The physical lock refused both before any patch preflight.
         finally:
             for child in children:
                 child.communicate(timeout=10)
-        with idle.version_patch.code_lease(self.root):
+        with idle.patch_admission.code_lease(self.root):
             self.assertEqual(children[0].returncode, 0)
 
     def test_script_mail_receipts_and_watchdog_fallback(self):
@@ -557,9 +559,9 @@ class IdleTest(unittest.TestCase):
                 runtime.finish_idle_event(self.store, run, 'exit')
                 send = Mock(return_value=True)
                 with patch('src.ops.tasks.task.TaskDatabase'):
-                    runtime.deliver_timeout_events(send, self.store)
+                    run_notifications.deliver_timeout_events(send, self.store)
                     runtime.finish_idle_event(self.store, run, 'exit again')
-                    runtime.deliver_timeout_events(send, self.store)
+                    run_notifications.deliver_timeout_events(send, self.store)
                 self.assertEqual(send.call_count, int(expected))
 
     def test_smtp_exception_leaves_error_for_watchdog_and_timeout_bypasses_receipt(self):
@@ -578,7 +580,7 @@ class IdleTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 AutoRunTask.send_email(cast(AutoRunTask, task))
             self.assertTrue(runtime.idle_exit_needs_email(self.store, run))
-            runtime.record_script_email(success=False)
+            run_store.record_script_email(success=False)
         run.update(phase='killed', term_at=20)
         self.assertTrue(runtime.idle_exit_needs_email(self.store, run))
         self.store.put(run)
@@ -594,10 +596,10 @@ class IdleTest(unittest.TestCase):
             self.store.event(run, 'finished', 'old pending event')
             if phase == 'error':
                 with patch.dict(os.environ, {'LEARNDL_MANAGED_RUN': run['id']}):
-                    runtime.record_script_email(success=False)
+                    run_store.record_script_email(success=False)
         with patch('src.ops.tasks.task.TaskDatabase'):
             send = Mock(return_value=True)
-            self.assertTrue(runtime.deliver_timeout_events(send, self.store))
+            self.assertTrue(run_notifications.deliver_timeout_events(send, self.store))
             send.assert_not_called()
         with self.store.connect() as connection:
             self.assertEqual(connection.execute('SELECT count(*) FROM events WHERE sent=-1').fetchone()[0], 3)
@@ -606,13 +608,13 @@ class IdleTest(unittest.TestCase):
         run = dict(id='legacy', owner=idle.OWNER, task='first', phase='running', pid=100,
                    returncode=0, started_at=10, timeout_seconds=None)
         self.store.put(run)
-        with patch.object(runtime, 'members', return_value=[]), patch('src.ops.tasks.task.TaskDatabase'):
+        with patch.object(process_scope, 'members', return_value=[]), patch('src.ops.tasks.task.TaskDatabase'):
             runtime.inspect_timeouts(self.store, now=100)
             send = Mock(side_effect=[True, False, True])  # Start succeeds, result retries.
-            self.assertFalse(runtime.deliver_timeout_events(send, self.store))
-            self.assertTrue(runtime.deliver_timeout_events(send, self.store))
+            self.assertFalse(run_notifications.deliver_timeout_events(send, self.store))
+            self.assertTrue(run_notifications.deliver_timeout_events(send, self.store))
             runtime.inspect_timeouts(self.store, now=101)
-            runtime.deliver_timeout_events(send, self.store)
+            run_notifications.deliver_timeout_events(send, self.store)
             self.assertEqual(send.call_count, 3)
             self.assertIn('finished', send.call_args.args[0])
             self.assertEqual(send.call_args_list[1].args, send.call_args_list[2].args)
@@ -625,7 +627,7 @@ class IdleTest(unittest.TestCase):
         self.store.put(run)
         self.assertTrue(runtime.idle_exit_needs_email(self.store, run))
         with patch.dict(os.environ, {'LEARNDL_MANAGED_RUN': run['id']}):
-            runtime.record_script_email(success=True)
+            run_store.record_script_email(success=True)
         self.assertFalse(runtime.idle_exit_needs_email(self.store, run))
 
     def test_legacy_previously_suppressed_result_is_recovered_once(self):
@@ -639,7 +641,7 @@ class IdleTest(unittest.TestCase):
             send = Mock(return_value=True)
             for _ in range(2):
                 runtime.inspect_timeouts(self.store, now=100)
-                runtime.deliver_timeout_events(send, self.store)
+                run_notifications.deliver_timeout_events(send, self.store)
             send.assert_called_once()
 
     def test_no_output_timeout_then_term_and_kill(self):
@@ -650,7 +652,7 @@ class IdleTest(unittest.TestCase):
                    pid=100, uid=os.getuid(), process_created=10, timeout_seconds=None,
                    progress_timeout_seconds=43200, log_path=str(output), revisions={}, version='v')
         self.store.put(run)
-        with patch.object(runtime, 'members', return_value=[Mock()]), patch.object(runtime, 'signal_members') as send:
+        with patch.object(process_scope, 'members', return_value=[Mock()]), patch.object(process_scope, 'signal_members') as send:
             runtime.inspect_timeouts(self.store, now=44199)
             send.assert_not_called()
             runtime.inspect_timeouts(self.store, now=44200)
@@ -659,7 +661,7 @@ class IdleTest(unittest.TestCase):
             os.utime(output, (44201, 44201))
             runtime.inspect_timeouts(self.store, now=44230)
             self.assertEqual(send.call_args.args[-1], signal.SIGKILL)
-        with patch.object(runtime, 'members', return_value=[]), patch('src.ops.tasks.task.TaskDatabase'):
+        with patch.object(process_scope, 'members', return_value=[]), patch('src.ops.tasks.task.TaskDatabase'):
             runtime.inspect_timeouts(self.store, now=44231)
         self.assertEqual(self.store.get('run')['phase'], 'killed')
 
@@ -668,8 +670,8 @@ class IdleTest(unittest.TestCase):
                    pid=os.getpid(), runner_pid=os.getpid(), boot_id='old-boot', timeout_seconds=None,
                    revisions={}, version='v')
         self.store.put(run)
-        with patch.object(runtime, 'boot_id', return_value='new-boot'):
-            self.assertEqual(runtime.members(run), [])
+        with patch.object(process_scope, 'boot_id', return_value='new-boot'):
+            self.assertEqual(process_scope.members(run), [])
             runtime.inspect_timeouts(self.store, now=100)
         self.assertEqual(self.store.get('run')['phase'], 'error')
         with self.store.connect() as connection:

@@ -63,7 +63,7 @@ assert 'src.ops' not in sys.modules
         main = runpy.run_path(str(script))['main'].__wrapped__
         with (patch.object(MACHINE, 'cuda_server', True), patch.object(MACHINE, 'updatable', True),
               patch.object(DataAPI, 'is_updated', return_value=False),
-              patch('src.ops.scheduling.runtime.RunStore') as store):
+              patch('src.ops.scheduling.run_store.RunStore') as store):
             self.assertEqual(main().outcome, 'deferred')
             store.assert_not_called()
 

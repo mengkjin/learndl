@@ -1,7 +1,7 @@
 """questionary-backed prompt helpers for terminal interaction."""
 from __future__ import annotations
 
-from typing import Any, TypeVar
+from typing import Any
 
 import questionary
 from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, merge_key_bindings
@@ -10,14 +10,14 @@ from prompt_toolkit.key_binding.key_processor import KeyPressEvent
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.shortcuts import CompleteStyle
 
-from src.api.cli.input_history import (
+from src.api.interaction.input_history import (
     active_input_history,
     commit_input_history,
     expression_input_history,
     path_input_history,
     take_input_prefill,
 )
-from src.api.cli.magic import (
+from src.api.interaction.magic import (
     MagicInputResult,
     MagicCommandCompleter,
     append_magic_menu_choice,
@@ -27,7 +27,7 @@ from src.api.cli.magic import (
     resolve_magic_input,
     run_magic_submenu,
 )
-from src.api.cli.questionary_style import CLI_INPUT_STYLE, CLI_SELECT_STYLE
+from src.api.interaction.questionary_style import CLI_INPUT_STYLE, CLI_SELECT_STYLE
 
 __all__ = [
     'prompt_text',
@@ -39,7 +39,6 @@ __all__ = [
     'format_input_prompt',
 ]
 
-T = TypeVar('T')
 
 
 def format_input_prompt(message: str, *, allow_magic: bool = True) -> str:
@@ -167,7 +166,7 @@ def prompt_text(message: str, *, allow_magic: bool = True) -> str | None:
 
 def prompt_project_path(message: str, *, allow_magic: bool = True) -> str | None:
     """Read a project-relative path via questionary autocomplete and magic."""
-    from src.api.cli.project_path import (
+    from src.api.interaction.project_path import (
         MagicOrProjectPathCompleter,
         ProjectPathCompleter,
         build_path_prompt_key_bindings,

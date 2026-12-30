@@ -350,7 +350,7 @@ class TaskDatabase:
         if not kwargs or not task_id or (observed is not None and observed.status not in ACTIVE_STATUSES):
             return False
         if 'status' in kwargs:
-            from src.ops.scheduling.runtime import timeout_override
+            from src.ops.scheduling.run_store import timeout_override
             kwargs.update(timeout_override(task_id))
             if kwargs['status'] not in ACTIVE_STATUSES + FINISHED_STATUSES:
                 raise ValueError(f"Invalid task status: {kwargs['status']!r}")

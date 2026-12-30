@@ -402,7 +402,7 @@ class InstallationTest(unittest.TestCase):
         proc = Mock(pid=123, info={'cmdline': [str(PATH.main / flow.ENTRYPOINTS['daily_update'])]})
         proc.create_time.return_value = 10
         with patch('src.ops.scheduling.autofix.recorded_task_blocker', return_value=None), \
-             patch('src.ops.scheduling.git_update.training_blocker', return_value=None), \
+             patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value=None), \
              patch.object(flow.psutil, 'process_iter', return_value=[proc]):
             with self.assertRaises(gate.MaintenanceBusy):
                 flow.check_business_tasks({})
@@ -419,7 +419,7 @@ class InstallationTest(unittest.TestCase):
         requests.save(self.row)
         with patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control), \
              patch.object(runner, 'runtime_dir', return_value=self.root), \
-             patch.object(runner.version_patch, 'admission_reason', return_value=None), \
+             patch.object(runner.patch_admission, 'admission_reason', return_value=None), \
              patch.object(gate, 'state_dir', return_value=self.control), \
              patch.object(runner, '_run', return_value=CalendarExit(0)) as execute:
             runner.run('daily_update')

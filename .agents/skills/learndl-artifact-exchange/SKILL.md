@@ -17,7 +17,7 @@ Use `src.res.services.output_saved(path, result)` for production saves and `batc
 Resolve roles and limits with `src.shared.artifact_config.Config`. Reuse `src.proj.util.web.mail_notifications` for message retention and receipts, and `src.ops.artifact_exchange.mail_spool` for delivery. Task archive workers use `src.ops.tasks.remote_archive` directly.
 
 Read [operator and API examples](../../../runs/artifact_exchange/README.md) before adding a producer.
-Implementation: `src/ops/artifact_exchange/`; panel discovery: `src/api/learndl_monitor/experiments.py`.
+Use `src/ops/artifact_exchange/core.py` for publication, `manifest.py` for member checks and `receiver.py` for receipt and recovery. Configuration lives in `src.shared.artifact_config`. Panel discovery uses `src/api/learndl_monitor/experiment_sources.py` and instance actions use `instances.py`.
 
 ## Producer contract
 

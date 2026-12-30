@@ -39,7 +39,7 @@ class RunPipelineScript(DirectCall):
         from src.api.cli import AskFor
         from src.shared.python_script import as_script_main
         from src.ops.tasks.param_schema import ScriptParamSchema
-        from src.api.cli.script_params import reusable_script_kwargs
+        from src.api.cli.script_params import prompt_script_kwargs, reusable_script_kwargs
 
         fixed_key = self.script_key
         runners = iter_runnable_scripts()
@@ -87,7 +87,7 @@ class RunPipelineScript(DirectCall):
                             schema = ScriptParamSchema.from_script(runner.script, main=main)
                     except ScriptStartDeferred:
                         return
-                flag_kwargs = AskFor.ScriptKwargs(
+                flag_kwargs = prompt_script_kwargs(
                     schema,
                     preset={'email': True} if runner.header.email else None,
                     previous=previous_by_script.get(runner.script_key),

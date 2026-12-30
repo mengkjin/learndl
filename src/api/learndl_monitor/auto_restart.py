@@ -10,7 +10,7 @@ import portalocker
 import psutil
 
 from .archive_control import LegacyRegistrationMissing, probe_service_code
-from .checkout import checkout_status, clean_head
+from src.ops.scheduling.checkout import checkout_status, clean_head
 from .services import ARCHIVE_SERVICES, ROOT, STATE, Manager
 
 __all__ = ['start_auto_restart']
@@ -75,8 +75,9 @@ class _AutoRestart:
         from src.ops.monitor_lock import JOURNAL, read_record
         from src.ops.scheduling.config import runtime_dir
         from src.ops.upgrade_requests import ACTIVE, read
-        from src.ops.version_patch import CodeBusy, code_lease
-        from .desktop_upgrade import restart_blocked
+        from src.ops.patch_admission import CodeBusy, code_lease
+        from src.ops.scheduling.desktop_status import restart_blocked
+        from .desktop_upgrade import enabled
 
         def unchanged_checkout() -> bool:
             return not self.stop.is_set() and _clean_head() == head
@@ -131,7 +132,7 @@ class _AutoRestart:
                     return report('patch')
                 if not unchanged_checkout():
                     return report('changed')
-                if restart_blocked(ROOT, directory, STATE):
+                if restart_blocked(ROOT, directory, enabled=lambda: enabled(STATE)):
                     return report('verification')
                 report('restarting')
                 result = self.manager.restart_running(targets, affected=True, automatic_check=unchanged_checkout,

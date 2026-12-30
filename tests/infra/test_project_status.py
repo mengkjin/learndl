@@ -11,7 +11,7 @@ from unittest.mock import patch
 from src.api.learndl_monitor.archive import version_status, watchdog_pause, watchdog_status
 from src.ops.tasks import patch_progress
 from src.ops.tasks.log_handoff import task_key
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.patch_ledger import Patch
 

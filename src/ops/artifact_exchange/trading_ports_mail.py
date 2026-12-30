@@ -9,7 +9,10 @@ from pathlib import Path
 
 from src.shared.file_ops import atomic_bytes, atomic_json, real_tree
 
-from .core import Config, digest, received_batches, safe_path
+from src.shared.artifact_config import Config
+from src.shared.file_ops import file_sha256 as digest
+from .core import received_batches
+from .manifest import safe_path
 
 __all__ = ['deliver']
 

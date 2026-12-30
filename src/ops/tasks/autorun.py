@@ -479,7 +479,7 @@ class AutoRunTask(BoundLogger):
                 from src.ops.scheduling.autofix_sandbox import script_event
                 script_event('mail', enabled=True, delivered=bool(sent))
             if sent:
-                from src.ops.scheduling.runtime import record_script_email
+                from src.ops.scheduling.run_store import record_script_email
                 record_script_email(success=self.execution_status == 'Success')
 
     @classmethod

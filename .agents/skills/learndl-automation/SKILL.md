@@ -82,7 +82,7 @@ Before project initialization/code-lock admission, use the lightweight standard-
 - `configs/automation/`: task registration, schedules, maintenance, hosts and
   `autofix.yaml`. Read `README.md` for operations and `AUTOFIX.md` for repair requests.
 
-Keep UI filtering and paging in `src/api/task_monitor`. Workers use `src.ops.tasks` for snapshots, output storage, remote archives and patch progress. Read status via `src.ops.patch_ledger` and execute via `src.ops.version_patch`. Manage panel processes through `src.ops.monitor_services` and `src.ops.dashboard_processes`. Do not import the UI from workers.
+Keep UI filtering and paging in `src/api/task_monitor`. Workers use `src.ops.tasks` for snapshots, output storage, remote archives and patch progress. Read status via `src.ops.patch_ledger`, check admission and leases via `src.ops.patch_admission` and execute via `src.ops.version_patch`. Use `scheduling.run_store` for run records, `process_scope` for process identity and `run_notifications` for delivery. Use `scheduling.maintenance_activity.training_blocker` for maintenance checks. Desktop Git execution belongs in `scheduling.desktop_upgrade` and progress queries in `scheduling.desktop_status`. Manage panel processes through `src.ops.monitor_services` and `src.ops.dashboard_processes`. Do not import the UI from workers.
 Task-side handoff of closed logs lives in `src/ops/tasks/log_handoff.py`. Reuse the read-only query in `src/ops/tasks/readonly_sqlite.py` for operational evidence reads. Scheduling modules under the former monitor namespace have been removed.
 Use `src.ops.scheduling` for all commands and imports. Upgrade installed
 entrypoints in an idle maintenance window; historical installation snapshots

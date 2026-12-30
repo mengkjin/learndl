@@ -18,6 +18,7 @@ class ScheduleModel(DirectCall):
     def run(self) -> None:
         from src.proj.env.schedules import available_schedules
         from src.api.cli import AskFor
+        from src.api.cli.script_params import prompt_script_kwargs
         from src.ops.tasks.param_schema import ScriptParamSchema
 
         script = ScheduleWorklist.SCHEDULE_SCRIPT
@@ -53,7 +54,7 @@ class ScheduleModel(DirectCall):
                 schedule_name = flag_schedule.result
                 Logger.note(f'Selected schedule [{schedule_name}]')
 
-                flag_kwargs = AskFor.ScriptKwargs(
+                flag_kwargs = prompt_script_kwargs(
                     schema,
                     preset={'schedule_name': schedule_name},
                     help_description=(

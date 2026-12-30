@@ -60,7 +60,7 @@ def publish_request(kind, identity=None, *, directory=None, interval=60, until=N
 
 def maintenance_request(group):
     from . import install_request
-    from .runtime import boot_id
+    from .process_scope import boot_id
     from .task_pause import paused
 
     from .rollback_control import request as rollback_request, ROLLBACK_GROUPS

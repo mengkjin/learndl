@@ -128,7 +128,7 @@ class StateBundleTest(unittest.TestCase):
     def test_large_local_delivery_receipt_exports_only_compact_identifiers(self):
         import json
 
-        from src.ops.artifact_exchange.core import Config
+        from src.shared.artifact_config import Config
         from src.ops.backup_state_export import _MAX_RECEIPT_BYTES, _publication_history
 
         with TemporaryDirectory() as directory:
@@ -162,7 +162,7 @@ class StateBundleTest(unittest.TestCase):
 
         from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 
-        from src.ops.artifact_exchange.core import Config
+        from src.shared.artifact_config import Config
         from src.ops.backup_state_export import main
         from src.ops.remote_operations.service import receipt_database
 
@@ -242,7 +242,7 @@ class StateBundleTest(unittest.TestCase):
     def test_source_map_includes_only_the_active_rollback_journal_and_known_tickets(self):
         import json
 
-        from src.ops.artifact_exchange.core import Config
+        from src.shared.artifact_config import Config
         from src.ops.backup_state_export import ledger_sources
 
         with TemporaryDirectory() as temporary:

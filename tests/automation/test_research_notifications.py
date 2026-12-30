@@ -7,14 +7,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from src.ops.scheduling import runtime, recovery
+from src.ops.scheduling import run_notifications, run_store, runtime, recovery
 
 
 class ResearchNotificationsTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.store = runtime.RunStore(Path(temp.name) / 'runs.sqlite')
+        self.store = run_store.RunStore(Path(temp.name) / 'runs.sqlite')
         self.enterContext(patch('src.ops.tasks.task.TaskDatabase'))
         self.enterContext(patch('src.ops.scheduling.idle_worklist.settings', return_value={}))
 
@@ -31,16 +31,16 @@ class ResearchNotificationsTest(unittest.TestCase):
                 self.store.put(run)
                 self.store.event(run, 'started', 'Research process started.')
                 sender = Mock(side_effect=[False, True])
-                self.assertFalse(runtime.deliver_timeout_events(sender, self.store))
+                self.assertFalse(run_notifications.deliver_timeout_events(sender, self.store))
                 first = sender.call_args
-                self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
+                self.assertTrue(run_notifications.deliver_timeout_events(sender, self.store))
                 self.assertEqual(first, sender.call_args)
                 self.assertIn('started', first.args[0])
                 self.assertIn('schema_version: 3', first.args[1])
                 if kind == 'rl_experiment':
                     self.assertEqual(first.kwargs['recipient'], 'research@example.invalid')
                 self.store.event(run, 'started', 'Duplicate observation')
-                runtime.deliver_timeout_events(sender, self.store)
+                run_notifications.deliver_timeout_events(sender, self.store)
                 self.assertEqual(sender.call_count, 2)
 
     def test_handoff_suppresses_completion_even_without_smtp_receipt(self):
@@ -61,12 +61,12 @@ class ResearchNotificationsTest(unittest.TestCase):
         self.assertTrue(runtime.idle_exit_needs_email(self.store, run))
         runtime.finish_idle_event(self.store, run, 'Script import failed')
         sender = Mock(return_value=True)
-        runtime.deliver_timeout_events(sender, self.store)
+        run_notifications.deliver_timeout_events(sender, self.store)
         sender.assert_called_once()
         self.assertIn('Script import failed', sender.call_args.args[1])
         run = self.run_record('factor_sequence') | {'no_email': True}
         self.store.put(run)
         self.store.event(run, 'started', 'Started')
         sender.reset_mock()
-        runtime.deliver_timeout_events(sender, self.store)
+        run_notifications.deliver_timeout_events(sender, self.store)
         sender.assert_not_called()

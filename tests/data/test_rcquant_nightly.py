@@ -19,7 +19,7 @@ import torch
 
 from src.ops import nightly_maintenance
 from src.ops.scheduling.nightly_window import latest_nightly_slot, load_window, manual_nightly_slot
-from src.ops.scheduling import runtime
+from src.ops.scheduling import process_scope, run_store, runtime
 from src.ops.scheduling.calendar_lanes import eligibility
 from src.data.download.other_source.rcquant import sec_native_revision as native
 from src.data.download.other_source.rcquant import sec_none_migration as migration
@@ -131,8 +131,8 @@ class NightlyTest(unittest.TestCase):
                 'hard_deadline': 1000, 'process_created': 400, 'started_at': 401}
         store.active.return_value = [run, late]
         worker = object()
-        with patch.object(runtime, 'members', return_value=[worker]), \
-                patch.object(runtime, 'signal_members') as terminate:
+        with patch.object(process_scope, 'members', return_value=[worker]), \
+                patch.object(process_scope, 'signal_members') as terminate:
             runtime.inspect_timeouts(store, now=1000, run_id='after-midnight')
             terminate.assert_not_called()
             self.assertNotIn('term_at', late)
@@ -148,9 +148,9 @@ class NightlyTest(unittest.TestCase):
         store = Mock()
         store.active.return_value = [record]
         worker = object()
-        self.assertEqual(runtime.nightly_hard_deadline(record), 1000)
-        with (patch.object(runtime, 'members', return_value=[worker]),
-              patch.object(runtime, 'signal_members') as terminate):
+        self.assertEqual(run_store.nightly_hard_deadline(record), 1000)
+        with (patch.object(process_scope, 'members', return_value=[worker]),
+              patch.object(process_scope, 'signal_members') as terminate):
             runtime.inspect_timeouts(store, now=999, run_id=record['id'])
             terminate.assert_not_called()
             runtime.inspect_timeouts(store, now=1000, run_id=record['id'])

@@ -456,7 +456,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
     # Do not convert a still-running legacy script whose whole-shell lifetime
     # is not covered by the new runner lock (daily has post-main schedulers).
     if plan['config'] and not online:
-        from .runtime import RunStore
+        from .run_store import RunStore
         owned = {run.get('pid') for run in RunStore(directory / 'runs.sqlite').active()}
         for process in psutil.process_iter(['pid', 'cmdline']):
             if process.pid in owned:

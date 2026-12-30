@@ -9,7 +9,8 @@ import json
 from pathlib import Path
 from src.proj.util.script.task_context import CURRENT_TASK
 from .delivery_log import delivery_log
-from .core import ArtifactSpec, Config, publish_artifacts, sandboxed
+from .core import ArtifactSpec, publish_artifacts
+from src.shared.artifact_config import Config, sandboxed
 
 __all__ = [
     'ANALYSIS_SUFFIXES',
@@ -220,7 +221,7 @@ def publish_analysis(folder, category, status='success'):
         if not config.enabled or config.role != 'publisher':
             return []
         folder = Path(folder)
-        from .core import digest
+        from src.shared.file_ops import file_sha256 as digest
         import hashlib
         specs = analysis_specs(folder, category)
         fingerprint = hashlib.sha256()
@@ -264,7 +265,7 @@ def handoff_bundle(metadata, folder, category, status='success', *,
         def finish():
             if not delivered(records):
                 return
-            from .core import atomic_json
+            from src.shared.file_ops import atomic_json
             logs = [str(p) for p in Path(folder).glob('*.log') if p.is_file()]
             atomic_json(Path(metadata).with_suffix('.artifacts.json'), {'records': records, 'logs': logs})
             if CURRENT_TASK.get() is not None:
@@ -496,7 +497,7 @@ def model_run(trainer):
 
 def delivered_report_paths(records):
     """Remove a mail attachment only when its current bytes were actually published."""
-    from .core import digest, real_tree
+    from src.shared.file_ops import file_sha256 as digest, real_tree
     paths = set()
     for record in records:
         if record.get('status') != 'published':

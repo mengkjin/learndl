@@ -7,7 +7,7 @@ from shlex import join
 from typing import TYPE_CHECKING, Literal, TypedDict
 
 if TYPE_CHECKING:
-    from src.ops.artifact_exchange.core import Config
+    from src.shared.artifact_config import Config
     from src.ops.model_management.tickets import TicketStore
 
 __all__ = ['ManagedOperation', 'managed_operations', 'model_tickets',
@@ -48,7 +48,7 @@ def managed_operations() -> tuple[ManagedOperation, ...]:
 
 def model_tickets(config: Config | None = None) -> TicketStore:
     """Use the original model outbox, approvals and signed receipts."""
-    from src.ops.artifact_exchange.core import Config
+    from src.shared.artifact_config import Config
     from src.ops.model_management.tickets import TicketStore
 
     return TicketStore(config if config is not None else Config.load())

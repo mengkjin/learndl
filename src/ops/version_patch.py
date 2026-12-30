@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from contextlib import closing, contextmanager
+from contextlib import closing
 from dataclasses import asdict, dataclass
 import hashlib
 from importlib.util import module_from_spec, spec_from_file_location
@@ -18,14 +18,18 @@ import sys
 import time
 import traceback
 import types
-from contextvars import ContextVar
-from typing import NamedTuple, cast
+from typing import cast
 import uuid
 
 from src.ops.console import logger
 from src.ops.paths import ROOT
 from src.ops.patch_diagnostics import failure_summary
+from src.ops.patch_admission import (
+    AdmissionBlock, CodeBusy, activation, admission_block, admission_reason,
+    business_lease, code_lease, has_code_lease, needs_migration,
+)
 from src.ops.patch_ledger import (
+    committed_catalog, support_paths,
     MIN_DATA_VERSION, VERSION_FILE, PATCH_DIRECTORY, DEFAULT_TIMEOUT, VERSION, FILENAME,
     AttemptRecord, MigrationError, MigrationStatus, Patch, code_version, connect, discover, git,
     inspect, ledger_path, parse_code_version, preview_pending, read_state, status, version_key,
@@ -60,10 +64,6 @@ __all__ = [
     'preview_pending',
     'status',
 ]
-
-class CodeBusy(MigrationError):
-    """Code is occupied or the installed data version is not ready for new work."""
-
 
 @dataclass(frozen=True)
 class Context:
@@ -122,10 +122,6 @@ def queue_completed_batches(runtime: Path, enqueue: Callable[[str, str], None]) 
         db.executemany('UPDATE completed_batches SET queued=1 WHERE id=?', [(row['id'],) for row in pending])
 
 
-def activation(config: dict | None) -> bool:
-    return bool(config and config.get('version_patch', config.get('version_autofix')) is True)
-
-
 def advance_empty_ledger(root: Path, runtime: Path, *, expected_head: str | None = None,
                          confirm_current: bool = False) -> str | None:
     """Record a committed patch-free transition without acquiring a business maintenance lease."""
@@ -175,101 +171,6 @@ def advance_empty_ledger(root: Path, runtime: Path, *, expected_head: str | None
         raise
 
 
-_STATUS_ERRORS = (MigrationError, OSError, sqlite3.Error, ValueError, SyntaxError)
-_has_code_lease: ContextVar[bool] = ContextVar('version_patch_code_lease', default=False)
-
-
-class AdmissionBlock(NamedTuple):
-    reason: str
-    terminal: bool
-
-
-def needs_migration(root: Path, runtime: Path) -> bool:
-    """Route pending work and unreadable state away from the Git fetch path."""
-    try:
-        state = status(root, runtime)
-    except _STATUS_ERRORS:
-        return True
-    return not state['ready']
-
-
-def admission_block(root: Path, runtime: Path, *, announce_pending: bool = False) -> AdmissionBlock | None:
-    """Describe whether admission waits for a live worker or requires recovery."""
-    try:
-        state = status(root, runtime)
-        if state['baseline'] is None:
-            return AdmissionBlock('Version patch ledger is awaiting automatic initialization', False)
-        if state['ready']:
-            return None
-        command = 'python -m src.ops.version_patch'
-        if attempt := state['failed']:
-            action = (f'{command} status' if attempt['status'] == 'running'
-                      else f'{command} retry {attempt["patch"]}')
-            return AdmissionBlock(
-                f'Version patch {attempt["patch"]} ({attempt["status"]}). See {attempt["log_path"]}. Run {action}',
-                attempt['status'] != 'running')
-        # A worker can exit between patches in the same version, after changing
-        # data but before recording the new applied version or the next attempt.
-        applied = version_key(state['applied'])
-        if any(version_key(row['patch'].split('/')[0]) > applied for row in state['records']):
-            return AdmissionBlock(f'Version migration partially applied. Run {command} apply', True)
-        committed_catalog(root, 'HEAD', state['target'])
-        if announce_pending:
-            logger.info('Version migration pending (%s -> %s). Continuing with current data. Details: %s status',
-                        state['applied'], state['target'], command, extra={'console_stderr': True})
-    except (*_STATUS_ERRORS, subprocess.SubprocessError) as exc:
-        return AdmissionBlock(f'Version migration check failed: {exc}', True)
-    return None
-
-
-def admission_reason(root: Path, runtime: Path, *, announce_pending: bool = False) -> str | None:
-    block = admission_block(root, runtime, announce_pending=announce_pending)
-    return block.reason if block else None
-
-
-def has_code_lease() -> bool:
-    return _has_code_lease.get()
-
-
-@contextmanager
-def code_lease(scheduling_runtime: Path, *, shared: bool = False):
-    import fcntl
-
-    # Close our copy rather than unlocking: a surviving child retains the lease.
-    with (scheduling_runtime / 'git_update.lock').open('a') as stream:
-        try:
-            mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
-            fcntl.flock(stream, mode | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise CodeBusy('Code lease occupied') from None
-        token = _has_code_lease.set(True)
-        try:
-            yield stream.fileno()
-        finally:
-            _has_code_lease.reset(token)
-
-
-@contextmanager
-def business_lease(scheduling_runtime: Path, *, root: Path = ROOT):
-    """Hold the patch read lock from the ledger check through script completion."""
-    scheduling_runtime.mkdir(parents=True, exist_ok=True)
-    with code_lease(scheduling_runtime, shared=True) as fd:
-        if reason := admission_reason(root, scheduling_runtime.parent):
-            raise CodeBusy(reason)
-        yield fd
-
-
-def _support_paths(folder: Path) -> list[Path]:
-    directory = folder / 'support'
-    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
-        raise MigrationError(f'Expected a regular patch support directory: {directory}')
-    paths = sorted(directory.glob('*.py'))
-    for path in paths:
-        if not path.stem.isidentifier() or path.is_symlink() or not path.is_file():
-            raise MigrationError(f'Invalid patch support file: {path}')
-    return paths
-
-
 def load_patch_support(version: str, name: str, *, root: Path = ROOT) -> types.ModuleType:
     """Load a version-local helper on demand, outside normal application code."""
     version_key(version)
@@ -279,7 +180,7 @@ def load_patch_support(version: str, name: str, *, root: Path = ROOT) -> types.M
     if any(path.is_symlink() for path in (folder, folder.parent, folder.parent.parent)):
         raise MigrationError(f'Expected a regular version directory: {folder}')
     path = folder / 'support' / f'{name}.py'
-    if path not in _support_paths(folder):
+    if path not in support_paths(folder):
         raise MigrationError(f'Missing patch support file: {path}')
 
     key = f'_learndl_patch_{version.replace(".", "_")}_{name}'
@@ -298,50 +199,6 @@ def load_patch_support(version: str, name: str, *, root: Path = ROOT) -> types.M
         sys.modules.pop(key, None)
         raise
     return module
-
-
-def committed_catalog(root: Path, commit: str, target: str) -> None:
-    """Do not advance over a patch hidden by a working tree deletion."""
-    entries = git(root, 'ls-tree', '-rz', commit, '--', VERSION_FILE, PATCH_DIRECTORY)
-    tracked = set()
-    expected = {VERSION_FILE}
-    for entry in entries.split(b'\0'):
-        if not entry:
-            continue
-        info, raw_name = entry.split(b'\t', 1)
-        name = os.fsdecode(raw_name)
-        relative = Path(name)
-        if name != VERSION_FILE:
-            parts = relative.parts
-            entrypoint = len(parts) == 4 and (relative.suffix == '.py' or relative.name == 'timeouts.json')
-            support = len(parts) == 5 and parts[3] == 'support' and relative.suffix == '.py'
-            if (not (entrypoint or support) or not VERSION.fullmatch(parts[2])
-                    or version_key(parts[2]) > version_key(target)):
-                continue
-        if not info.startswith((b'100644 blob ', b'100755 blob ')) or (root / name).is_symlink():
-            raise MigrationError(f'Expected a regular committed file: {name}')
-        # Admission also checks pending catalogs. Compare the Git blob ID from
-        # ls-tree directly to avoid starting a Git process per patch per worker.
-        oid = info.split()[2]
-        content = (root / name).read_bytes()
-        digest = hashlib.new('sha256' if len(oid) == 64 else 'sha1', f'blob {len(content)}\0'.encode())
-        digest.update(content)
-        if digest.hexdigest().encode() != oid:
-            raise MigrationError(f'Patch input differs from committed source: {name}')
-        tracked.add(name)
-    for patch in discover(root, target).values():
-        expected.add(patch.relative_path)
-    base = root / PATCH_DIRECTORY
-    if base.is_dir():
-        for folder in base.iterdir():
-            if not VERSION.fullmatch(folder.name) or version_key(folder.name) > version_key(target):
-                continue
-            manifest = folder / 'timeouts.json'
-            if manifest.exists():
-                expected.add(manifest.relative_to(root).as_posix())
-            expected.update(path.relative_to(root).as_posix() for path in _support_paths(folder))
-    if tracked != expected:
-        raise MigrationError('The migration catalog differs from the committed checkout')
 
 
 def check_committed(root: Path, commit: str, patch: Patch) -> None:
@@ -636,7 +493,8 @@ def main() -> int:
     commands.add_parser('init').add_argument('--baseline', required=True)
     args = parser.parse_args()
     from src.ops.scheduling.config import installed_config, runtime_dir
-    from src.ops.scheduling.git_update import queue_version_failure, training_blocker, version_failure_mail_status
+    from src.ops.scheduling.maintenance_activity import training_blocker
+    from src.ops.scheduling.git_update import queue_version_failure, version_failure_mail_status
     from src.ops.scheduling.maintenance_gate import MaintenanceBusy, pass_fds, permit
 
     directory = runtime_dir()
@@ -692,7 +550,8 @@ def verify_manual_checkout(root: Path, runtime: Path, *, retry: str | None) -> N
     """Allow an explicit patch retry to adopt a verified checkout's descendant."""
     from src.ops.scheduling import priority
     from src.ops.scheduling.autofix_store import Store, state_dir
-    from src.ops.scheduling.git_update import _git, repository_blocker
+    from src.ops.scheduling.checkout import run_git
+    from src.ops.scheduling.git_update import repository_blocker
 
     store = Store(state_dir(root))
     state = priority.read(store)
@@ -701,10 +560,10 @@ def verify_manual_checkout(root: Path, runtime: Path, *, retry: str | None) -> N
     deadline = time.monotonic() + 30
     if reason := repository_blocker(root, deadline):
         raise MigrationError(reason)
-    head = _git(root, ['rev-parse', 'HEAD'], deadline)
+    head = run_git(root, ['rev-parse', 'HEAD'], deadline)
     if head != state['target']:
         if (retry is None or state.get('version_verified_head') != state['target'] or
-                _git(root, ['merge-base', state['target'], head], deadline) != state['target']):
+                run_git(root, ['merge-base', state['target'], head], deadline) != state['target']):
             raise MigrationError('Checkout HEAD differs from the intended Git target')
         failure = status(root, runtime)['failed']
         if failure is None or failure['patch'] != retry:

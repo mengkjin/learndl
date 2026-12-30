@@ -419,7 +419,7 @@ class TaskCenter:
 
     def remote_hosts(self):
         if self.shared_root is None or self.local_host is None:
-            from src.ops.artifact_exchange.core import Config
+            from src.shared.artifact_config import Config
             try:
                 config = Config.load()
             except (OSError, ValueError, TypeError, KeyError):

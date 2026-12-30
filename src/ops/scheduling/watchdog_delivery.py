@@ -75,7 +75,7 @@ def deliver(context, sender):
                     db.execute('UPDATE errors SET sent=1 WHERE id=?', (key,))
         except Exception as exc:
             failures.append(f'{type(exc).__name__}: {exc}')
-    from .runtime import deliver_timeout_events
+    from .run_notifications import deliver_timeout_events
     from .install_request import deliver as deliver_installation
     from .git_update import deliver_update_emails
     from .autofix import deliver as deliver_autofix

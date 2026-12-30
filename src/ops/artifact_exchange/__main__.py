@@ -7,7 +7,10 @@ import logging
 from logging.handlers import RotatingFileHandler
 import sys
 from pathlib import Path
-from .core import ArtifactSpec, Config, DEFAULT_CONFIG, atomic_json, publish_artifacts, receive, retry, sandboxed
+from .core import ArtifactSpec, publish_artifacts, retry
+from src.shared.artifact_config import Config, DEFAULT_CONFIG, sandboxed
+from src.shared.file_ops import atomic_json
+from .receiver import receive
 from .management import migration, service
 
 from src.ops.console import logger as console_logger

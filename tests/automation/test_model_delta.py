@@ -9,8 +9,10 @@ from unittest import TestCase
 from unittest.mock import patch
 import zipfile
 
-from src.ops.artifact_exchange import core
-from src.ops.artifact_exchange.core import ArtifactSpec, Config, publish_artifacts, receive, retry
+from src.ops.artifact_exchange import core, receiver
+from src.ops.artifact_exchange.core import ArtifactSpec, publish_artifacts, retry
+from src.shared.artifact_config import Config
+from src.ops.artifact_exchange.receiver import receive
 from src.ops.artifact_exchange.model_builds import archived_builds
 from src.shared.file_ops import file_sha256
 
@@ -57,14 +59,14 @@ class ModelDeltaTest(TestCase):
         with zipfile.ZipFile(self.path(packet)) as archive:
             # A legacy reader requiring payload/ for every member must retain this packet.
             self.assertEqual(set(archive.namelist()), {'manifest.json', 'delta/logs/train.md'})
-        atomic = core.atomic_json
+        atomic = receiver.atomic_json
 
         def crash(path, values):
             if path.parent.name == 'received':
                 raise OSError('Interrupted before receipt')
             atomic(path, values)
 
-        with patch.object(core, 'atomic_json', side_effect=crash):
+        with patch.object(receiver, 'atomic_json', side_effect=crash):
             self.assertEqual(receive(self.rec)[0]['status'], 'failed')
         self.assertTrue(self.path(packet).is_file())
         self.assertEqual(self.dest.read_bytes(), changed)
@@ -87,10 +89,10 @@ class ModelDeltaTest(TestCase):
         self.assertEqual((self.folder / 'logs/test.md').read_text(), 'test')
         third = self.send('third', self.initial + b'third')
         self.assertEqual(retry(self.pub, category='production'), [])
-        core._receive(self.path(second), self.rec)
+        receiver._receive(self.path(second), self.rec)
         self.assertEqual(self.dest.read_bytes(), changed)
         self.assertEqual((self.folder / 'logs/test.md').read_text(), 'new')
-        core._receive(self.path(third), self.rec)
+        receiver._receive(self.path(third), self.rec)
         self.assertEqual(self.dest.read_bytes(), self.initial + b'third')
         self.assertEqual(retry(self.pub), [])
         self.assertFalse(list((self.pub.shared_root / 'runtime/member_delta').glob('*/*/*')))

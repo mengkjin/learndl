@@ -11,13 +11,8 @@ __all__ = ['recover_reports', 'report_package', 'send_result', 'send_training_re
 
 def recover_reports(roots, run_id):
     """Retry only these experiments; preserve outbox identities and server originals."""
-    from src.ops.artifact_exchange.core import (
-        Config,
-        ArtifactSpec,
-        locked,
-        _send,
-        sandboxed,
-    )
+    from src.shared.artifact_config import Config, sandboxed
+    from src.ops.artifact_exchange.core import ArtifactSpec, locked, _send
     from src.ops.artifact_exchange.research import publish_safe
     import portalocker
 

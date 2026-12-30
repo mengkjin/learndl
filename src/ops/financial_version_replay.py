@@ -813,7 +813,7 @@ def _confirmed_report(scan: Path, request: str) -> bool:
 
 def _generation_commit(root: Path, head: str) -> str:
     """Resume the reviewed checkout, never relabel its scan or factor receipts as a newer commit."""
-    from src.ops.version_patch import git
+    from src.ops.patch_ledger import git
 
     start = root / 'operator-start.json'
     admission = root / 'admission.sqlite'
@@ -851,7 +851,7 @@ def _generation_commit(root: Path, head: str) -> str:
 
 def _checkout_mounts(checkout: Path) -> tuple[str, ...]:
     """A historical checkout needs its own read-only Git index as well as its tracked files."""
-    from src.ops.version_patch import git
+    from src.ops.patch_ledger import git
 
     if not (checkout / '.git').is_dir():
         return _CODE_DIRS
@@ -865,7 +865,7 @@ def _checkout_mounts(checkout: Path) -> tuple[str, ...]:
 
 def _stage_checkout(checkout: Path, commit: str, head: str) -> None:
     """Keep the host checkout untouched, including when the coordinator has been upgraded."""
-    from src.ops.version_patch import git
+    from src.ops.patch_ledger import git
 
     if commit == head:
         archive = checkout / 'checkout.tar'
@@ -888,7 +888,8 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
     """Run a pinned overlay while the parent holds the ordinary production compute gate."""
     from src.ops.financial_pit_preflight import passed, queue_report
     from src.ops.scheduling.config import runtime_dir
-    from src.ops.version_patch import business_lease, git
+    from src.ops.patch_admission import business_lease
+    from src.ops.patch_ledger import git
 
     with portalocker.Lock(root.parent / 'reviewed-replay.lock', timeout=0):
         scan = root / 'pit-scan'

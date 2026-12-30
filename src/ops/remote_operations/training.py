@@ -10,7 +10,7 @@ from typing import Literal
 import portalocker
 import yaml
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.shared.file_ops import real_tree
 
 from .protocol import Pairing, ProtocolError, Request

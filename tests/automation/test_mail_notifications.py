@@ -22,6 +22,8 @@ from unittest.mock import MagicMock, Mock, patch
 from src.api.learndl_monitor.artifact_library import Library
 from src.ops import watchdog
 from src.ops.artifact_exchange import core, mail_spool
+from src.ops.artifact_exchange.receiver import receive
+from src.shared.artifact_config import Config
 from src.proj.util.web import mail_notifications
 from src.proj.util.script.task_context import CURRENT_TASK, TaskOwner
 from src.ops.tasks.autorun import AutoRunTask
@@ -42,11 +44,11 @@ class MailNotificationTest(unittest.TestCase):
         self.share = self.root / 'share'
         self.share.mkdir()
         (self.share / '.stfolder').mkdir()
-        self.pub = core.Config(True, 'publisher', self.share, self.root / 'pub', self.root / 'server',
+        self.pub = Config(True, 'publisher', self.share, self.root / 'pub', self.root / 'server',
                                source_host='server')
-        self.rec = core.Config(True, 'receiver', self.share, self.root / 'rec', self.root / 'local',
+        self.rec = Config(True, 'receiver', self.share, self.root / 'rec', self.root / 'local',
                                source_host='local')
-        self.enterContext(patch.object(core.Config, 'load', return_value=self.pub))
+        self.enterContext(patch.object(Config, 'load', return_value=self.pub))
         self.enterContext(patch.object(emailer, 'PATH', SimpleNamespace(email_outbox=self.outbox)))
         self.enterContext(patch('src.proj.env.MACHINE.emailable', True))
         self.enterContext(patch.object(Email, 'sender', 'auto@example.test'))
@@ -57,7 +59,7 @@ class MailNotificationTest(unittest.TestCase):
         return sorted((self.outbox / '.notifications').glob('*/notification.json'))
 
     def received(self):
-        core.receive(self.rec)
+        receive(self.rec)
         return list(Library('mail_archive', self.rec, self.root / 'library').rows().values())
 
     def run_archive_worker(self):
@@ -223,7 +225,7 @@ assert not any(name.startswith(('src.ops.', 'src.api.')) for name in sys.modules
                 task.email_sender = Mock(side_effect=AssertionError('custom SMTP should be bypassed'))
             token = CURRENT_TASK.set(task)
             try:
-                with patch('src.ops.scheduling.runtime.record_script_email') as receipt:
+                with patch('src.ops.scheduling.run_store.record_script_email') as receipt:
                     task.send_email()
                 self.assertEqual(receipt.called, not archive)
                 self.assertEqual(self.smtp.called, not archive)
@@ -241,9 +243,9 @@ assert not any(name.startswith(('src.ops.', 'src.api.')) for name in sys.modules
         self.assertEqual(sum(row['metadata']['smtp_status'] == 'disabled' for row in rows), 4)
 
     def test_scheduler_archive_failure_retries_and_abnormal_finish_still_sends(self):
-        from src.ops.scheduling import runtime
+        from src.ops.scheduling import run_notifications, run_store
 
-        store = runtime.RunStore(self.root / 'runs.sqlite')
+        store = run_store.RunStore(self.root / 'runs.sqlite')
         run = dict(id='legacy', task='sample', owner='idle_worklist', phase='running',
                    started_at=1, timeout_seconds=None)
         store.put(run)
@@ -251,15 +253,15 @@ assert not any(name.startswith(('src.ops.', 'src.api.')) for name in sys.modules
         with (patch('src.ops.tasks.task.TaskDatabase'), patch('src.ops.scheduling.idle_worklist.settings', return_value={}),
               patch('src.ops.scheduling.recovery.recovery_plan', return_value={})):
             with patch.object(Email, 'retain_notification', return_value=None):
-                self.assertFalse(runtime.deliver_timeout_events(Email.send, store))
-            self.assertTrue(runtime.deliver_timeout_events(Email.send, store))
-            self.assertTrue(runtime.deliver_timeout_events(Email.send, store))
+                self.assertFalse(run_notifications.deliver_timeout_events(Email.send, store))
+            self.assertTrue(run_notifications.deliver_timeout_events(Email.send, store))
+            self.assertTrue(run_notifications.deliver_timeout_events(Email.send, store))
             for kind in ('production_waiting', 'production_training'):
                 store.event(run, kind, kind)
             complete = dict(run, phase='complete', returncode=0)
             store.put(complete)
             store.event(complete, 'finished', 'done')
-            self.assertTrue(runtime.deliver_timeout_events(Email.send, store))
+            self.assertTrue(run_notifications.deliver_timeout_events(Email.send, store))
             self.smtp.assert_not_called()
             self.assertFalse(Email._pending_outbox())
             self.assertEqual(len(self.records()), 4)
@@ -267,7 +269,7 @@ assert not any(name.startswith(('src.ops.', 'src.api.')) for name in sys.modules
             store.put(failed)
             store.event(failed, 'finished', 'error')
             store.event(run, 'production_finished', 'batch summary')
-            self.assertTrue(runtime.deliver_timeout_events(Email.send, store))
+            self.assertTrue(run_notifications.deliver_timeout_events(Email.send, store))
             self.assertEqual(self.smtp.call_count, 2)
             self.assertEqual(self.run_archive_worker()['published'], 6)
 
@@ -281,9 +283,9 @@ assert not any(name.startswith(('src.ops.', 'src.api.')) for name in sys.modules
         self.assertEqual(item['metadata']['smtp_status'], 'sent')
 
     def test_model_update_batches_installation_and_operator_stop(self):
-        from src.ops.scheduling import install_request, model_update_notifications, runtime
+        from src.ops.scheduling import install_request, model_update_notifications, run_notifications, run_store
 
-        store = runtime.RunStore(self.root / 'runs.sqlite')
+        store = run_store.RunStore(self.root / 'runs.sqlite')
         config = dict(id='update', task='test', owner='idle_worklist', task_kind='non_production_model_update',
                       model_update_work_id='work', phase='complete', finished_at=1)
         model_update_notifications.finish(store, config, {'script_outcome': 'success'}, 'done')
@@ -293,8 +295,8 @@ assert not any(name.startswith(('src.ops.', 'src.api.')) for name in sys.modules
         log = self.root / 'stopped.log'
         log.write_text('shutdown')
         store.event(dict(id='stop', task='test', finished_at=1, pid=123,
-                         operator_crash_logs={'test': [str(log)]}), runtime.OPERATOR_STOP_EVENT, 'stopped')
-        self.assertTrue(runtime.deliver_timeout_events(Email.send, store))
+                         operator_crash_logs={'test': [str(log)]}), run_store.OPERATOR_STOP_EVENT, 'stopped')
+        self.assertTrue(run_notifications.deliver_timeout_events(Email.send, store))
         with patch.object(install_request, 'directory', return_value=self.root / 'installation'):
             for phase in ('success', 'failed'):
                 install_request.save({'id': phase, 'phase': phase})

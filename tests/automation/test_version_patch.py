@@ -18,14 +18,15 @@ from unittest.mock import Mock, patch
 import portalocker
 
 from src.ops import version_patch as version
-from src.ops import upgrade_requests
+from src.ops import patch_admission, upgrade_requests
+from src.ops.scheduling import checkout, desktop_status, desktop_upgrade
 from src.ops.scheduling import autofix, calendar_lanes, channels, git_update, priority, runner
 from src.ops.scheduling.autofix_store import Store, initialize
 from src.ops.scheduling import maintenance_gate, worker_bootstrap
 from src.ops.scheduling import idle_worklist as idle
-from src.ops.scheduling.runtime import RunStore
+from src.ops.scheduling.run_store import RunStore
 
-__all__ = ['VersionPatchTest']
+__all__ = ['ReleaseNotesTest', 'VersionPatchTest']
 
 
 class ReleaseNotesTest(unittest.TestCase):
@@ -70,7 +71,7 @@ class VersionPatchTest(unittest.TestCase):
         settings.update({'desktop_auto_upgrade': True})
         self.enterContext(patch.object(upgrade_requests, 'execution_mode', return_value='desktop'))
         self.enterContext(patch.object(maintenance_gate, 'permit', return_value=nullcontext()))
-        self.enterContext(patch.object(git_update, 'training_blocker', return_value=None))
+        self.enterContext(patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value=None))
         self.enterContext(patch.object(git_update, 'queue_version_failure'))
         return state, settings
 
@@ -91,7 +92,7 @@ class VersionPatchTest(unittest.TestCase):
         return git('rev-parse', 'HEAD').decode().strip()
 
     def test_desktop_automatic_fast_forward_and_verification_use_separate_ticks(self):
-        from src.api.learndl_monitor import desktop_upgrade
+        from src.api.learndl_monitor.desktop_upgrade import enabled
 
         state, settings = self.desktop_settings()
         origin = self.desktop_upstream()
@@ -99,27 +100,27 @@ class VersionPatchTest(unittest.TestCase):
         target = self.commit_upstream(origin)
         head = self.git('rev-parse', 'HEAD').decode().strip()
         dirty = self.write('untracked.txt', 'preserve')
-        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        desktop_upgrade.tick(self.root, self.scheduling, head, enabled=lambda: enabled(state))
         self.assertEqual(self.git('rev-parse', 'HEAD').decode().strip(), head)
         self.assertEqual(dirty.read_text(), 'preserve')
         dirty.unlink()
-        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        desktop_upgrade.tick(self.root, self.scheduling, head, enabled=lambda: enabled(state))
         self.assertEqual(self.git('rev-parse', 'HEAD').decode().strip(), target)
-        self.assertEqual(desktop_upgrade.read_progress(self.scheduling)['phase'], 'checkout')
+        self.assertEqual(desktop_status.read_progress(self.scheduling)['phase'], 'checkout')
         self.assertFalse(version.status(self.root, self.runtime)['ready'])
-        self.assertTrue(desktop_upgrade.restart_blocked(self.root, self.scheduling, state))
+        self.assertTrue(desktop_status.restart_blocked(self.root, self.scheduling, enabled=lambda: enabled(state)))
         settings.update({'desktop_auto_upgrade': False})
-        desktop_upgrade._tick(self.root, self.scheduling, state, target)
-        self.assertEqual(desktop_upgrade.read_progress(self.scheduling)['phase'], 'disabled')
-        self.assertTrue(desktop_upgrade.restart_blocked(self.root, self.scheduling, state))
+        desktop_upgrade.tick(self.root, self.scheduling, target, enabled=lambda: enabled(state))
+        self.assertEqual(desktop_status.read_progress(self.scheduling)['phase'], 'disabled')
+        self.assertTrue(desktop_status.restart_blocked(self.root, self.scheduling, enabled=lambda: enabled(state)))
         settings.update({'desktop_auto_upgrade': True})
         with patch.object(desktop_upgrade, '_upstream', side_effect=AssertionError('offline')):
-            desktop_upgrade._tick(self.root, self.scheduling, state, target)
+            desktop_upgrade.tick(self.root, self.scheduling, target, enabled=lambda: enabled(state))
         self.assertTrue(version.status(self.root, self.runtime)['ready'])
-        self.assertFalse(desktop_upgrade.restart_blocked(self.root, self.scheduling, state))
+        self.assertFalse(desktop_status.restart_blocked(self.root, self.scheduling, enabled=lambda: enabled(state)))
 
     def test_desktop_automatic_upgrade_leaves_diverged_branch_and_reports_status(self):
-        from src.api.learndl_monitor import desktop_upgrade
+        from src.api.learndl_monitor.desktop_upgrade import enabled
 
         state, _ = self.desktop_settings()
         origin = self.desktop_upstream()
@@ -128,21 +129,21 @@ class VersionPatchTest(unittest.TestCase):
         (origin / 'remote.txt').write_text('remote commit')
         self.commit_upstream(origin)
         head = self.git('rev-parse', 'HEAD').decode().strip()
-        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        desktop_upgrade.tick(self.root, self.scheduling, head, enabled=lambda: enabled(state))
         self.assertEqual(self.git('rev-parse', 'HEAD').decode().strip(), head)
-        self.assertEqual(desktop_upgrade.read_progress(self.scheduling)['phase'], 'deferred')
+        self.assertEqual(desktop_status.read_progress(self.scheduling)['phase'], 'deferred')
         self.assertFalse((self.root / 'remote.txt').exists())
 
     def test_desktop_pending_patches_wait_and_failure_is_not_retried(self):
-        from src.api.learndl_monitor import desktop_upgrade
+        from src.api.learndl_monitor.desktop_upgrade import enabled
 
         state, settings = self.desktop_settings()
         self.release('0.7.2')
         self.patch_file('0.7.2', '001_check', 'def apply(ctx): pass\ndef verify(ctx): return False\n')
         self.commit()
         head = self.git('rev-parse', 'HEAD').decode().strip()
-        with patch.object(git_update, 'training_blocker', return_value='Training is active'):
-            desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        with patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value='Training is active'):
+            desktop_upgrade.tick(self.root, self.scheduling, head, enabled=lambda: enabled(state))
         row = upgrade_requests.read(self.scheduling)
         self.assertEqual((row['phase'], row['automatic']), ('queued', True))
         self.assertEqual(version.status(self.root, self.runtime)['records'], [])
@@ -150,15 +151,15 @@ class VersionPatchTest(unittest.TestCase):
         upgrade_requests.desktop_tick(self.root, self.scheduling)
         self.assertEqual(version.status(self.root, self.runtime)['records'], [])
         settings.update({'desktop_auto_upgrade': True})
-        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        desktop_upgrade.tick(self.root, self.scheduling, head, enabled=lambda: enabled(state))
         failed_request = upgrade_requests.read(self.scheduling)
         self.assertEqual(failed_request['phase'], 'failed')
         # A child can exit after the ledger records failure but before the request is updated.
         upgrade_requests._save(self.scheduling, failed_request, 'running')
-        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        desktop_upgrade.tick(self.root, self.scheduling, head, enabled=lambda: enabled(state))
         self.assertEqual(upgrade_requests.preview(self.root, self.scheduling).get('action'), 'retry')
-        desktop_upgrade._tick(self.root, self.scheduling, state, head)
-        self.assertEqual(desktop_upgrade.read_progress(self.scheduling)['phase'], 'blocked')
+        desktop_upgrade.tick(self.root, self.scheduling, head, enabled=lambda: enabled(state))
+        self.assertEqual(desktop_status.read_progress(self.scheduling)['phase'], 'blocked')
         self.assertEqual(len(version.status(self.root, self.runtime)['records']), 1)
         # Disabling auto-upgrade must still reconcile an orphaned attempt without applying it.
         with closing(version.connect(self.runtime)) as db, db:
@@ -170,14 +171,60 @@ class VersionPatchTest(unittest.TestCase):
         attempts = version.status(self.root, self.runtime)['records']
         self.assertEqual([attempt['status'] for attempt in attempts], ['interrupted'])
 
+    def test_console_dispatches_manual_and_automatic_checks_separately(self):
+        from src.api.learndl_monitor import desktop_upgrade as command, services
+        from src.ops.scheduling import config
+
+        state, settings = self.desktop_settings()
+        with (patch.object(services, 'ROOT', self.root), patch.object(services, 'STATE', state),
+              patch.object(config, 'runtime_dir', return_value=self.scheduling),
+              patch.object(upgrade_requests, 'desktop_tick') as manual,
+              patch.object(desktop_upgrade, 'tick') as automatic):
+            with patch.object(sys, 'argv', ['desktop_upgrade', '--manual']):
+                command.main()
+            manual.assert_called_once_with(self.root, self.scheduling)
+            automatic.assert_not_called()
+            with patch.object(sys, 'argv', ['desktop_upgrade', 'current-head']):
+                command.main()
+            manual.assert_called_once()
+            automatic.assert_called_once()
+            self.assertEqual(automatic.call_args.args, (self.root, self.scheduling, 'current-head'))
+            enabled = automatic.call_args.kwargs['enabled']
+            self.assertTrue(enabled())
+            settings.update({'desktop_auto_upgrade': False})
+            self.assertFalse(enabled())
+
+    def test_desktop_disabled_during_fetch_prevents_checkout(self):
+        from src.api.learndl_monitor.desktop_upgrade import enabled
+
+        state, settings = self.desktop_settings()
+        origin = self.desktop_upstream()
+        (origin / 'remote.txt').write_text('remote commit')
+        self.commit_upstream(origin)
+        head = self.git('rev-parse', 'HEAD').decode().strip()
+        run_git = checkout.run_git
+
+        def disable_after_fetch(root, args, deadline, **kwargs):
+            result = run_git(root, args, deadline, **kwargs)
+            if args[0] == 'fetch':
+                settings.update({'desktop_auto_upgrade': False})
+            return result
+
+        with patch.object(checkout, 'run_git', side_effect=disable_after_fetch):
+            desktop_upgrade.tick(self.root, self.scheduling, head, enabled=lambda: enabled(state))
+        self.assertFalse(enabled(state))
+        self.assertEqual(self.git('rev-parse', 'HEAD').decode().strip(), head)
+        self.assertEqual(desktop_status.read_progress(self.scheduling)['phase'], 'deferred')
+        self.assertFalse((self.root / 'remote.txt').exists())
+
     def test_desktop_automatic_upgrade_is_disabled_on_watchdog(self):
-        from src.api.learndl_monitor import desktop_upgrade
+        from src.api.learndl_monitor.desktop_upgrade import enabled
 
         state, _ = self.desktop_settings()
         head = self.git('rev-parse', 'HEAD').decode().strip()
         with (patch.object(upgrade_requests, 'execution_mode', return_value='watchdog'),
-              patch.object(desktop_upgrade, '_git') as git):
-            desktop_upgrade._tick(self.root, self.scheduling, state, head)
+              patch.object(checkout, 'run_git') as git):
+            desktop_upgrade.tick(self.root, self.scheduling, head, enabled=lambda: enabled(state))
             git.assert_not_called()
 
     def use_fresh_runtime(self):
@@ -198,7 +245,7 @@ class VersionPatchTest(unittest.TestCase):
             self.assertTrue(all(row == rows[0] for row in rows))
             self.assertEqual(rows[0]['phase'], 'queued')
             with patch.object(maintenance_gate, 'permit', return_value=nullcontext()), \
-                    patch.object(git_update, 'training_blocker', return_value=None):
+                    patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value=None):
                 with version.code_lease(self.scheduling, shared=True):
                     upgrade_requests.desktop_tick(self.root, self.scheduling)
                     self.assertEqual(upgrade_requests.read(self.scheduling)['phase'], 'success')
@@ -209,7 +256,7 @@ class VersionPatchTest(unittest.TestCase):
         self.git_worker(self.control())
         with (version.code_lease(self.scheduling, shared=True),
               patch.object(maintenance_gate, 'permit', side_effect=AssertionError('exclusive maintenance')),
-              patch.object(git_update, 'training_blocker', side_effect=AssertionError('training check'))):
+              patch('src.ops.scheduling.maintenance_activity.training_blocker', side_effect=AssertionError('training check'))):
             for target, entry in [('0.7.2', 'desktop'), ('0.7.3', 'watchdog')]:
                 self.release(target)
                 self.commit()
@@ -442,7 +489,7 @@ def verify(ctx): return True
     def git_worker(self, store):
         config = {'scheduler_version': 3, 'version_patch': True}
         self.enterContext(patch.object(git_update, 'runtime_dir', return_value=self.scheduling))
-        self.enterContext(patch.object(git_update, 'training_blocker', return_value=None))
+        self.enterContext(patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value=None))
         self.enterContext(patch('src.ops.scheduling.maintenance_gate.permit', side_effect=lambda **_: nullcontext()))
         self.enterContext(patch('src.ops.scheduling.autofix_store.state_dir', return_value=store.directory))
         self.enterContext(patch('src.ops.scheduling.config.installed_config', return_value=config))
@@ -530,7 +577,7 @@ def verify(ctx): return True
         before = self.git('rev-parse', 'HEAD')
         self.enterContext(patch.object(git_update, 'queue_update_email', side_effect=AssertionError))
         for mode in ('mixed', 'tamper', 'extra', 'missing', 'baseline', 'downgrade', 'reset', 'parent',
-                     'migration', 'patch_ledger'):
+                     'migration', 'patch_ledger', 'patch_admission'):
             with self.subTest(mode=mode):
                 self.git('-C', str(origin), 'reset', '--hard', before.decode().strip())
                 if mode == 'mixed':
@@ -539,8 +586,8 @@ def verify(ctx): return True
                 if mode == 'extra':
                     (origin / 'unrelated').write_text('extra')
                 name = f'{version.PATCH_DIRECTORY}/0.7.1/001_test.py' if mode == 'migration' else 'test.txt'
-                if mode == 'patch_ledger':
-                    name = 'src/ops/patch_ledger.py'
+                if mode in {'patch_ledger', 'patch_admission'}:
+                    name = f'src/ops/{mode}.py'
                 (origin / name).parent.mkdir(exist_ok=True, parents=True)
                 self._experiment(origin, 'one', name, 'one', tamper=mode == 'tamper')
                 path = origin / MANIFEST
@@ -604,7 +651,7 @@ from unittest.mock import patch
 from src.ops.scheduling import git_update, priority
 root, runtime, control = map(Path, sys.argv[1:])
 with (patch.object(git_update, 'runtime_dir', return_value=runtime),
-      patch.object(git_update, 'training_blocker', return_value=None),
+      patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value=None),
       patch.object(git_update, '_publish_verified_update'),
       patch('src.ops.scheduling.autofix_store.state_dir', return_value=control),
       patch('src.ops.scheduling.maintenance_gate.state_dir', return_value=control),
@@ -1175,7 +1222,7 @@ def verify(ctx):
         request = dict(id='queued-model', task='model', version='model-v1', owner=idle.OWNER, phase='queued')
         store.put(request)
         self.enterContext(patch.object(idle, 'runtime_dir', return_value=self.scheduling))
-        self.enterContext(patch.object(version, 'business_lease', partial(version.business_lease, root=self.root)))
+        self.enterContext(patch.object(patch_admission, 'business_lease', partial(patch_admission.business_lease, root=self.root)))
         self.enterContext(patch.object(idle, 'RunStore', return_value=store))
         self.enterContext(patch.object(ScriptLock, 'LOCK_DIR', self.scheduling / 'script_lock'))
         self.enterContext(patch.object(idle, 'installed_config', return_value={'watchdog': {'jobs': {
@@ -1230,7 +1277,7 @@ def verify(ctx):
         tasks = {'daily_update': 'data', 'weekly_update': 'data', 'rcquant_sec_backfill': 'independent'}
         config = {'timezone': 'UTC', 'tasks': {name: {'enabled': True, 'lock_group': name, 'channel': group}
                                               for name, group in tasks.items()}}
-        self.enterContext(patch.object(version, 'business_lease', partial(version.business_lease, root=self.root)))
+        self.enterContext(patch.object(patch_admission, 'business_lease', partial(patch_admission.business_lease, root=self.root)))
         for module in (calendar_lanes, autofix, runner):
             self.enterContext(patch.object(module, 'runtime_dir', return_value=self.scheduling))
         for module in (calendar_lanes, autofix):
@@ -1240,7 +1287,7 @@ def verify(ctx):
         self.enterContext(patch.object(channels, 'enabled', return_value=True))
         self.enterContext(patch('src.ops.scheduling.maintenance_gate.configured', return_value=True))
         self.enterContext(patch('src.ops.scheduling.maintenance_gate.permit', return_value=nullcontext()))
-        self.enterContext(patch('src.ops.scheduling.runtime.process_cgroup', return_value='/learndl-autofix.service'))
+        self.enterContext(patch('src.ops.scheduling.process_scope.process_cgroup', return_value='/learndl-autofix.service'))
         self.enterContext(patch.object(runner, 'installed_config', return_value=None))
         launch = self.enterContext(patch.object(runner, '_run', return_value=runner.CalendarExit(0)))
         controls.register([{'id': 'test-repair', 'script': 'scripts/test.py'}], 'fixture')
@@ -1450,7 +1497,7 @@ sys.stdin.buffer.read()
 
         from src.proj import PATH
         with (patch.object(PATH, 'main', self.root),
-              patch.object(git_update, '_git', wraps=git_update._git) as git,
+              patch('src.ops.scheduling.checkout.run_git', wraps=checkout.run_git) as git,
               patch.object(git_update.logger, 'warning', side_effect=unlock) as log):
             self.assertEqual(git_update._verify_local_checkout({})['status'], 'verified')
             self.assertEqual(git_update._verify_local_checkout({})['status'], 'skipped')
@@ -1481,7 +1528,7 @@ sys.stdin.buffer.read()
         channels.reserve(store, 'git', channels.GROUPS)
         channels.running(store, 'git')
         priority.write(store, {'phase': 'checkout', 'last_completed': 0, 'target': head})
-        with patch.object(git_update, 'training_blocker', return_value='training active'):
+        with patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value='training active'):
             self.assertEqual(git_update._channel_update(self.root, {})['status'], 'deferred')
         self.assertEqual(priority.read(store)['verified_head'], head)
         self.assertIsNone(channels.blocker(store, 'data'))

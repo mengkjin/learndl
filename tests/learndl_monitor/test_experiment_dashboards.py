@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from src.api.learndl_monitor.experiments import Instances, argument
+from src.api.learndl_monitor.instances import Instances
+from src.ops.experiment_instances import argument
 
 __all__ = []
 
@@ -31,11 +32,11 @@ class ExperimentsTest(unittest.TestCase):
             event.write_text('')
             os.utime(event, (1800000000 if name == 'older' else 500, 1800000000 if name == 'older' else 500))
         paths = SimpleNamespace(model=model, model_archive=model / 'archive', optuna=self.root / 'optuna')
-        from src.ops.artifact_exchange.core import Config
+        from src.shared.artifact_config import Config
 
         root = self.root.resolve()
         exchange = Config(shared_root=root / 'share', state=root / 'exchange', results=root / 'results')
-        with patch('src.proj.PATH', paths), patch.object(dashboard, '_tensorboard_snapshot_ready', return_value=True), \
+        with patch('src.proj.PATH', paths), patch.object(dashboard, 'tensorboard_snapshot_ready', return_value=True), \
                 patch.object(Config, 'load', return_value=exchange):
             groups = self.manager.sources()['tensorboard']
         self.assertEqual(groups[0]['en'], 'Latest training')
@@ -68,8 +69,8 @@ class ExperimentsTest(unittest.TestCase):
             for name, stamp in [('latest', 1800000000), ('middle', 1650000000), ('old', 1500000000)]
         ] for kind in ('tensorboard', 'optuna')}
         paths = SimpleNamespace(model=model, model_archive=model / 'archive', optuna=optuna)
-        with patch('src.proj.PATH', paths), patch.object(dashboard, '_tensorboard_snapshot_ready', return_value=True), patch(
-                'src.api.learndl_monitor.experiments.synced_sources', return_value=synchronized):
+        with patch('src.proj.PATH', paths), patch.object(dashboard, 'tensorboard_snapshot_ready', return_value=True), patch(
+                'src.api.learndl_monitor.experiment_sources.synced_sources', return_value=synchronized):
             groups = self.manager.sources()
         for kind in ('tensorboard', 'optuna'):
             recent = groups[kind][0]['items']

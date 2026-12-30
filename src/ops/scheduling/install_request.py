@@ -23,7 +23,7 @@ from pathlib import Path
 import portalocker
 
 from .autofix_store import state_dir
-from .runtime import boot_id
+from .process_scope import boot_id
 
 ACTIVE = {'registering', 'waiting', 'draining', 'installing', 'repair_required'}
 

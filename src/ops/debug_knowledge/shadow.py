@@ -13,7 +13,7 @@ import time
 from src.ops.tasks.remote_archive import MANIFEST, ArchiveEntry, TaskArchive
 from src.ops.tasks.remote_reader import RemoteCache
 from src.ops.tasks.log_handoff import task_key
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.artifact_exchange.share import TASK_LOGS
 from src.ops.tasks.launch import parse_launch
 

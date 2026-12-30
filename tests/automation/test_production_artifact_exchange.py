@@ -8,10 +8,12 @@ import zipfile
 from concurrent.futures import Future
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
-from src.ops.artifact_exchange import core, production, production_sync
+from src.ops.artifact_exchange import core, production, production_sync, receiver
+from src.ops.artifact_exchange.receiver import receive
+from src.shared.artifact_config import Config
+from src.shared.file_ops import file_sha256
 
 
 class ProductionArtifactExchangeTest(unittest.TestCase):
@@ -25,8 +27,8 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         self.receiver = self.config(self.receiver_root, 'receiver', 'mac')
 
     def config(self, root, role, host):
-        return core.Config(enabled=True, role=role, shared_root=self.shared,
-                           state=root / 'state', results=root / 'results', source_host=host)
+        return Config(enabled=True, role=role, shared_root=self.shared,
+                      state=root / 'state', results=root / 'results', source_host=host)
 
     def file(self, name, data, stamp):
         path = self.sender_root / name
@@ -38,11 +40,11 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
     @contextmanager
     def reconciliation_env(self):
         missing = self.sender_root / 'missing'
-        paths = SimpleNamespace(pred=self.sender_root / 'data', trade_port=missing,
-                                fmp_port=missing, fmp_acc=missing, rslt_trade=missing)
+        # Keep the shared PATH class intact for modules first imported during reconciliation.
         with (patch.object(production, 'publisher', return_value=(self.sender, self.sender_root)),
               patch('src.res.model.lifecycle.state.LifecycleState.registrations', return_value=[]),
-              patch('src.proj.PATH', paths)):
+              patch.multiple('src.proj.PATH', pred=self.sender_root / 'data', trade_port=missing,
+                             fmp_port=missing, fmp_acc=missing, rslt_trade=missing)):
             yield
 
     def test_standalone_and_managed_accounts_reach_the_receiver_after_save(self):
@@ -57,19 +59,19 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         active = (self.sender, self.sender_root)
         with patch.object(production, 'publisher', return_value=active):
             account.save(self.sender_root / first, async_save=False)
-            [single] = core.receive(self.receiver)
+            [single] = receive(self.receiver)
             self.assertEqual(single['installed'], 1)
             owner = Mock()
             token = CURRENT_TASK.set(owner)
             try:
                 with self.assertRaisesRegex(RuntimeError, 'interrupted'), batch_outputs():
                     account.save(self.sender_root / second, async_save=True)
-                    self.assertEqual(core.receive(self.receiver), [])
+                    self.assertEqual(receive(self.receiver), [])
                     raise RuntimeError('interrupted')
                 owner.logger.note.assert_called_once()
             finally:
                 CURRENT_TASK.reset(token)
-            [managed] = core.receive(self.receiver)
+            [managed] = receive(self.receiver)
             self.assertEqual(managed['installed'], 1)
             self.assertIsNone(production._SAVES.get())
         for name in (first, second):
@@ -108,7 +110,7 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         self.assertEqual(record['route'], 'production/server')
         self.assertEqual(production.publish(paths, self.sender, self.sender_root), [])
 
-        [received] = core.receive(self.receiver)
+        [received] = receive(self.receiver)
         self.assertEqual(received['installed'], len(names))
         self.assertNotIn('files', received)
         receipt = json.loads((self.receiver.state / 'received' / (record['id'] + '.json')).read_text())
@@ -121,7 +123,7 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
                 self.assertEqual(target.read_bytes(), paths[i].read_bytes())
                 self.assertEqual(target.stat().st_mtime_ns, stamp + i)
                 self.assertEqual(details[name], {'path': name, 'mtime_ns': stamp + i, 'action': 'installed',
-                                                 'size': target.stat().st_size, 'sha256': core.digest(target)})
+                                                 'size': target.stat().st_size, 'sha256': file_sha256(target)})
 
     def test_late_package_and_local_newer_file_cannot_roll_back(self):
         name = 'data/Export/trading_portfolio/use_daily/use_daily.20261124.feather'
@@ -131,8 +133,8 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         new = self.file(name, b'new', stamp + 1)
         [second] = production.publish([new], self.sender, self.sender_root)
         folder = self.sender.inbox / first['route']
-        core._receive(folder / second['filename'], self.receiver)
-        outcome = core._receive(folder / first['filename'], self.receiver)
+        receiver._receive(folder / second['filename'], self.receiver)
+        outcome = receiver._receive(folder / first['filename'], self.receiver)
         self.assertEqual(outcome['retained'], 1)
         receipt = json.loads((self.receiver.state / 'received' / (first['id'] + '.json')).read_text())
         self.assertEqual(receipt['files'][0]['action'], 'newer_local')
@@ -143,7 +145,7 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         os.utime(target, ns=(stamp + 10, stamp + 10))
         latest = self.file(name, b'remote', stamp + 2)
         production.publish([latest], self.sender, self.sender_root)
-        [result] = core.receive(self.receiver)
+        [result] = receive(self.receiver)
         self.assertEqual(result['retained'], 1)
         self.assertEqual(target.read_bytes(), b'local')
 
@@ -168,7 +170,7 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
                                                      'size': path.stat().st_size}])
             with self.reconciliation_env():
                 production_sync.sync_current_safe()
-            [received] = core.receive(self.receiver)
+            [received] = receive(self.receiver)
             self.assertIn(received['id'], log.call_args.args[0])
             receipt = json.loads((self.receiver.state / 'received' / (received['id'] + '.json')).read_text())
             self.assertEqual(receipt['files'][0]['path'], name)
@@ -205,7 +207,7 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         [link] = (self.sender.state / 'production_recovered').glob('*/*.json')
         receipt = json.loads(link.read_text())
         self.assertEqual(receipt['package_id'], published['id'])
-        self.assertEqual(receipt['files'][0]['sha256'], core.digest(path))
+        self.assertEqual(receipt['files'][0]['sha256'], file_sha256(path))
 
     def test_reconciliation_retries_each_prepared_version_once_and_keeps_success_on_lock_contention(self):
         name = 'data/Export/model_prediction/gru_V1/2026/gru_V1.20261124.feather'
@@ -249,7 +251,7 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         target.write_bytes(path.read_bytes())
         os.utime(target, ns=(stamp, stamp))
         production.publish([path], self.sender, self.sender_root)
-        [received] = core.receive(self.receiver)
+        [received] = receive(self.receiver)
         receipt = json.loads((self.receiver.state / 'received' / (received['id'] + '.json')).read_text())
         self.assertEqual(receipt['files'][0]['action'], 'identical')
         self.assertEqual(receipt['installed'], 0)
@@ -264,13 +266,13 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         attempt = json.loads(path_attempt.read_text())
         self.assertEqual(attempt['status'], 'failed')
         self.assertIn(attempt['package_id'], log.call_args.args[0])
-        self.assertEqual(attempt['files'][0]['sha256'], core.digest(path))
+        self.assertEqual(attempt['files'][0]['sha256'], file_sha256(path))
         self.assertFalse((self.sender.state / 'production_published.json').exists())
         (self.shared / '.stfolder').mkdir()
         [retried] = core.retry(self.sender, category='production')
         self.assertEqual(retried['status'], 'published')
         self.assertEqual(retried['id'], attempt['package_id'])
-        core.receive(self.receiver)
+        receive(self.receiver)
         self.assertEqual((self.receiver_root / name).read_bytes(), b'complete')
 
     def test_receiver_rejects_unsafe_but_well_formed_production_member(self):
@@ -287,7 +289,7 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         with zipfile.ZipFile(archive, 'w') as output:
             output.writestr('manifest.json', json.dumps(manifest))
             output.writestr('payload/' + forbidden, content)
-        [result] = core.receive(self.receiver)
+        [result] = receive(self.receiver)
         self.assertEqual(result['status'], 'failed')
         self.assertTrue(archive.is_file())
         self.assertFalse((self.receiver_root / 'configs').exists())
@@ -307,7 +309,7 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
                 self.file(name, b'closed', 1_700_000_000_000_000_000)
                 pending.set_result(True)
             operation()
-        core.receive(self.receiver)
+        receive(self.receiver)
         self.assertEqual((self.receiver_root / name).read_bytes(), b'closed')
 
         base = self.sender_root / 'models/nn/gru@daily'

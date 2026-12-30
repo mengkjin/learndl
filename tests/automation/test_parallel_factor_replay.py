@@ -61,7 +61,7 @@ class DatePartitionTest(TestCase):
 
     def test_admission_rejects_drift_or_unverified_checkout(self):
         with (patch.dict(os.environ, LEARNDL_MANAGED_RUN='test'),
-              patch('src.ops.scheduling.runtime.RunStore') as store,
+              patch('src.ops.scheduling.run_store.RunStore') as store,
               patch.object(factor_replay, 'replay_identity') as identity):
             store.return_value.get.return_value = dict(maintenance_head='old', launch=dict(commit='old', dirty=False))
             for commit, dirty in (('new', False), ('old', True), ('old', None)):
@@ -73,7 +73,7 @@ class DatePartitionTest(TestCase):
 
     def test_idle_training_and_first_day_memory_limits(self):
         gib = 1 << 30
-        with (patch('src.ops.scheduling.runtime.RunStore') as store,
+        with (patch('src.ops.scheduling.run_store.RunStore') as store,
               patch.object(factor_replay.os, 'sched_getaffinity', create=True, return_value=set(range(32))),
               patch.object(factor_replay, 'available_bytes', return_value=64 * gib) as available):
             store.return_value.active.return_value = [dict(owner='idle_worklist', phase='running')]

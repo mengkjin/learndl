@@ -22,7 +22,7 @@ from src.ops.scheduling import (install_impact as impact, install_flow as flow,
     maintenance_gate as gate, recovery)
 from src.ops.scheduling.autofix_store import Store, initialize
 from src.ops.scheduling.cutover_calendar import reconciliation
-from src.ops.scheduling.runtime import RunStore
+from src.ops.scheduling.run_store import RunStore
 
 
 class OnlineInstallTest(unittest.TestCase):

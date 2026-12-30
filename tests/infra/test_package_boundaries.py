@@ -50,6 +50,9 @@ class PackageBoundaryTest(unittest.TestCase):
             ('src/ops/artifact_exchange', ('src.res.experimental.rl',)),
             ('src/shared', ('src.proj', 'src.data', 'src.res', 'src.ops', 'src.api')),
             ('src/ops', ('src.api',)),
+            ('src/api/pkgs', ('src.api.cli',)),
+            ('src/api/interaction', ('src.api.cli', 'src.api.pkgs')),
+            ('src/api/learndl_monitor', ('src.api.cli',)),
             ('src/data', ('src.ops', 'src.api', 'src.res')),
             ('src/proj', ('src.api', 'src.ops', 'src.res', 'src.data')),
         ]
@@ -63,7 +66,7 @@ class PackageBoundaryTest(unittest.TestCase):
                     if isinstance(node, ast.ImportFrom) and node.module:
                         # Also catch "from src import api" and package-relative equivalents.
                         names.extend(f'{base}.{alias.name}' for base in tuple(names)
-                                     for alias in node.names if base == 'src')
+                                     for alias in node.names if base in ('src', 'src.api'))
                     for name in names:
                         if any(name == prefix or name.startswith(f'{prefix}.') for prefix in forbidden):
                             violations.append((path.relative_to(root).as_posix(), node.lineno, name))
@@ -107,6 +110,30 @@ class PackageBoundaryTest(unittest.TestCase):
                 for name in imported_modules(path, node):
                     self.assertFalse(name == 'src.api' or name.startswith('src.api.'),
                                      f'{path.relative_to(ROOT)} imports {name}')
+
+    def test_console_and_maintenance_queries_do_not_load_workers(self):
+        subprocess.run([sys.executable, '-B', '-c', """
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from src.api.learndl_monitor import artifact_library, auto_restart, upgrades
+from src.ops import patch_admission
+from src.ops.scheduling import desktop_status, maintenance_activity, maintenance_gate, run_store
+
+with TemporaryDirectory() as folder:
+    directory = Path(folder) / 'absent'
+    assert not patch_admission.has_code_lease()
+    assert desktop_status.read_progress(directory) == {}
+    assert run_store.active_runs(directory / 'runs.sqlite') == []
+    assert not directory.exists()
+
+for name in (
+    'src.api.learndl_monitor.experiments', 'src.api.cli', 'src.ops.version_patch',
+    'src.ops.scheduling.desktop_upgrade', 'src.ops.scheduling.git_update',
+    'src.ops.scheduling.data_maintenance', 'src.ops.scheduling.runtime',
+):
+    assert name not in sys.modules, name
+"""], cwd=ROOT, check=True, timeout=30)
 
     def test_patch_snapshot_and_workers_run_without_ui(self):
         subprocess.run([sys.executable, '-B', '-c', """

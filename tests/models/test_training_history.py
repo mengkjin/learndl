@@ -195,12 +195,12 @@ class WorklistTest(unittest.TestCase):
 
     def test_recovery_requests_resume_without_binding_parent_directory(self):
         import os
-        from src.ops.scheduling import runtime, recovery
+        from src.ops.scheduling import run_store, recovery
         from src.ops.scheduling.worklists import version
         self.worklist.write_text('fit: [example]\nresume: false\nforce: true\n')
         expected = version(self.state.revisions('example'))
-        with patch.object(runtime, 'runtime_dir', return_value=self.root / 'runtime'):
-            store = runtime.RunStore()
+        with patch.object(run_store, 'runtime_dir', return_value=self.root / 'runtime'):
+            store = run_store.RunStore()
             parent_id, retry_id = 'oom-parent', 'oom-retry'
             parent = dict(id=parent_id, owner='idle_worklist', task='example', version=expected,
                           phase='error', returncode=-9)

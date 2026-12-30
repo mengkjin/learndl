@@ -76,6 +76,12 @@
     - src/proj/util/script/task_context.py
     - src/shared/artifact_config.py
     - src/ops/patch_ledger.py
+    - src/ops/patch_admission.py
+    - src/api/interaction/
+    - src/api/pkgs/storage.py
+    - src/ops/scheduling/run_store.py
+    - src/ops/scheduling/maintenance_activity.py
+    - src/ops/artifact_exchange/receiver.py
     - doc/references/architecture_inventory.tsv
     - src/ops/model_management/
     - src/ops/model_services.py
@@ -146,6 +152,7 @@
 - doc: scripts/.version_patch/README.md
   sources:
     - src/ops/patch_ledger.py
+    - src/ops/patch_admission.py
     - src/ops/tasks/patch_progress.py
     - scripts/.version_patch/0.8.20/
     - src/ops/version_patch.py
@@ -510,6 +517,7 @@
   sources:
     - src/api/pkgs/
     - src/api/cli/
+    - src/api/interaction/
     - src/api/contract.py
     - src/ops/tasks/
     - cli.py
@@ -525,6 +533,10 @@
     - tests/task_monitor/test_task_launch.py
     - src/ops/scheduling/host_status.py
     - src/api/learndl_monitor/
+    - src/api/interaction/
+    - src/api/pkgs/dashboard.py
+    - src/api/pkgs/storage.py
+    - src/ops/scheduling/desktop_upgrade.py
     - src/res/model/identity/names.py
     - src/ops/experiment_instances.py
     - src/ops/scheduling/model_dependency_state.py
@@ -551,6 +563,7 @@
     - src/ops/scheduling/manual_pull.py
     - src/ops/tasks/patch_progress.py
     - src/ops/patch_ledger.py
+    - src/ops/patch_admission.py
     - src/ops/monitor_services.py
     - src/ops/factor_replay.py
     - src/ops/scheduling/data_maintenance.py
@@ -562,6 +575,13 @@
     - src/ops/scheduling/git_update.py
     - src/ops/scheduling/model_update_notifications.py
     - src/ops/scheduling/runtime.py
+    - src/ops/scheduling/run_store.py
+    - src/ops/scheduling/process_scope.py
+    - src/ops/scheduling/run_notifications.py
+    - src/ops/scheduling/maintenance_activity.py
+    - src/ops/scheduling/checkout.py
+    - src/ops/scheduling/desktop_status.py
+    - src/ops/scheduling/desktop_upgrade.py
     - src/proj/util/web/emailer.py
     - tests/automation/test_mail_notifications.py
     - tests/automation/test_maintenance_reporting.py
@@ -613,6 +633,8 @@
     - tests/automation/test_model_delta.py
     - tests/automation/test_production_delta.py
     - src/ops/artifact_exchange/core.py
+    - src/ops/artifact_exchange/manifest.py
+    - src/ops/artifact_exchange/receiver.py
     - src/ops/artifact_exchange/production.py
     - src/ops/artifact_exchange/mail_archive.py
     - src/ops/artifact_exchange/mail_spool.py

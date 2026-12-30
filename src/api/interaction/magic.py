@@ -10,9 +10,9 @@ from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 
 from src.proj.log import Logger
-from src.api.cli.help_context import print_ask_help
-from src.api.cli.questionary_style import CLI_SELECT_STYLE
-from src.api.cli.session import ProcessQuit, ProcessReload, ProcessSpawn, ProcessSpawnDown
+from src.api.interaction.help_context import print_ask_help
+from src.api.interaction.questionary_style import CLI_SELECT_STYLE
+from src.api.interaction.session import ProcessQuit, ProcessReload, ProcessSpawn, ProcessSpawnDown
 
 __all__ = [
     'MagicCommand',
@@ -21,6 +21,8 @@ __all__ = [
     'MAGIC_INPUT_HINT',
     'MAGIC_MENU_VALUE',
     'MAGIC_EXIT_VALUE',
+    'MAGIC_EXIT_LABEL',
+    'MagicAction',
     'MAGIC_CHOICE_PREFIX',
     'MagicInputResult',
     'magic_autocomplete_tokens',
@@ -187,7 +189,7 @@ def resolve_magic_input(raw: str) -> MagicInputResult | str:
         if token != command.token:
             continue
         if command.action == 'history':
-            from src.api.cli.input_history import (
+            from src.api.interaction.input_history import (
                 get_active_input_history,
                 pick_history_entry,
                 stage_input_prefill,

@@ -9,7 +9,9 @@ import time
 
 from src.proj.util.web.mail_notifications import notification_directory, read_record
 from src.shared.file_ops import atomic_json, real_tree
-from .core import Config, digest, locked, sandboxed
+from src.shared.artifact_config import Config, sandboxed
+from src.shared.file_ops import file_sha256 as digest
+from .core import locked
 from .mail_archive import publish_archive
 
 __all__ = ['deliver_pending']

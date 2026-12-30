@@ -4,6 +4,7 @@ from __future__ import annotations
 __all__ = [
     'MaintenanceBusy',
     'MaintenanceLockBusy',
+    'PatchAdmissionStopped',
     'ScriptStartDeferred',
     'configured',
     'sandbox_request',
@@ -58,17 +59,17 @@ class ScriptStartDeferred(SystemExit):
 @contextmanager
 def _script_code_lease():
     from .config import runtime_dir
-    from src.ops import version_patch
+    from src.ops import patch_admission
 
-    if version_patch.has_code_lease():
+    if patch_admission.has_code_lease():
         yield
         return
     directory = runtime_dir()
     directory.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         try:
-            stack.enter_context(version_patch.code_lease(directory, shared=True))
-        except version_patch.CodeBusy as exc:
+            stack.enter_context(patch_admission.code_lease(directory, shared=True))
+        except patch_admission.CodeBusy as exc:
             raise MaintenanceBusy(str(exc)) from None
         yield
 
@@ -189,7 +190,7 @@ def permit(*, exclusive=False, blocking=True, directory=None, priority=False, in
     previous = os.environ.get('LEARNDL_MAINTENANCE_FD')
     previous_owner = os.environ.get('LEARNDL_MAINTENANCE_OWNER')
     last_wait_reason = None
-    from src.ops.version_patch import has_code_lease
+    from src.ops.patch_admission import has_code_lease
     borrowed_code = blocking and has_code_lease()
     manual_wait = modern_channels and task_class == 'manual' and blocking
     try:
@@ -231,7 +232,7 @@ def permit(*, exclusive=False, blocking=True, directory=None, priority=False, in
                         lane_leases.enter_context(code_guard())
                         if code and modern:
                             from .config import installed_config, runtime_dir
-                            from src.ops.version_patch import activation, admission_block
+                            from src.ops.patch_admission import activation, admission_block
                             if activation(installed_config()):
                                 block = admission_block(ROOT, runtime_dir().parent, announce_pending=blocking)
                                 if block:
@@ -244,7 +245,7 @@ def permit(*, exclusive=False, blocking=True, directory=None, priority=False, in
                             descriptors = lane_leases.enter_context(channels.leases(store, task_class, exclusive_groups))
                         if not code and modern and task_class not in {'git', 'installation'}:
                             from .config import installed_config, runtime_dir
-                            from src.ops.version_patch import activation, admission_reason
+                            from src.ops.patch_admission import activation, admission_reason
                             if activation(installed_config()):
                                 if reason := admission_reason(ROOT, runtime_dir().parent, announce_pending=blocking):
                                     raise MaintenanceBusy(reason)

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from contextlib import suppress
 import json
-from datetime import datetime, timezone
 from dataclasses import asdict
 import re
 from pathlib import Path
@@ -18,8 +17,6 @@ from urllib.error import HTTPError
 import portalocker
 import psutil
 
-from src.ops.dashboard_processes import DashboardProcesses
-from src.ops.experiment_instances import KINDS, argument
 from src.shared.resource.host import sample_resources
 
 from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
@@ -29,12 +26,13 @@ from src.api.learndl_monitor.service_code import capture_project_code, dashboard
 from src.api.learndl_monitor.warning import MonitorWarning, RestartTarget, WarningField, WarningSolution
 from src.api.learndl_monitor.archive_control import registered_request, service_code_changes
 from src.api.learndl_monitor.archive.resources import ServiceProcess, sample_service_usage
+from src.api.learndl_monitor.instances import Instances
 from src.api.learndl_monitor.preferences import Preferences
 from src.api.learndl_monitor.warnings import warning_response
 from src.api.learndl_monitor.services import ARCHIVE_SERVICES, ROOT, STATE, SERVICES, Manager, guard_service_actions
 from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
 
-__all__ = ['Instances', 'main', 'argument', 'KINDS', 'synced_sources']
+__all__ = ['main']
 _RESTART_REASONS = {
     'dirty': ('工作区有未提交的修改或未跟踪的文件，工作区干净并稳定 30 秒后再检查', 'Local changes or untracked files. The checkout must stay clean for 30 seconds.'),
     'git_unavailable': ('无法确认 Git 工作区状态，稍后重试', 'Cannot check the Git workspace. Will retry.'),
@@ -97,192 +95,6 @@ def _restart_fields(changes: list[dict], state: Path, guest: bool) -> list[Warni
                                    transient=reason != 'failed', failure_targets=failures if reason == 'failed' else None))
     return fields
 
-
-
-def synced_sources(results, *, timestamps=False):
-    """List experiment ZIPs from committed batches and model build indexes."""
-    from src.ops.artifact_exchange.core import (
-        Config, archived_batches, experiment_members, real_tree, received_member,
-    )
-    result = {'tensorboard': [], 'optuna': []}
-    seen = set()
-    results = results.resolve()
-    config = Config(results=results)
-    if not results.exists():
-        return result
-    for folder, manifest in archived_batches(config):
-        if manifest['schema_version'] != 2:
-            continue
-        try:
-            members = experiment_members(manifest)
-            stamp = manifest.get('created_at', '')
-            date = datetime.strptime(stamp, '%Y%m%dT%H%M%S%fZ').strftime('%Y-%m-%d %H:%M:%S UTC')
-            label = ' · '.join([manifest['host'], manifest['category'], manifest['experiment'], date, manifest['status']])
-            for name, kind in members.items():
-                path = real_tree(folder / received_member(manifest, name, members, folder=folder))
-                if path.is_file() and str(path) not in seen:
-                    seen.add(str(path))
-                    result[kind].append({'path': str(path), 'label': label + ' · ' + name, '_stamp': stamp})
-        except (ValueError, KeyError, TypeError, OSError):
-            continue
-    from src.ops.artifact_exchange.model_builds import archived_builds
-
-    for folder, index in archived_builds(config):
-        for row in index['files'].values():
-            kind = row['kind']
-            if kind not in result:
-                continue
-            try:
-                path = real_tree(folder / row['path'])
-                stamp = row['stamp']
-                if not re.fullmatch(r'[0-9]{8}T[0-9]{12}Z', stamp):
-                    stamp = '19700101T000000000000Z'  # Migrated protocol v1 batch ID.
-                datetime.strptime(stamp, '%Y%m%dT%H%M%S%fZ')
-                if path.is_file() and str(path) not in seen:
-                    seen.add(str(path))
-                    label = ' · '.join([index['host'], index['model'], folder.name, row['path']])
-                    result[kind].append({'path': str(path), 'label': label, '_stamp': stamp})
-            except (ValueError, OSError):
-                continue
-    for items in result.values():
-        items.sort(key=lambda item: (item['_stamp'], item['path']), reverse=True)
-        for item in items:
-            stamp = item.pop('_stamp')
-            if timestamps:
-                item['_timestamp'] = datetime.strptime(stamp, '%Y%m%dT%H%M%S%fZ').replace(tzinfo=timezone.utc).timestamp()
-    return result
-
-
-class Instances(DashboardProcesses):
-    """Console actions, mail and selectable local and archived experiment sources."""
-
-    def __init__(self, state=STATE):
-        super().__init__(ROOT, state)
-
-    def _operate(self, data, *, guest=False):
-        if data.get('action') == 'email':
-            # Packaging/mail must not hold the process-control lock.
-            from src.api.learndl_monitor.experiment_mail import send_experiment
-
-            with portalocker.Lock(str(self.state / 'email.lock'), timeout=0):
-                row = next((r for r in self.discover() if r['pid'] == data.get('pid')
-                            and r['created'] == data.get('created') and r['kind'] == data.get('kind')
-                            and (not guest or r['origin'] == 'managed')), None)
-                if row is None:
-                    raise ValueError('Instance identity changed; refresh and retry')
-                if not row['source']:
-                    raise ValueError('Instance data source is unavailable')
-                return {'mail_status': 'sent' if send_experiment(row['kind'], Path(row['source'])) else 'pending'}
-        return super()._operate(data, guest=guest)
-
-    def sources(self):
-        from src.proj import PATH
-        from src.api.pkgs.dashboard import archived_tensorboard_index, _tensorboard_snapshot_ready, model_tensorboard, saved_optuna_databases
-
-        def option(path, label):
-            return {'path': str(path), 'label': label}
-
-        bases = {p.parent.parent for pattern in ('*/*/results/tensorboard', '*/*/snapshot/tensorboard', '*/results/tensorboard', '*/snapshot/tensorboard')
-                 for p in PATH.model.glob(pattern) if not p.is_relative_to(PATH.model_archive)}
-        trained = [p for base in bases if _tensorboard_snapshot_ready(p := model_tensorboard(base))]
-        def trained_time(path):
-            stamps = []
-            for event in path.rglob('*tfevents*'):
-                try:
-                    match = re.search(r'\.tfevents\.(\d+)(?:\.|$)', event.name)
-                    stamp = int(match.group(1)) if match else event.stat().st_mtime
-                    datetime.fromtimestamp(stamp)
-                    stamps.append(stamp)
-                except (OSError, ValueError, OverflowError):
-                    continue
-            return max(stamps) if stamps else path.stat().st_mtime
-
-        dated = sorted(((trained_time(p), p) for p in trained), key=lambda item: (-item[0], str(item[1])))
-        recent = [option(p, f'{datetime.fromtimestamp(stamp).astimezone():%Y-%m-%d %H:%M:%S %Z} · {p.parent.parent.relative_to(PATH.model)}')
-                  for stamp, p in dated]
-        archived = archived_tensorboard_index(PATH.model_archive)
-        databases = sorted(saved_optuna_databases(PATH), key=lambda p: p.stat().st_mtime, reverse=True)
-        def optuna_label(path):
-            return str(path.relative_to(PATH.optuna) if path.is_relative_to(PATH.optuna)
-                       else path.relative_to(PATH.model))
-
-        from src.ops.artifact_exchange.core import Config, archived_batches, experiment_members, real_tree
-        config = Config.load()
-        synchronized = synced_sources(config.results, timestamps=True)
-
-        def latest(kind, local):
-            candidates = local + [(item['_timestamp'], option(item['path'], item['label']))
-                                  for item in synchronized[kind]]
-            selected, seen = [], set()
-            for _, item in sorted(candidates, key=lambda entry: (-entry[0], entry[1]['path'])):
-                canonical = str(Path(item['path']).resolve())
-                if canonical not in seen:
-                    selected.append(item)
-                    seen.add(canonical)
-                if len(selected) == 3:
-                    break
-            return selected
-
-        recent = latest('tensorboard', [(stamp, item) for (stamp, _), item in zip(dated, recent)])
-        recent_optuna = latest('optuna', [(p.stat().st_mtime, option(
-            p, f'{datetime.fromtimestamp(p.stat().st_mtime).astimezone():%Y-%m-%d %H:%M:%S %Z} · {optuna_label(p)}'))
-            for p in databases])
-        def synced(kind):
-            return {'zh': '同步研究实验', 'en': 'Synchronized research experiments', 'items': [option(item['path'], item['label']) for item in synchronized[kind]]}
-
-        def legacy_label(path, folder):
-            host = '来源未知'
-            try:
-                manifest = json.loads((path.parent / 'source.json').read_text())
-                if isinstance(manifest.get('host'), str) and manifest['host']:
-                    host = manifest['host']
-            except (ValueError, OSError, AttributeError):
-                pass
-            return host + ' · ' + str(path.relative_to(folder))
-
-        def downloaded(kind):
-            folder = config.results / 'custom/legacy/model_experiments' / kind
-            packages = sorted((p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() == '.zip'),
-                              key=lambda p: (-p.stat().st_mtime, str(p)))
-            received = []
-            for batch, manifest in archived_batches(config):
-                if manifest['schema_version'] == 1 and manifest['kind'] == kind:
-                    for name in experiment_members(manifest):
-                        path = real_tree(batch / name)
-                        if path.is_file():
-                            received.append(option(path, legacy_label(path, batch)))
-            return {'zh': '下载的实验压缩包', 'en': 'Downloaded experiment ZIPs',
-                    'items': [option(p, legacy_label(p, folder)) for p in packages] + received}
-        groups = {
-            'tensorboard': [
-                {'zh': '最近训练', 'en': 'Latest training', 'items': recent},
-                {'zh': '已训练模型', 'en': 'Trained models', 'items': [option(p, str(p.parent.parent.relative_to(PATH.model))) for p in sorted(trained)]},
-                {'zh': '归档模型', 'en': 'Archived models', 'items': [option(model_tensorboard(p), f'{module} / {name} / {p.name}')
-                    for module, names in archived.items() for name, paths in names.items() for p in paths]},
-                synced('tensorboard'),
-                downloaded('tensorboard'),
-            ],
-            'optuna': [
-                {'zh': '最近实验', 'en': 'Latest study', 'items': recent_optuna},
-                {'zh': '已保存实验', 'en': 'Saved studies', 'items': [option(p, optuna_label(p)) for p in databases]},
-                synced('optuna'),
-                downloaded('optuna'),
-            ],
-        }
-
-        for sections in groups.values():
-            seen = set()
-            for section in sections:
-                if section['en'] not in ('Synchronized research experiments', 'Downloaded experiment ZIPs'):
-                    continue
-                items = []
-                for item in section['items']:
-                    canonical = str(Path(item['path']).resolve())
-                    if canonical not in seen:
-                        items.append(item)
-                        seen.add(canonical)
-                section['items'] = items
-        return groups
 
 
 def main():
@@ -482,7 +294,7 @@ def main():
                     paired = RemoteAPI.paired_host()
                 self.reply({'hosts': hosts, 'local_server': local_server, 'remote_inspect_host': paired})
             elif path == '/api/gpu-history':
-                from src.ops.artifact_exchange.core import Config
+                from src.shared.artifact_config import Config
                 from src.ops.scheduling.gpu_accounting import gpu_history
                 from src.ops.scheduling.host_status import host_directory
 

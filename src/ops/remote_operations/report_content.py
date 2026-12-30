@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from stat import S_ISREG
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.shared.file_ops import real_tree
 from src.shared.model_provenance import metadata_path, read_properties
 from src.shared.model_report import resolve_report

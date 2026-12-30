@@ -67,7 +67,7 @@ class FactorSequenceRequestTests(unittest.TestCase):
                     return_value=[module],
                 ),
                 patch(
-                    "src.ops.scheduling.runtime.record_script_email"
+                    "src.ops.scheduling.run_store.record_script_email"
                 ) as receipt,
             ):
                 with self.assertRaisesRegex(RuntimeError, "test failure"):

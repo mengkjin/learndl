@@ -11,8 +11,8 @@ from src.ops import upgrade_requests as requests
 from src.ops.scheduling.config import runtime_dir
 
 from .services import ROOT, STATE, SERVICES
-from .checkout import clean_head
-from .desktop_upgrade import FETCH_INTERVAL, read_progress
+from src.ops.scheduling.checkout import clean_head
+from src.ops.scheduling.desktop_status import FETCH_INTERVAL, read_progress
 from .preferences import Preferences
 
 __all__ = ['preview', 'submit', 'installation_status', 'installation_preview', 'start_desktop_worker', 'desktop_upgrade_status', 'validate_desktop_upgrade_setting']
@@ -81,7 +81,7 @@ def installation_preview():
     result = _InstallationPreview(status=installation_status(directory), host=location['host'],
                                   preview=command + 'plan' + args + ' --diff', defer=command + 'defer' + args)
     try:
-        from src.ops.version_patch import code_lease
+        from src.ops.patch_admission import code_lease
         with code_lease(directory, shared=True):
             _, plan, _, _, _, changes = install_check.snapshot()
             result.update(changes=changes, differences=plan['differences'], impact=plan['impact'])

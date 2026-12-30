@@ -6,8 +6,8 @@ from src.api.cli.preview.reader import AutomaticReader
 from src.api.cli.preview.safe_eval import SafeObjEval
 from src.api.cli.base import DirectCall
 from src.proj import Logger
-from src.api.cli.ask import AskFor
-from src.api.cli.project_path import resolve_project_path
+from src.api.interaction.ask import AskFor
+from src.api.interaction.project_path import resolve_project_path
 
 __all__ = ['PreviewProjectFile']
 
@@ -58,7 +58,7 @@ class PreviewProjectFile(DirectCall):
 
     @classmethod
     def _interactive_object_loop(cls, obj: object) -> None:
-        from src.api.cli.prompts import prompt_expression
+        from src.api.interaction.prompts import prompt_expression
 
         while True:
             selection = prompt_expression('obj expression')

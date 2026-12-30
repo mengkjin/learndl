@@ -59,7 +59,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertFalse(archive.exists())
 
     def test_model_log_merge_survives_receipt_failure_and_replay(self):
-        from src.ops.artifact_exchange import core
+        from src.ops.artifact_exchange import receiver
         from src.ops.artifact_exchange.model_builds import archived_builds
 
         fragment = self.source / 'train.md'
@@ -67,14 +67,14 @@ class ExchangeTest(unittest.TestCase):
         spec = ArtifactSpec(fragment, category='model_training', experiment='nn@test', destination='run-log')
         archive = self.publish(spec, 'run-one')
         payload = archive.read_bytes()
-        real_atomic = core.atomic_json
+        real_atomic = receiver.atomic_json
 
         def crash(path, value):
             if path.parent.name == 'received':
                 raise OSError('simulated failure before receipt')
             return real_atomic(path, value)
 
-        with patch.object(core, 'atomic_json', side_effect=crash):
+        with patch.object(receiver, 'atomic_json', side_effect=crash):
             self.assertEqual(receive(self.rec)[0]['status'], 'failed')
         (target, _), = archived_builds(self.rec)
         log = target / 'logs/train.md'
@@ -134,7 +134,7 @@ class ExchangeTest(unittest.TestCase):
                                   model_html_title='Test', callback=SimpleNamespace(callbacks=[]))
         first, second = '1' * 32, '2' * 32
         with patch.object(PATH, 'lc_machine', self.root / 'machine'), \
-                patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
+                patch('src.shared.artifact_config.Config.load', return_value=self.pub), \
                 patch('src.proj.util.catcher.HtmlCatcher', Catcher), patch('src.proj.Save.async_wait_all'):
             trainer.training_run = SimpleNamespace(run_id=first)
             with model_run(trainer):
@@ -528,7 +528,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(receive(self.rec)[0]['status'], 'received')
 
     def test_cleanup_preserves_files_links_nested_content_and_arrivals(self):
-        from src.ops.artifact_exchange.core import _prune_empty_routes
+        from src.ops.artifact_exchange.receiver import _prune_empty_routes
         route = self.rec.inbox/'custom/experiment'
         route.mkdir(parents=True)
         (route/'.syncthing-incoming.tmp').write_bytes(b'pending transfer')
@@ -566,7 +566,7 @@ class ExchangeTest(unittest.TestCase):
             self.publish(ArtifactSpec(path, kind=kind), run=kind)
             result = receive(self.rec)[0]
             archive = next(Path(result['target']).rglob('*.zip'))
-            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.rec):
+            with patch('src.shared.artifact_config.Config.load', return_value=self.rec):
                 source = unpack_experiment(kind, archive, self.root/'imports')
             self.assertTrue(source.exists())
 
@@ -582,13 +582,13 @@ class ExchangeTest(unittest.TestCase):
 
     def test_crash_after_target_commit_before_receipt(self):
         archive = self.publish()
-        from src.ops.artifact_exchange import core
-        original = core.atomic_json
+        from src.ops.artifact_exchange import receiver
+        original = receiver.atomic_json
         def crash(path, value):
             if Path(path).parent.name == 'received':
                 raise OSError('simulated disk full')
             return original(path, value)
-        with patch.object(core, 'atomic_json', side_effect=crash):
+        with patch.object(receiver, 'atomic_json', side_effect=crash):
             self.assertEqual(receive(self.rec)[0]['status'], 'failed')
         self.assertTrue(archive.exists())
         self.assertEqual(receive(self.rec)[0]['status'], 'received')
@@ -663,7 +663,7 @@ class ExchangeTest(unittest.TestCase):
         (self.source/'stdout.log').write_text('research log')
         metadata = create_bundle(self.source, self.root/'bundles')
         legacy = bundle_attachments(metadata)
-        with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub):
+        with patch('src.shared.artifact_config.Config.load', return_value=self.pub):
             records = handoff_bundle(metadata, self.source, 'rl')
         self.assertTrue(all(r['status'] == 'published' for r in records))
         attachments = bundle_attachments(metadata)
@@ -679,7 +679,7 @@ class ExchangeTest(unittest.TestCase):
     def test_disabled_handoff_does_not_eagerly_validate_rl_parts(self):
         from src.res.experimental.rl.bundle import handoff_result
         self.pub.enabled = False
-        with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
+        with patch('src.shared.artifact_config.Config.load', return_value=self.pub), \
                 patch('src.res.experimental.rl.bundle._parts', side_effect=ValueError('broken attachment')) as parts:
             records = handoff_result(self.root / 'missing.parts.json', self.source, 'rl')
         self.assertTrue(all(record['status'] == 'skipped' for record in records))
@@ -703,7 +703,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_batch_all_roles_hosts_models_and_panel(self):
         from dataclasses import replace
-        from src.api.learndl_monitor.experiments import synced_sources
+        from src.api.learndl_monitor.experiment_sources import synced_sources
         events = self.root/'events'
         events.mkdir()
         (events/'events.out.tfevents.1').write_bytes(b'events')
@@ -742,7 +742,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(len(sources['optuna']), 2)
         for kind, items in sources.items():
             for item in items:
-                with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.rec):
+                with patch('src.shared.artifact_config.Config.load', return_value=self.rec):
                     imported = unpack_experiment(kind, Path(item['path']), self.root/'imports')
                 self.assertTrue(imported.exists())
         # A staging tree with the same manifest is not a completed batch.
@@ -779,7 +779,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertTrue((legacy/'old.pdf').exists())
 
     def test_destination_conflicts_custom_category_and_stable_host(self):
-        from src.ops.artifact_exchange.core import atomic_json
+        from src.shared.file_ops import atomic_json
         config_path = self.root/'pub.json'
         atomic_json(config_path, {'enabled': True, 'role': 'publisher', 'shared_root': str(self.pub.shared_root),
                                  'state': str(self.pub.state), 'results': str(self.pub.results)})
@@ -813,7 +813,7 @@ class ExchangeTest(unittest.TestCase):
         owner = SimpleNamespace(_artifact_results=[], _artifacts=[])
         token = CURRENT_TASK.set(cast(TaskOwner, owner))
         try:
-            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
+            with patch('src.shared.artifact_config.Config.load', return_value=self.pub), \
                     patch('src.proj.Save.async_wait_all') as wait:
                 with model_run(trainer):
                     self.assertFalse(list(self.pub.inbox.rglob('*.transfer.zip')))
@@ -827,7 +827,7 @@ class ExchangeTest(unittest.TestCase):
             finalize_task_artifacts(owner)
             received = receive(self.rec)[0]
             self.assertEqual((Path(received['target'])/'results/complete.binary').read_bytes(), b'all files')
-            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
+            with patch('src.shared.artifact_config.Config.load', return_value=self.pub), \
                     patch('src.proj.Save.async_wait_all', side_effect=OSError('pending saves')):
                 with self.assertRaisesRegex(RuntimeError, 'research failed'):
                     with model_run(trainer):
@@ -892,7 +892,7 @@ class ExchangeTest(unittest.TestCase):
         owner = SimpleNamespace(_artifacts=[], _artifact_results=[], logger=Mock())
         token = CURRENT_TASK.set(cast(TaskOwner, owner))
         try:
-            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub):
+            with patch('src.shared.artifact_config.Config.load', return_value=self.pub):
                 first = publish_safe('test', 'frozen', [ArtifactSpec(self.source)])
                 again = publish_safe('test', 'frozen', [ArtifactSpec(self.source)])
             self.assertIs(first[0], again[0])
@@ -919,7 +919,7 @@ class ExchangeTest(unittest.TestCase):
             self.pub.enabled = False
             try:
                 with patch.dict(os.environ, {'LEARNDL_AUTOFIX_ID': 'test' if autofix else ''}), \
-                        patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub) as load, \
+                        patch('src.shared.artifact_config.Config.load', return_value=self.pub) as load, \
                         patch('src.ops.artifact_exchange.core._snapshot') as snapshot:
                     rows = publish_safe('test', 'disabled', [ArtifactSpec(self.source)])
                     finalize_task_artifacts(owner)
@@ -1019,7 +1019,7 @@ class ExchangeTest(unittest.TestCase):
                     defer_mail(lambda: events.append('deferred_mail') or {'status': 'sent'})
                     with patch.object(autorun, 'Proj', fake_proj), patch.object(delivery, 'Proj', fake_proj), \
                             patch.object(autorun.Save, 'async_wait_all'), \
-                            patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub):
+                            patch('src.shared.artifact_config.Config.load', return_value=self.pub):
                         AutoRunTask._finish_task(cast(AutoRunTask, owner), None, None, None)
                     self.assertLess(events.index('log'), events.index('close'))
                     self.assertLess(events.index('close'), events.index('deferred_mail'))
@@ -1040,7 +1040,7 @@ class ExchangeTest(unittest.TestCase):
             result = dict(name='attempt', model='test-model', seed=1, status='passed')
             log = self.source/'attempt.log'
             log.write_text('training output')
-            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
+            with patch('src.shared.artifact_config.Config.load', return_value=self.pub), \
                     patch('src.proj.MACHINE', SimpleNamespace(emailable=True)), \
                     patch('src.proj.util.web.task_mail.TaskResultMail') as sender:
                 sender.return_value.return_value = True
@@ -1074,7 +1074,7 @@ class ExchangeTest(unittest.TestCase):
         owner = SimpleNamespace(_artifact_results=[], _artifacts=[], logger=Mock())
         token = CURRENT_TASK.set(cast(TaskOwner, owner))
         try:
-            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
+            with patch('src.shared.artifact_config.Config.load', return_value=self.pub), \
                     patch('src.proj.Proj', SimpleNamespace(email_attachments=files, exit_files=UniqueFileList('test_bundle_exit'))):
                 records = handoff_bundle(metadata, self.source, 'rl')
                 self.assertEqual(records[0]['status'], 'prepared')

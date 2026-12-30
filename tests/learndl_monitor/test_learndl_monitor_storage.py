@@ -55,12 +55,12 @@ class StorageServiceTest(unittest.TestCase):
             release = threading.Event()
             calls = []
 
-            def report_run(instance):
-                calls.append(instance.kwargs['email'])
-                instance.kwargs['progress']('Scanned 100 entries: sample')
+            def report_run(*, root, email, progress):
+                calls.append(email)
+                progress('Scanned 100 entries: sample')
                 entered.set()
                 self.assertTrue(release.wait(10))
-                return {'report': report, 'email_sent': instance.kwargs['email']}
+                return {'report': report, 'email_sent': email}
 
             # Reserve a port, then keep it bound through the server factory.
             reserved = ThreadingHTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler)
@@ -78,8 +78,8 @@ class StorageServiceTest(unittest.TestCase):
                 servers.append(server)
                 return server
 
-            with patch('src.api.cli.computer.ProjectStorageReport.run', report_run), \
-                    patch('src.ops.artifact_exchange.core.Config.load', return_value=SimpleNamespace(shared_root=root / 'share', source_host='laptop', enabled=False, role='receiver')), \
+            with patch('src.api.pkgs.storage.create_storage_report', report_run), \
+                    patch('src.shared.artifact_config.Config.load', return_value=SimpleNamespace(shared_root=root / 'share', source_host='laptop', enabled=False, role='receiver')), \
                     patch('src.ops.artifact_exchange.storage_insights.publish_daily_safe') as publisher, \
                     patch('src.proj.PATH', SimpleNamespace(production=root)), \
                     patch('src.proj.MACHINE.emailable', True), \

@@ -22,7 +22,7 @@ import yaml
 
 from src.ops.scheduling.worklists import version
 from src.ops.scheduling.worklist_state import WorklistState
-from src.ops.scheduling import idle_worklist as idle, recovery, runtime
+from src.ops.scheduling import idle_worklist as idle, recovery, run_notifications, run_store, runtime
 from src.ops.scheduling.config import load_config
 from src.ops.scheduling.installer import build_plan, validate_unit
 from src.proj import PATH
@@ -40,7 +40,7 @@ def require_candidate(store):
 class CalendarServiceExitTest(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.store = runtime.RunStore(Path(directory) / 'runs.sqlite')
+        self.store = run_store.RunStore(Path(directory) / 'runs.sqlite')
         self.run_id = 'calendar'
         self.unit = 'learndl-lane-daily_update.service'
         self.run_record = dict(id=self.run_id, calendar_service_unit=self.unit, boot_id='boot',
@@ -59,7 +59,7 @@ class CalendarServiceExitTest(unittest.TestCase):
         with patch.object(recovery.subprocess, 'run', return_value=self._show({})) as show:
             self.assertTrue(recovery.calendar_service_allows_skip(self.store, self.run_record, {}))
             self.assertEqual(show.call_args.args[0][-1], self.unit)
-        reopened = runtime.RunStore(self.store.path)
+        reopened = run_store.RunStore(self.store.path)
         observed = recovery.evidence(reopened, self.run_id)
         self.assertEqual(observed['calendar_service_exit']['InvocationID'], 'a' * 32)
         with patch.object(recovery.subprocess, 'run') as show:
@@ -82,7 +82,7 @@ class CalendarServiceExitTest(unittest.TestCase):
 
         with patch.object(recovery.subprocess, 'run', side_effect=next_invocation):
             self.assertTrue(recovery.calendar_service_allows_skip(self.store, self.run_record, {}))
-        reopened = runtime.RunStore(self.store.path)
+        reopened = run_store.RunStore(self.store.path)
         observed = recovery.evidence(reopened, self.run_id)
         with patch.object(recovery.subprocess, 'run') as show:
             self.assertTrue(recovery.calendar_service_allows_skip(reopened, self.run_record, observed))
@@ -149,9 +149,9 @@ class RecoveryTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.enterContext(patch.object(PATH, 'lc_machine', self.root))
-        self.enterContext(patch.object(runtime, 'runtime_dir', return_value=self.root))
+        self.enterContext(patch.object(run_store, 'runtime_dir', return_value=self.root))
         self.enterContext(patch.object(idle, 'runtime_dir', return_value=self.root))
-        self.enterContext(patch.object(idle.version_patch, 'admission_reason', return_value=None))
+        self.enterContext(patch.object(idle.patch_admission, 'admission_reason', return_value=None))
         self.enterContext(patch.object(idle, 'idle_reason', return_value=None))
         self.enterContext(patch.object(idle, 'settings', return_value={'enabled': True}))
         self.enterContext(patch.object(recovery, 'boot_id', return_value='boot'))
@@ -167,7 +167,7 @@ class RecoveryTest(unittest.TestCase):
         self.enterContext(patch.object(ScheduleConfig, 'find_path', return_value=self.schedule))
         self.folder = self.root / 'model'
         self.folder.mkdir()
-        self.store = runtime.RunStore()
+        self.store = run_store.RunStore()
         revisions = WorklistState.revisions('first')
         self.parent_run: dict[str, Any] = dict(id='parent', owner=idle.OWNER, task='first', phase='error',
                         revisions=revisions, version=version(revisions), returncode=-9,
@@ -197,7 +197,7 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(recovery.evidence(self.store, 'parent')['service_result'], 'signal')
         with patch.dict(os.environ, INVOCATION_ID='invocation', SERVICE_RESULT='oom-kill'):
             recovery.stop_post(self.store)
-        restarted = runtime.RunStore(self.store.path)
+        restarted = run_store.RunStore(self.store.path)
         self.assertEqual(recovery.exit_reason(restarted, self.parent_run), 'oom')
         self.assertEqual(recovery.evidence(restarted, 'parent')['service_result'], 'oom-kill')
         self.assertEqual(recovery.exit_reason(restarted, dict(self.parent_run, returncode=-15)), 'interrupted')
@@ -380,8 +380,8 @@ class RecoveryTest(unittest.TestCase):
         runtime.finish_idle_event(self.store, self.parent_run, 'abnormal exit')
         sender = Mock(return_value=True)
         with patch('src.ops.tasks.task.TaskDatabase'):
-            runtime.deliver_timeout_events(sender, self.store)
-            runtime.deliver_timeout_events(sender, self.store)
+            run_notifications.deliver_timeout_events(sender, self.store)
+            run_notifications.deliver_timeout_events(sender, self.store)
         sender.assert_called_once()
         self.assertIn('"exit_reason": "oom"', sender.call_args.args[1])
         self.assertIn('"retry_index": 1', sender.call_args.args[1])

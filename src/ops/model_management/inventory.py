@@ -10,7 +10,8 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from src.ops.artifact_exchange.core import Config, received_batches
+from src.shared.artifact_config import Config
+from src.ops.artifact_exchange.core import received_batches
 from src.ops.artifact_exchange.model_builds import archived_builds, load
 from src.shared.file_ops import real_tree
 from src.shared.model_provenance import metadata_path, model_id, read_properties

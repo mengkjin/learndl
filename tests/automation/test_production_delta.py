@@ -11,6 +11,9 @@ from unittest.mock import Mock, patch
 import zipfile
 
 from src.ops.artifact_exchange import core, production
+from src.ops.artifact_exchange.receiver import receive
+from src.shared.artifact_config import Config
+from src.shared.file_ops import file_sha256
 from src.ops.artifact_exchange.binary_delta import encode_delta, restore_delta
 
 __all__ = []
@@ -21,10 +24,10 @@ class AccountDeltaTest(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         shared = root / 'share'
         (shared / '.stfolder').mkdir(parents=True)
-        self.sender = core.Config(enabled=True, role='publisher', source_host='srv', shared_root=shared,
-                                  state=root / 'sender/state', results=root / 'sender/results')
-        self.receiver = core.Config(enabled=True, role='receiver', source_host='mac', shared_root=shared,
-                                    state=root / 'receiver/state', results=root / 'receiver/results')
+        self.sender = Config(enabled=True, role='publisher', source_host='srv', shared_root=shared,
+                             state=root / 'sender/state', results=root / 'sender/results')
+        self.receiver = Config(enabled=True, role='receiver', source_host='mac', shared_root=shared,
+                               state=root / 'receiver/state', results=root / 'receiver/results')
         self.name = 'data/Export/factor_model_account/gru/top.tar'
         self.source = self.sender.production / self.name
         self.target = self.receiver.production / self.name
@@ -42,7 +45,7 @@ class AccountDeltaTest(unittest.TestCase):
         return record
 
     def receive(self):
-        [result] = core.receive(self.receiver)
+        [result] = receive(self.receiver)
         self.assertEqual(result['status'], 'received', result)
         self.assertEqual(self.target.read_bytes(), self.source.read_bytes())
         self.assertEqual(self.stamp, self.target.stat().st_mtime_ns)
@@ -52,7 +55,7 @@ class AccountDeltaTest(unittest.TestCase):
         self.assertNotIn('delta_key', self.publish(self.data)['manifest'])
         unconfirmed = self.publish(self.data + b'next')
         self.assertNotIn('delta_key', unconfirmed['manifest'])
-        self.assertEqual([x['status'] for x in core.receive(self.receiver)], ['received', 'received'])
+        self.assertEqual([x['status'] for x in receive(self.receiver)], ['received', 'received'])
         record = self.publish(b'new header' + self.data[:-161] + b'end')
         archive = self.sender.inbox / record['route'] / record['filename']
         self.assertLess(archive.stat().st_size, len(self.data) // 3)
@@ -62,7 +65,7 @@ class AccountDeltaTest(unittest.TestCase):
         self.receive()
         ack = self.receiver.state / 'received' / (record['id'] + '.json')
         [item] = json.loads(ack.read_text())['files']
-        self.assertEqual(item['sha256'], core.digest(self.source))
+        self.assertEqual(item['sha256'], file_sha256(self.source))
         self.assertEqual(item['size'], self.source.stat().st_size)
         self.assertEqual(production.publish([self.source], self.sender, self.sender.production), [])
         rebuilt = self.publish(b'new header' + self.data, resumed=False)
@@ -75,13 +78,13 @@ class AccountDeltaTest(unittest.TestCase):
         record = self.publish(self.data + b'next')
         self.target.write_bytes(b'changed')
         os.utime(self.target, ns=(self.stamp - 1, self.stamp - 1))
-        [failed] = core.receive(self.receiver)
+        [failed] = receive(self.receiver)
         self.assertIn('requested full', failed['error'])
         self.assertEqual(self.target.read_bytes(), b'changed')
         self.assertFalse((self.receiver.state / 'received' / (record['id'] + '.json')).exists())
         self.source.write_bytes(b'later account')
         core.retry(self.sender, category='production')
-        [done] = core.receive(self.receiver)
+        [done] = receive(self.receiver)
         self.assertEqual(done['status'], 'received', done)
         self.assertEqual(self.target.read_bytes(), self.data + b'next')
         core.retry(self.sender, category='production')
@@ -100,7 +103,7 @@ class AccountDeltaTest(unittest.TestCase):
         with zipfile.ZipFile(archive, 'w') as z:
             for name, content in data.items():
                 z.writestr(name, content)
-        [failure] = core.receive(self.receiver)
+        [failure] = receive(self.receiver)
         self.assertIn('checksum mismatch', failure['error'])
         self.assertTrue(archive.is_file())
         self.assertEqual(self.target.read_bytes(), self.data)
@@ -112,7 +115,7 @@ class AccountDeltaTest(unittest.TestCase):
         self.publish(self.data + b'next')
         self.target.write_bytes(b'newer')
         os.utime(self.target, ns=(self.stamp + 1, self.stamp + 1))
-        [result] = core.receive(self.receiver)
+        [result] = receive(self.receiver)
         self.assertEqual(result['retained'], 1)
         self.assertEqual(self.target.read_bytes(), b'newer')
 
@@ -159,7 +162,7 @@ class AccountDeltaTest(unittest.TestCase):
             patch.object(fmp_builder.CALENDAR, 'updated', return_value=20250106),
         ):
             history.save(self.source, async_save=False)
-            core.receive(self.receiver)
+            receive(self.receiver)
             builder = fmp_builder.ModelPortfolioBuilder(path)
             builder.account_manager.accounts['top'] = history
             with (
@@ -172,9 +175,9 @@ class AccountDeltaTest(unittest.TestCase):
                 [archive] = self.sender.inbox.rglob('*.transfer.zip')
                 with zipfile.ZipFile(archive) as z:
                     self.assertIn('delta/production/' + self.name, z.namelist())
-                [receipt] = core.receive(self.receiver)
+                [receipt] = receive(self.receiver)
                 self.assertEqual(receipt['status'], 'received')
-                self.assertEqual(core.digest(self.target), core.digest(self.source))
+                self.assertEqual(file_sha256(self.target), file_sha256(self.source))
                 merged = PortfolioAccount.load(self.target)
                 self.assertEqual(len(merged.input), len(history.input))
                 self.assertEqual(merged.input.iloc[-1].pf, .055)
@@ -183,9 +186,9 @@ class AccountDeltaTest(unittest.TestCase):
                 [archive] = self.sender.inbox.rglob('*.transfer.zip')
                 with zipfile.ZipFile(archive) as z:
                     self.assertIn('payload/production/' + self.name, z.namelist())
-                [receipt] = core.receive(self.receiver)
+                [receipt] = receive(self.receiver)
                 self.assertEqual(receipt['status'], 'received')
-                self.assertEqual(core.digest(self.target), core.digest(self.source))
+                self.assertEqual(file_sha256(self.target), file_sha256(self.source))
 
     def test_same_batch_rebuild_and_append_remain_full(self):
         self.publish(self.data)
@@ -199,9 +202,9 @@ class AccountDeltaTest(unittest.TestCase):
         [archive] = self.sender.inbox.rglob('*.transfer.zip')
         with zipfile.ZipFile(archive) as z:
             self.assertIn('payload/production/' + self.name, z.namelist())
-        [result] = core.receive(self.receiver)
+        [result] = receive(self.receiver)
         self.assertEqual(result['status'], 'received')
-        self.assertEqual(core.digest(self.target), core.digest(self.source))
+        self.assertEqual(file_sha256(self.target), file_sha256(self.source))
 
     def test_stable_report_path_uses_delta_without_account_flag(self):
         self.name = 'results/trade/tracking/example/example_analytic_plot.pdf'
@@ -222,19 +225,19 @@ class AccountDeltaTest(unittest.TestCase):
             path.write_bytes(self.data + bytes([i]))
             os.utime(path, ns=(self.stamp, self.stamp))
         production.publish(paths, self.sender, self.sender.production)
-        core.receive(self.receiver)
+        receive(self.receiver)
         for i, path in enumerate(paths):
             path.write_bytes(self.data + b'changed' + bytes([i]))
         [out] = production.publish(paths, self.sender, self.sender.production, resumed=frozenset(names))
         for target in targets[:2]:
             target.unlink()
-        [failed] = core.receive(self.receiver)
+        [failed] = receive(self.receiver)
         self.assertEqual(failed['status'], 'failed')
         self.assertEqual(targets[2].read_bytes(), self.data + bytes([2]))
         core.retry(self.sender, category='production')
         folder = self.sender.shared_root / 'runtime/member_delta/srv' / out['id']
         restored = [p.name for p in folder.iterdir() if len(p.name) == 64]
-        self.assertCountEqual(restored, [core.digest(p) for p in paths[:2]])
-        [done] = core.receive(self.receiver)
+        self.assertCountEqual(restored, [file_sha256(p) for p in paths[:2]])
+        [done] = receive(self.receiver)
         self.assertEqual(done['status'], 'received')
-        self.assertEqual([core.digest(p) for p in paths], [core.digest(p) for p in targets])
+        self.assertEqual([file_sha256(p) for p in paths], [file_sha256(p) for p in targets])

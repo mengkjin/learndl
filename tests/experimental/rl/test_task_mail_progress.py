@@ -100,7 +100,7 @@ class TaskMailTest(unittest.TestCase):
             exit_files=['closed-task.html'], kwargs={'email_recipient': 'test@example.com'})
         with patch('src.ops.scheduling.runtime.termination_requested', return_value=False), \
              patch('src.ops.scheduling.recovery.script_result'), \
-             patch('src.ops.scheduling.runtime.record_script_email') as receipt, \
+             patch('src.ops.scheduling.run_store.record_script_email') as receipt, \
              patch.object(Email, 'send', return_value=True) as default:
             AutoRunTask.send_email(cast(AutoRunTask, task))
             default.assert_called_once()

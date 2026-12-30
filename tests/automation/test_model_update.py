@@ -156,7 +156,7 @@ class ModelUpdateTest(TestCase):
             self.assertEqual(read_properties(phase.path)['initial_training']['completed_by'], 'verified')
 
     def test_incomplete_date_blocks_fit_but_untrained_date_is_due(self):
-        from src.ops.scheduling.runtime import RunStore
+        from src.ops.scheduling.run_store import RunStore
         from src.proj import Load
 
         base = Path(self.enterContext(TemporaryDirectory())).resolve()
@@ -224,7 +224,7 @@ class ModelUpdateTest(TestCase):
             self.assertFalse(recovery.recovery_plan(Mock(), row, {})['retry'])
 
     def test_nonproduction_skips_blocked_build_and_admits_another(self):
-        from src.ops.scheduling.runtime import RunStore
+        from src.ops.scheduling.run_store import RunStore
 
         plans = [
             {'model': 'blocked', 'reason': 'retired', 'input_issues': [{'code': 'retired'}],
@@ -241,7 +241,7 @@ class ModelUpdateTest(TestCase):
 
     def test_rollback_hold_applies_to_rediscovered_builds_and_queued_requests(self):
         from src.ops.scheduling import recovery, training_maintenance
-        from src.ops.scheduling.runtime import RunStore
+        from src.ops.scheduling.run_store import RunStore
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -387,7 +387,7 @@ class ModelUpdateTest(TestCase):
         self.assertTrue(production['production'])
 
     def test_automatic_threshold_and_worker_mode(self):
-        from src.ops.scheduling.runtime import RunStore
+        from src.ops.scheduling.run_store import RunStore
 
         def plan(name: str, gap: int, reason='due'):
             return {'model': name, 'build': name, 'target': 20261204, 'missing_nodes': [],
@@ -409,7 +409,7 @@ class ModelUpdateTest(TestCase):
             self.assertEqual(result['training_priority'], 'non_production')
 
     def test_same_gap_retries_after_cooldown_with_a_limit_and_preserves_operator_stop(self):
-        from src.ops.scheduling.runtime import RunStore
+        from src.ops.scheduling.run_store import RunStore
         from src.ops.scheduling.recovery import record
 
         plan = {'model': 'six', 'build': 'build', 'target': 20261204, 'missing_nodes': [],

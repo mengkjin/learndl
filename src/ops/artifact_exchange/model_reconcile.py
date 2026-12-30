@@ -12,7 +12,10 @@ from src.proj import Logger, PATH
 from src.shared.file_ops import real_tree
 from src.shared.model_provenance import METADATA_PATHS, metadata_path, read_properties, validate_build
 from src.shared.model_report import REPORT_NAMES
-from .core import Config, atomic_json, digest, locked, publish_artifacts, safe_path, sandboxed
+from src.shared.artifact_config import Config, sandboxed
+from src.shared.file_ops import atomic_json, file_sha256 as digest
+from .core import locked, publish_artifacts
+from .manifest import safe_path
 from .model_builds import ARCHIVE_RECONCILE_TASK, archived_builds
 
 __all__ = ['inventory', 'publish', 'verify', 'run', 'main', 'TASK', 'REVISION']

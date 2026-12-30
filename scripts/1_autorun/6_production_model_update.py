@@ -15,7 +15,8 @@ def main():
     import psutil
 
     from src.api.pkgs.data import DataAPI
-    from src.ops.scheduling.runtime import RunStore, members
+    from src.ops.scheduling.process_scope import members
+    from src.ops.scheduling.run_store import RunStore
     from src.res.model.training.trainer import ModelTrainer
 
     if not (MACHINE.updatable and MACHINE.cuda_server):

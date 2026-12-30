@@ -11,12 +11,12 @@ from src.proj.env.path import PATH
 from src.proj.log import Logger
 from src.shared.project_root import execute_in_checkout
 from src.ops.terminal.util.pausing import DoneActionType
-from src.api.cli.session import (
+from src.api.cli.session import build_exec_argv
+from src.api.interaction.session import (
     ProcessQuit,
     ProcessReload,
     ProcessSpawn,
     ProcessSpawnDown,
-    build_exec_argv,
 )
 
 __all__ = ['DirectCall', 'ProcessReload', 'ProcessSpawn', 'ProcessSpawnDown', 'ProcessQuit']
@@ -47,7 +47,7 @@ class DirectCall(ABC):
     def on_before_reload(self , reason : str) -> None:
         """Hook for cleanup before exec-restart; override in subclasses when needed."""
     def __call__(self):
-        from src.api.cli.magic import set_magic_spawn_handler
+        from src.api.interaction.magic import set_magic_spawn_handler
         set_magic_spawn_handler(lambda vertical: self._spawn_in_pane('manual /spawn', vertical=vertical))
         try:
             try:

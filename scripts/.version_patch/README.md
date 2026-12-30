@@ -6,7 +6,10 @@ The existing Autofix queue is for individual operational repair requests.
 
 Use `src.ops.patch_ledger` for read-only discovery and status queries.
 `src.ops.tasks.patch_progress` publishes `version-patch.json` during maintenance.
-Keep admission, leases, execution and ledger writes in `src.ops.version_patch`.
+Use `src.ops.patch_admission` for admission checks and shared or exclusive code leases.
+Keep execution and ledger updates in `src.ops.version_patch`. Existing patch imports remain valid.
+The 0.8.20 recovery entry imports `training_blocker` through `git_update`.
+New callers import it from `src.ops.scheduling.maintenance_activity`.
 The monitor reads progress without starting the patch runner.
 
 Every release starting with v0.7.11 requires an entry in the root

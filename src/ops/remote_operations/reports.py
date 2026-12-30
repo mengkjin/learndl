@@ -14,7 +14,8 @@ from typing import Literal
 
 import portalocker
 
-from src.ops.artifact_exchange.core import ArtifactSpec, Config, archive_target, sandboxed
+from src.ops.artifact_exchange.core import ArtifactSpec, archive_target
+from src.shared.artifact_config import Config, sandboxed
 from src.ops.artifact_exchange.research import publish_safe
 from src.ops.console import logger
 from src.shared.file_ops import atomic_bytes, real_tree

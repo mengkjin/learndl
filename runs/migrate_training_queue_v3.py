@@ -42,11 +42,14 @@ training_scheduler = _module('scheduling.training_scheduler')
 Store = _module('scheduling.autofix_store').Store
 state_dir = _module('scheduling.autofix_store').state_dir
 runtime_dir = _module('scheduling.config').runtime_dir
-training_blocker = _module('scheduling.git_update').training_blocker
+_ACTIVITY = ('scheduling.maintenance_activity' if (ROOT / 'src/ops/scheduling/maintenance_activity.py').is_file()
+             else 'scheduling.git_update')
+training_blocker = _module(_ACTIVITY).training_blocker
 queue_lock = _module('scheduling.idle_worklist').queue_lock
 permit = _module('scheduling.maintenance_gate').permit
 evidence = _module('scheduling.recovery').evidence
-RunStore = _module('scheduling.runtime').RunStore
+_RUN_STORE = 'scheduling.run_store' if (ROOT / 'src/ops/scheduling/run_store.py').is_file() else 'scheduling.runtime'
+RunStore = _module(_RUN_STORE).RunStore
 code_lease = _module('version_patch').code_lease
 ledger_path = _module('version_patch').ledger_path
 

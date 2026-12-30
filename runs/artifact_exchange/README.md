@@ -181,7 +181,8 @@ Mac：
 ```bash
 .venv/bin/python - <<'PYCONFIG'
 import json
-from src.ops.artifact_exchange.core import DEFAULT_CONFIG, atomic_json
+from src.shared.artifact_config import DEFAULT_CONFIG
+from src.shared.file_ops import atomic_json
 values = json.loads(DEFAULT_CONFIG.read_text())
 assert values['role'] == 'publisher', '请先核对服务器角色'
 values.setdefault('source_host', 'server')

@@ -38,7 +38,7 @@ from unittest.mock import patch
 from src.api.learndl_monitor import experiments, library_server, model_update_warnings
 from src.api.pkgs.dashboard import archived_tensorboard_index
 from src.ops.scheduling import model_dependency_state as state
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)

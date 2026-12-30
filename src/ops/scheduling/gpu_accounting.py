@@ -23,7 +23,7 @@ from src.shared.file_ops import real_tree
 from src.shared.resource.gpu_ledger import DAY, HOUR, Observation, Ledger, day_start, decode_window, Window
 from src.shared.resource.host import ResourceSnapshot
 
-from .runtime import boot_id, in_run_scope
+from .process_scope import boot_id, in_run_scope
 
 __all__ = ['collect_gpu_time', 'gpu_history', 'export_gpu_history', 'restore_gpu_history', 'record_training_phase']
 

@@ -10,8 +10,10 @@ from uuid import uuid4
 from src.shared.model_report import REPORT_NAMES
 
 from .archive_paths import update_state
-from .core import _copy, atomic_json, digest, fsync_dir, real_tree, safe_path
-from src.shared.model_provenance import LOG_PHASES, METADATA_PATHS, PROPERTY_FILE, validate_build
+from .share import copy_frozen as _copy
+from src.shared.file_ops import atomic_json, file_sha256 as digest, fsync_dir, real_tree
+from .manifest import safe_path
+from src.shared.model_provenance import LOG_PHASES, METADATA_PATHS, validate_build
 from .model_metadata import INVENTORY, canonical_member, received_capture_path
 
 __all__ = [
@@ -20,6 +22,10 @@ __all__ = [
     'METRICS_BACKFILL_TASK',
     'ARCHIVE_RECONCILE_TASK',
     'PENDING',
+    'BACKFILL_TASKS',
+    'aggregate',
+    'locate_build',
+    'replace_file',
     'LEGACY_LOG_MEMBERS',
     'load',
     'legacy_target',
@@ -28,7 +34,7 @@ __all__ = [
     'merge_legacy_log',
     'apply_update',
     'archived_builds',
-    'validate_model_members', 'deletion_record',
+    'deletion_record',
 ]
 
 INDEX = 'build.json'
@@ -407,21 +413,6 @@ def archived_builds(config, *, pending=False):
             yield path.parent, index
         except (OSError, ValueError, TypeError, KeyError):
             continue
-
-
-def validate_model_members(manifest):
-    for file in manifest['files']:
-        relative = safe_path(file['path'])
-        legacy_capture = relative.parent.as_posix() == 'run_logs/html' and relative.suffix == '.html'
-        if not legacy_capture and (len(relative.parts) < 2 or relative.parts[0] not in (
-                'configs', 'metadata', 'logs', 'results', 'html')):
-            raise ValueError('Unsupported model build member')
-        if relative.parts[0] == 'metadata' and (len(relative.parts) != 2 or relative.name not in METADATA_PATHS):
-            raise ValueError('Unsupported model metadata')
-        if any(part.startswith('.') for part in relative.parts):
-            raise ValueError('Hidden model build member')
-    if manifest.get('adopt_legacy') and not any(i['path'] in (PROPERTY_FILE, 'metadata/property.jsonl') for i in manifest['files']):
-        raise ValueError('Historical adoption requires model properties')
 
 
 def deletion_record(config, host: str, fingerprint: str) -> Path:

@@ -310,8 +310,8 @@ class StorageReportTest(unittest.TestCase):
         from types import SimpleNamespace
         with patch.object(computer, 'PATH', SimpleNamespace(production=self.root)), \
              patch('sys.stdin.isatty', return_value=True), patch('sys.stdout.isatty', return_value=True), \
-             patch('src.api.cli.prompts.prompt_text') as path_prompt, \
-             patch('src.api.cli.prompts.prompt_confirm', return_value=False) as confirm:
+             patch('src.api.interaction.prompts.prompt_text') as path_prompt, \
+             patch('src.api.interaction.prompts.prompt_confirm', return_value=False) as confirm:
             result = ProjectStorageReport.go(email=False)
             assert result is not None
         confirm.assert_called_once()
@@ -518,14 +518,14 @@ class StorageReportTest(unittest.TestCase):
         with patch('sys.stdin.isatty', return_value=True), patch('sys.stdout.isatty', return_value=True), \
              patch('src.proj.util.filesys.storage_report.generate_report', side_effect=record_scan), \
              patch.object(Email, 'send', side_effect=lambda *a, **kw: events.append('email') or False), \
-             patch('src.api.cli.prompts.prompt_confirm', side_effect=lambda *a, **kw: events.append('prompt') or True), \
+             patch('src.api.interaction.prompts.prompt_confirm', side_effect=lambda *a, **kw: events.append('prompt') or True), \
              patch.object(ProjectStorageReport, '_open_local_report', side_effect=lambda p: events.append('open')):
             result = ProjectStorageReport.go(root=self.root)
             assert result is not None
         self.assertEqual(events, ['prompt', 'scan', 'email', 'open'])
         self.assertTrue(result['report'].is_file())
-        with patch('src.api.cli.prompts.prompt_confirm') as confirm, \
-             patch('src.api.cli.prompts.prompt_text') as prompt, \
+        with patch('src.api.interaction.prompts.prompt_confirm') as confirm, \
+             patch('src.api.interaction.prompts.prompt_text') as prompt, \
              patch.object(ProjectStorageReport, '_open_local_report') as opened:
             ProjectStorageReport.go(root=self.root, email=False)
         confirm.assert_not_called()
@@ -547,7 +547,7 @@ class StorageReportTest(unittest.TestCase):
 
     def test_cancel_initial_prompt_does_not_scan(self):
         with patch('sys.stdin.isatty', return_value=True), patch('sys.stdout.isatty', return_value=True), \
-             patch('src.api.cli.prompts.prompt_confirm', return_value=None), \
+             patch('src.api.interaction.prompts.prompt_confirm', return_value=None), \
              patch('src.proj.util.filesys.storage_report.generate_report') as generate:
             self.assertIsNone(ProjectStorageReport.go(root=self.root, email=False))
         generate.assert_not_called()

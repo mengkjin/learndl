@@ -19,7 +19,9 @@ import psutil
 import signal
 import time
 from .config import runtime_dir
-from .runtime import RunStore, members, pin_crash_logs, signal_members
+from .process_scope import members, signal_members
+from .run_store import RunStore
+from .runtime import pin_crash_logs
 from .force_install import IDENTITY
 
 if TYPE_CHECKING:
@@ -111,7 +113,7 @@ def stop_recorded_task(
     db: TaskDatabase, task_id: str, pid: int, process_created: float, *, origin: str = 'Learndl Monitor',
 ) -> str:
     """Stop an ordinary task and register its operator event before sending a signal."""
-    from .runtime import OPERATOR_STOP_EVENT, OPERATOR_TASK_PREFIX
+    from .run_store import OPERATOR_STOP_EVENT, OPERATOR_TASK_PREFIX
 
     if pid <= 0 or pid == os.getpid():
         raise TaskStopRejected('Invalid target process.')

@@ -15,7 +15,8 @@ import sys
 import time
 
 from src.ops.scheduling import idle_worklist, training_maintenance as maintenance, training_resume
-from src.ops.scheduling.runtime import RunStore, idle_exit_needs_email
+from src.ops.scheduling.run_store import RunStore
+from src.ops.scheduling.runtime import idle_exit_needs_email
 from src.proj.util.script.fit_lock import FitLock, FitLockNN
 
 
@@ -77,7 +78,7 @@ class TrainingMaintenanceTest(TestCase):
             'boot_id': 'boot', 'expires_at': time.time() + 60,
             'admission_plan': {'impact': {'mode': 'exclusive'}},
         }
-        with patch('src.ops.scheduling.runtime.boot_id', return_value='boot'):
+        with patch('src.ops.scheduling.process_scope.boot_id', return_value='boot'):
             self.assertIsNone(maintenance.maintenance_request('research'))
             request = maintenance.maintenance_request('manual')
             assert request is not None
@@ -520,7 +521,7 @@ with guard:
         maintenance.publish_request('git', 'new-head')
         with (patch.object(idle_worklist, 'runtime_dir', return_value=self.root),
               patch.object(idle_worklist, 'RunStore', return_value=self.store),
-              patch.object(idle_worklist.version_patch, 'business_lease', return_value=nullcontext()),
+              patch.object(idle_worklist.patch_admission, 'business_lease', return_value=nullcontext()),
               patch('src.proj.util.script.script_lock.ScriptLock', return_value=nullcontext()),
               patch.object(maintenance, 'available', return_value=True),
               patch.object(idle_worklist, '_launch') as launch):

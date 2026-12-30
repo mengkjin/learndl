@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from src.api.cli.ask import AskFlag, AskFor, LoopFlag
+from src.api.interaction.ask import AskFlag, AskFor, LoopFlag
 from src.api.cli.launcher import DirectCallHub
 from src.api.cli.script import RunPipelineScript
 from src.api.cli import script_params
@@ -115,8 +115,8 @@ class ParameterFormTest(unittest.TestCase):
             self.assertEqual(pick.call_args.args[0], [0, 1, 2])
         self.assertIsNotNone(script_params._invalid_value(schema, stage, None))
         with (patch.object(AskFor, 'check_interactive', return_value=True),
-              patch('src.api.cli.ask.questionary.password') as password,
-              patch('src.api.cli.ask.prompt_text') as plain):
+              patch('src.api.interaction.ask.questionary.password') as password,
+              patch('src.api.interaction.ask.prompt_text') as plain):
             password.return_value.ask.return_value = 'private'
             self.assertEqual(script_params._prompt_value(schema, key, None).result, 'private')
             plain.assert_not_called()
@@ -194,7 +194,7 @@ class PipelineSessionTest(unittest.TestCase):
                 iter([LoopFlag() for _ in range(3)]), iter([LoopFlag()]),
             ]),
             patch.object(AskFor, 'Options', side_effect=[chose(key) for key in ('a', 'b', 'a', 'a')]),
-            patch.object(AskFor, 'ScriptKwargs', side_effect=forms) as collect,
+            patch('src.api.cli.script_params.prompt_script_kwargs', side_effect=forms) as collect,
             patch.object(AskFor, 'Retry', return_value=AskFlag('valid')),
         ):
             RunPipelineScript().run()

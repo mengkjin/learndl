@@ -293,7 +293,7 @@ class ModelAPI:
         Reconstruct historical(since 2007 , use for models starting at 2017) train data
 
         Args:
-          confirm: Pass-through confirmation flag to ``PreProcessorTask.update`` , if zero, will prompt for confirmation.
+          confirm: Request explicit approval before rebuilding when enabled.
 
         [API Interaction]:
           expose: true
@@ -308,7 +308,7 @@ class ModelAPI:
         from src.api.pkgs.preprocess import PreProcessorTask
 
         if confirm:
-            from src.api.cli.ask import AskFor
+            from src.api.interaction.ask import AskFor
 
             if not AskFor.Confirmation(title='Are you sure to update the preprocessed data?').valid:
                 return
@@ -449,7 +449,7 @@ class ModelAPI:
         from src.proj import Proj
 
         assert schedule_name is not None , 'schedule_name is required'
-        from src.api.cli.resume import select_resume_directory
+        from src.api.interaction.resume import select_resume_directory
 
         kwargs.setdefault('resume_selector', select_resume_directory)
         with Proj.vb.temporary_vb('max' if short_test else None):

@@ -11,7 +11,7 @@ import time
 from unittest import TestCase
 from unittest.mock import patch
 
-from src.ops.scheduling import idle_worklist, runtime, training_maintenance, training_resume, training_scheduler as scheduler
+from src.ops.scheduling import idle_worklist, run_store, training_maintenance, training_resume, training_scheduler as scheduler
 from src.shared.file_ops import atomic_json
 
 
@@ -19,12 +19,12 @@ CLIENT = """
 import sys
 import time
 from pathlib import Path
-from src.ops.scheduling import runtime, training_scheduler as scheduler
+from src.ops.scheduling import run_store, training_scheduler as scheduler
 
 root, name, kind, resource = sys.argv[1:]
 root = Path(root)
 scheduler.runtime_dir = lambda: root
-runtime.runtime_dir = lambda: root
+run_store.runtime_dir = lambda: root
 scheduler.available = lambda: True
 scheduler._fits_occupied = lambda: False
 
@@ -46,7 +46,7 @@ class SchedulerTest(TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(scheduler, 'available', return_value=True))
         self.enterContext(patch.object(scheduler, '_fits_occupied', return_value=False))
-        for module in (scheduler, runtime, training_maintenance, idle_worklist):
+        for module in (scheduler, run_store, training_maintenance, idle_worklist):
             self.enterContext(patch.object(module, 'runtime_dir', return_value=self.root))
 
     @contextmanager
@@ -176,7 +176,7 @@ class SchedulerTest(TestCase):
                   'email': False, 'schedule_name': None, 'training_priority': 'promotion',
                   'training_requested_at': 10, 'promotion_request': request}
         atomic_json(self.root / 'maintenance-resumes' / f'{ticket["id"]}.json', ticket)
-        store = runtime.RunStore()
+        store = run_store.RunStore()
         store.put({'id': 'parent', 'owner': 'idle_worklist', 'phase': 'deferred', 'returncode': 75})
 
         self.assertEqual(scheduler.status('legacy')['mode'], 'legacy')

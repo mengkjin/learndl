@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.ops.artifact_exchange.core import Config
+from src.shared.artifact_config import Config
 from src.ops.remote_operations.protocol import Pairing, new_request
 from src.ops.remote_operations.service import accept, receipt_database
 from src.ops.remote_operations.training_policy import resolve_plan, validate_marker
@@ -62,7 +62,7 @@ class RemoteTrainingTest(unittest.TestCase):
         return request, signed, accept(self.config, signed)
 
     def test_settled_operator_stop_releases_request(self):
-        from src.ops.scheduling import config, worklists, operator_stop, runtime
+        from src.ops.scheduling import config, worklists, operator_stop, run_store
 
         request, _, reply = self.submit()
         self.assertEqual(_payload(reply)["state"], "succeeded")
@@ -70,7 +70,7 @@ class RemoteTrainingTest(unittest.TestCase):
         rev = state.revisions(_REFERENCE, worklist=self.worklist)
         state.save(status="running", revisions=rev)
         root = self.config.state / "scheduling"
-        store = runtime.RunStore(root / "runs.sqlite")
+        store = run_store.RunStore(root / "runs.sqlite")
         run_id = "e" * 32
         store.put(
             dict(
@@ -88,7 +88,7 @@ class RemoteTrainingTest(unittest.TestCase):
         label = "managed:scheduler:" + run_id
         with (
             patch.object(operator_stop, "runtime_dir", return_value=root),
-            patch.object(runtime, "runtime_dir", return_value=root),
+            patch.object(run_store, "runtime_dir", return_value=root),
             patch.object(config, "runtime_dir", return_value=root),
             patch.object(operator_stop, "members", return_value=[object()]),
             patch.object(operator_stop, "signal_members"),
