@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import lru_cache
 from hashlib import file_digest, sha256
@@ -18,7 +19,7 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
-from time import time
+from time import monotonic, time
 from typing import TypedDict
 
 import pandas as pd
@@ -309,6 +310,11 @@ class _IsolatedCheckpoint(Checkpoint):
             self.gate.acquire()
             self.acquired = True
             self.lease_generation += 1
+        if any(key in position and position[key] != self.position.get(key) for key in ('task', 'stage')):
+            self.work_progress = None
+            self.position.pop('factor_replay', None)
+            self.position.pop('factor_replay_activity', None)
+            self.last_replay_report = float('-inf')
         self.checkpoints += 1
         self.position.update(position)
         if time() - self.last_report >= 2 or 'stage' in position:
@@ -316,84 +322,182 @@ class _IsolatedCheckpoint(Checkpoint):
 
     def _publish(self, status, reached_at, *, reason=None, force=False):
         self.last_report = reached_at
+        self._write_progress(status, reason)
+
+    def _write_progress(self, status: str, reason: str | None) -> None:
         atomic_bytes(self.root / 'progress.json', json.dumps(dict(
-            self.position, status=status, touched_at=reached_at, reason=reason,
+            self.position, status=status, touched_at=self.last_report, reason=reason,
             checkpoints=self.checkpoints, work_progress=self.work_progress,
         )).encode())
 
     def parallel_observation(self, workers, events, *, force=False):
+        now = monotonic()
+        if not force and now - self.last_replay_report < 2:
+            return
+        self.last_replay_report = now
         self.position['factor_replay_activity'] = {'workers': workers, 'events': events}
+        # A worker may be busy for minutes between safe barriers.
+        self._write_progress('running', None)
 
     def parallel_drain_requested(self) -> bool:
         return (self.root / 'stop').exists() or (self.root / 'yield').exists()
 
 
-def verify_disclosure_boundaries(view: FinancialPIT, *, records: list[dict] | None = None) -> list[dict]:
-    """Check each reviewed row against the as-of timeline before replay writes."""
-    receipts = []
-    if records is None:
-        records = view.versions.records.to_dict('records')
-    for entry in records:
-        table, period, issuer = str(entry['table']), int(entry['end_date']), int(entry['secid'])
-        vendor, effective = int(entry['vendor_date']), int(entry['available_date'])
-        if progress := _VALIDATION_PROGRESS.get():
-            progress(f'{table}/{issuer}/{period}/{vendor}')
-        day = int(entry['eligible_from'])
-        key = (issuer, period, vendor, effective)
-        chosen, _ = view.statement(table, period, day)
-        if key not in chosen.attrs.get('applied_versions', ()):
-            raise ReplayDifference(f'Vendor evidence changed for {table}/{key}')
-        pair = view.supplements.issuer_transition(issuer, period) if view.supplements else None
+@dataclass
+class _BoundaryDay:
+    selected: list[int] = field(default_factory=list)
+    quarantined: list[int] = field(default_factory=list)
 
-        def observed_snapshot(at: int) -> pd.DataFrame:
-            rows, _ = view.statement(table, period, at)
-            code = pair[int(at >= pair[2])] if pair else issuer
-            return rows.loc[rows.index.isin([(code, period)])]
 
-        def reviewed_mask(rows: pd.DataFrame) -> pd.Series:
-            return (rows.get('_review_vendor_date', pd.Series(pd.NA, index=rows.index)).eq(vendor)
-                    & rows.get('_review_available', pd.Series(pd.NA, index=rows.index)).eq(effective))
+def _previous_day(day: int) -> int:
+    return int((date.fromisoformat(str(day)) - timedelta(days=1)).strftime('%Y%m%d'))
 
-        current = observed_snapshot(day)
-        if entry['operation'] not in ('exclude', 'withdraw') and not current.empty:
-            if reviewed_mask(current).any():
-                for field in str(entry['fields']).split('|'):
-                    if not current[field].eq(entry[field]).all():
-                        raise ReplayDifference(f'Reviewed field differs for {table}/{field}/{key}')
-            elif not current['_vendor_day'].gt(
-                    vendor if entry['operation'] in ('select', 'combine') else entry['published_date']).all():
-                raise ReplayDifference(f'Reviewed row is not selected for {table}/{key}')
-        elif current.empty and entry['operation'] not in ('exclude', 'withdraw'):
-            raise ReplayDifference(f'Missing reviewed row for {table}/{key}')
-        if entry['operation'] == 'withdraw' and (current.empty or not current['_whole_blocked'].eq(True).all()):
-            raise ReplayDifference(f'Reviewed withdrawal is not blocked for {table}/{key}')
-        previous = int((date.fromisoformat(str(day)) - timedelta(days=1)).strftime('%Y%m%d'))
-        before = observed_snapshot(previous)
-        if not before.empty and reviewed_mask(before).any():
+
+def _review_key(entry: dict) -> tuple[int, int, int, int]:
+    return int(entry['secid']), int(entry['end_date']), int(entry['vendor_date']), int(entry['available_date'])
+
+
+def _check_quarantine(entry: dict, visible: pd.DataFrame, boundary: int) -> None:
+    key = _review_key(entry)
+    issuer, _, vendor, _ = key
+    wrong = (visible['_version_issuer'].eq(issuer) & visible['_vendor_day'].eq(vendor)
+             & visible['_vendor_digest'].notna())
+    if entry['operation'] == 'exclude':
+        wrong &= visible['_vendor_digest'].isin(str(entry['candidates']).split('|'))
+    if entry['operation'] == 'move':
+        wrong &= visible['_vendor_digest'].eq(entry['selected']).fillna(False)
+    if wrong.any():
+        raise ReplayDifference(f"Quarantined source row is visible for {entry['table']}/{key}/{boundary}")
+
+
+def _check_selection(view: FinancialPIT, entry: dict, rows: pd.DataFrame, at: int) -> dict | None:
+    key = _review_key(entry)
+    issuer, period, vendor, effective = key
+    table, day = str(entry['table']), int(entry['eligible_from'])
+    applied = key in rows.attrs.get('applied_versions', ())
+    if at > day:
+        if applied:
+            raise ReplayDifference(f'Reviewed row outlived its eligibility at {table}/{key}/{at}')
+        return None
+    if at == day and not applied:
+        raise ReplayDifference(f'Vendor evidence changed for {table}/{key}')
+    pair = view.supplements.issuer_transition(issuer, period) if view.supplements else None
+    code = pair[int(at >= pair[2])] if pair else issuer
+    current = rows.loc[rows.index.isin([(code, period)])]
+    reviewed = (current.get('_review_vendor_date', pd.Series(pd.NA, index=current.index)).eq(vendor)
+                & current.get('_review_available', pd.Series(pd.NA, index=current.index)).eq(effective))
+    if at < day:
+        if not current.empty and reviewed.any():
             raise ReplayDifference(f'Reviewed row is visible too early for {table}/{key}')
-        until = entry.get('eligible_until')
-        end = int(until) if pd.notna(until) else day
-        if entry['operation'] in ('replace', 'exclude') or (entry['operation'] == 'move' and effective > vendor):
-            bounds = {vendor, day, end} | {d for d in view.dates(table, period) if vendor <= d <= end}
-            for boundary in sorted(bounds):
-                visible = view.observations(table, period, boundary)
-                wrong = (visible['_version_issuer'].eq(issuer) & visible['_vendor_day'].eq(vendor)
-                         & visible['_vendor_digest'].notna())
-                if entry['operation'] == 'exclude':
-                    wrong &= visible['_vendor_digest'].isin(str(entry['candidates']).split('|'))
-                if entry['operation'] == 'move':
-                    wrong &= visible['_vendor_digest'].eq(entry['selected']).fillna(False)
-                if wrong.any():
-                    raise ReplayDifference(f'Quarantined source row is visible for {table}/{key}/{boundary}')
-        receipt = dict(table=table, key=key, eligible_from=day, before=previous,
-                       selected_day=int(current.available_date.iloc[0]) if not current.empty else None)
-        if pd.notna(until):
-            expired, _ = view.statement(table, period, end)
-            if key in expired.attrs.get('applied_versions', ()):
-                raise ReplayDifference(f'Reviewed row outlived its eligibility at {table}/{key}/{end}')
-            receipt['eligible_until'] = end
-        receipts.append(receipt)
-    return receipts
+        return None
+    operation = entry['operation']
+    if operation not in ('exclude', 'withdraw'):
+        if current.empty:
+            raise ReplayDifference(f'Missing reviewed row for {table}/{key}')
+        if reviewed.any():
+            for name in str(entry['fields']).split('|'):
+                if not current[name].eq(entry[name]).all():
+                    raise ReplayDifference(f'Reviewed field differs for {table}/{name}/{key}')
+        elif not current['_vendor_day'].gt(
+                vendor if operation in ('select', 'combine') else entry['published_date']).all():
+            raise ReplayDifference(f'Reviewed row is not selected for {table}/{key}')
+    if operation == 'withdraw' and (current.empty or not current['_whole_blocked'].eq(True).all()):
+        raise ReplayDifference(f'Reviewed withdrawal is not blocked for {table}/{key}')
+    receipt = dict(table=table, key=key, eligible_from=day, before=_previous_day(day),
+                   selected_day=int(current.available_date.iloc[0]) if not current.empty else None)
+    if pd.notna(entry.get('eligible_until')):
+        receipt['eligible_until'] = int(entry['eligible_until'])
+    return receipt
+
+
+def verify_disclosure_boundaries(view: FinancialPIT, *, records: list[dict] | None = None,
+                                 on_error: Callable[[dict, Exception], None] | None = None,
+                                 progress: Callable[[str], None] | None = None) -> list[dict]:
+    """Share live observations for each partition/date and emit receipts in review order."""
+    entries = records if records is not None else view.versions.records.to_dict('records')
+    partitions: dict[tuple[str, int], list[int]] = defaultdict(list)
+    for i, entry in enumerate(entries):
+        partitions[str(entry['table']), int(entry['end_date'])].append(i)
+    receipts: dict[int, dict] = {}
+    errors: dict[int, tuple[int, Exception]] = {}
+
+    def failed(index: int, rank: int, exc: Exception) -> None:
+        if isinstance(exc, MaintenanceYield):
+            raise exc
+        # Preserve the first failing check per record: effective, preceding, quarantine, expiry.
+        if index not in errors or rank < errors[index][0]:
+            errors[index] = rank, exc.with_traceback(None)
+
+    def selection_rank(index: int, at: int) -> int:
+        day = int(entries[index]['eligible_from'])
+        return 0 if at == day else 1 if at < day else 3
+
+    tick = progress or _VALIDATION_PROGRESS.get()
+    for (table, period), indices in partitions.items():
+        plan: dict[int, _BoundaryDay] = defaultdict(_BoundaryDay)
+        dates: set[int] | None = None
+        for i in indices:
+            entry = entries[i]
+            try:
+                _, _, vendor, effective = _review_key(entry)
+                day = int(entry['eligible_from'])
+                plan[day].selected.append(i)
+                plan[_previous_day(day)].selected.append(i)
+                until = entry.get('eligible_until')
+                end = int(until) if pd.notna(until) else day
+                if pd.notna(until):
+                    plan[end].selected.append(i)
+                if entry['operation'] in ('replace', 'exclude') or (entry['operation'] == 'move' and effective > vendor):
+                    if dates is None:
+                        dates = view.dates(table, period)
+                    for at in {vendor, day, end} | {d for d in dates if vendor <= d <= end}:
+                        plan[at].quarantined.append(i)
+            except Exception as exc:
+                failed(i, 2, exc)
+
+        for number, at in enumerate(sorted(plan), 1):
+            requests = plan[at]
+            if tick:
+                tick(f'{table}/{period}/asof={at} ({number}/{len(plan)})')
+            try:
+                visible = view.observations(table, period, at)
+            except Exception as exc:
+                for i in requests.selected:
+                    failed(i, selection_rank(i, at), exc)
+                for i in requests.quarantined:
+                    failed(i, 2, exc)
+                continue
+            for i in requests.quarantined:
+                try:
+                    _check_quarantine(entries[i], visible, at)
+                except Exception as exc:
+                    failed(i, 2, exc)
+            if not requests.selected:
+                continue
+            try:
+                chosen, _ = view.select_observations(visible, table, period, at)
+            except Exception as exc:
+                for i in requests.selected:
+                    failed(i, selection_rank(i, at), exc)
+                continue
+            for i in requests.selected:
+                try:
+                    receipt = _check_selection(view, entries[i], chosen, at)
+                    if receipt is not None:
+                        receipts[i] = receipt
+                except Exception as exc:
+                    failed(i, selection_rank(i, at), exc)
+
+    result = []
+    for i, entry in enumerate(entries):
+        if i in errors:
+            exc = errors[i][1]
+            if on_error is None:
+                raise exc
+            on_error(entry, exc)
+        else:
+            result.append(receipts[i])
+    return result
 
 
 def _verify_indicator_import(root: Path) -> str:
@@ -548,7 +652,7 @@ def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: st
     for name, target in [('runtime', PATH.local), ('logs', PATH.logs)]:
         scratch = root / name
         args.extend(['--bind', str(scratch), str(target)])
-    for name in _CODE_DIRS:
+    for name in _checkout_mounts(checkout):
         args.extend(['--ro-bind', str(checkout / name), str(PATH.main / name)])
     args.extend(['--bind', str(root), _MOUNTED_ROOT])
     if scan_output is not None:
@@ -607,31 +711,52 @@ class _ManualCheckpoint(Checkpoint):
             Logger.info(f'Financial replay {status}: {reason}')
             self.last_report = reached_at
 
+    def parallel_observation(self, workers, events, *, force=False):
+        # Manual diagnostics must not replace the managed task's live activity.
+        pass
+
+
+def _forward_progress(guard: Checkpoint, state: dict, previous: int) -> int:
+    """Relay isolated work and live workers, advancing the watchdog only at a new boundary."""
+    count = state['checkpoints']
+    metrics = dict(state.get('factor_replay') or {}, isolated_checkpoints=count)
+    activity = state.get('factor_replay_activity')
+    guard.work_progress = state.get('work_progress')
+    guard.position.update(stage=state.get('stage'), item=state.get('item'), work_progress=guard.work_progress)
+    if activity is None:
+        guard.position.pop('factor_replay_activity', None)
+    if count != previous:
+        guard.parallel_boundary(metrics)
+    else:
+        guard.position['factor_replay'] = metrics
+    if activity is not None:
+        guard.parallel_observation(activity['workers'], activity['events'], force=True)
+    return count
+
 
 def _coordinate(root: Path, work: Path, command: list[str], guard: Checkpoint) -> int:
     """Forward yield requests until the pinned process hands back its lease."""
     marker = work / 'yield'
     marker.unlink(missing_ok=True)
+    guard.position.pop('factor_replay', None)
     guard(task='financial_history_replay', stage='isolated_replay', item='')
-    last_checkpoint = -1
+    progress = work / 'progress.json'
+    # A resumed generation can still contain the previous process's last report.
+    previous = progress.read_bytes() if progress.is_file() else None
+    last_checkpoint = 0
     with subprocess.Popen(command) as child:
         try:
-            while True:
+            code = None
+            while code is None:
                 try:
                     code = child.wait(timeout=2)
-                    break
                 except subprocess.TimeoutExpired:
                     if guard.parallel_drain_requested() or (root / 'stop').exists():
                         atomic_bytes(marker, b'priority work\n')
                         continue
-                    progress = work / 'progress.json'
-                    if progress.is_file():
-                        state = json.loads(progress.read_text())
-                        if state['checkpoints'] != last_checkpoint:
-                            last_checkpoint = state['checkpoints']
-                            guard.position.update(stage=state.get('stage'), item=state.get('item'))
-                            guard.work_progress = state.get('work_progress')
-                            guard.parallel_boundary({'isolated_checkpoints': last_checkpoint})
+                if progress.is_file() and (payload := progress.read_bytes()) != previous:
+                    last_checkpoint = _forward_progress(guard, json.loads(payload), last_checkpoint)
+                    previous = payload
         finally:
             if child.poll() is None:
                 atomic_bytes(marker, b'parent exit\n')
@@ -686,6 +811,79 @@ def _confirmed_report(scan: Path, request: str) -> bool:
     return True
 
 
+def _generation_commit(root: Path, head: str) -> str:
+    """Resume the reviewed checkout, never relabel its scan or factor receipts as a newer commit."""
+    from src.ops.version_patch import git
+
+    start = root / 'operator-start.json'
+    admission = root / 'admission.sqlite'
+    if start.is_symlink() or admission.is_symlink():
+        raise ReplayDifference('Linked financial replay identity')
+    if not (start.exists() or admission.exists()):
+        return head
+    policy = _policy(root)
+    digest = sha256((root / 'comparison.json').read_bytes()).hexdigest()
+    commits = []
+    if start.exists():
+        record = json.loads(start.read_bytes())
+        if (record.get('policy') != digest or record.get('snapshot') != policy['snapshot']
+                or record.get('through') != policy['through']):
+            raise ReplayDifference('Operator start does not match the frozen replay policy')
+        commits.append(record.get('commit'))
+    if admission.exists():
+        with closing(sqlite3.connect(admission.as_uri() + '?mode=ro', uri=True)) as db:
+            scope = _frozen_admission(db)
+        if (scope.get('policy') != digest or scope.get('source') != policy['snapshot']
+                or scope.get('through') != policy['through']):
+            raise ReplayDifference('Admitted replay does not match its frozen policy')
+        commits.append(scope.get('commit'))
+    commit = commits[0]
+    if (not isinstance(commit, str) or not re.fullmatch('[0-9a-f]{40}(?:[0-9a-f]{24})?', commit)
+            or any(value != commit for value in commits)):
+        raise ReplayDifference('Missing or inconsistent financial replay commit')
+    if commit != head:
+        try:
+            git(PATH.main, 'merge-base', '--is-ancestor', commit, head)
+        except subprocess.CalledProcessError as exc:
+            raise ReplayDifference('Frozen replay commit is unavailable or outside the installed history') from exc
+    return commit
+
+
+def _checkout_mounts(checkout: Path) -> tuple[str, ...]:
+    """A historical checkout needs its own read-only Git index as well as its tracked files."""
+    from src.ops.version_patch import git
+
+    if not (checkout / '.git').is_dir():
+        return _CODE_DIRS
+    names = tuple(git(checkout, 'ls-tree', '-z', '--name-only', 'HEAD').decode().rstrip('\0').split('\0'))
+    reserved = {'.git', '.local_resources', '.secret', '.venv', '.logs', 'data', 'results', 'models', 'diagnostic'}
+    if (not set(_CODE_DIRS).issubset(names) or reserved.intersection(names)
+            or any(not name or '/' in name or (checkout / name).is_symlink() for name in names)):
+        raise ReplayDifference('Unexpected top-level paths in frozen replay checkout')
+    return ('.git', *names)
+
+
+def _stage_checkout(checkout: Path, commit: str, head: str) -> None:
+    """Keep the host checkout untouched, including when the coordinator has been upgraded."""
+    from src.ops.version_patch import git
+
+    if commit == head:
+        archive = checkout / 'checkout.tar'
+        with archive.open('wb') as stream:
+            subprocess.run(['git', 'archive', commit, *_CODE_DIRS], cwd=PATH.main, stdout=stream, check=True)
+        with tarfile.open(archive) as source:
+            source.extractall(checkout, filter='data')
+        archive.unlink()
+        return
+    # capture_launch() in the isolated interpreter and every worker must see the actual old HEAD.
+    git(PATH.main, 'clone', '--local', '--no-checkout', '--quiet', str(PATH.main), str(checkout), timeout=120)
+    git(checkout, 'checkout', '--quiet', '--detach', commit, timeout=120)
+    if (git(checkout, 'rev-parse', 'HEAD').decode().strip() != commit
+            or git(checkout, 'status', '--porcelain', '--untracked-files=normal')):
+        raise ReplayDifference('Cannot verify clean frozen replay checkout')
+    Logger.info(f'Resuming isolated financial replay at {commit} under coordinator {head}')
+
+
 def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = False, force: bool = False) -> None:
     """Run a pinned overlay while the parent holds the ordinary production compute gate."""
     from src.ops.financial_pit_preflight import passed, queue_report
@@ -701,23 +899,27 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
         executable = preflight()
         with business_lease(runtime_dir(), root=PATH.main), TemporaryDirectory(dir=root) as pinned:
             checkout = Path(pinned)
-            commit = git(PATH.main, 'rev-parse', 'HEAD').decode().strip()
+            head = git(PATH.main, 'rev-parse', 'HEAD').decode().strip()
             if git(PATH.main, 'status', '--porcelain', '--untracked-files=normal'):
                 raise ReplayDifference('Commit the reviewed replay inputs before launching this generation')
+            commit = _generation_commit(root, head)
             request = _scan_request(commit, root, baseline)
             stamp = scan / 'reviewed-input'
             report = scan / 'report.json'
             completed = _confirmed_report(scan, request)
+            if (root / 'admission.sqlite').exists():
+                if not completed or not passed(json.loads(report.read_bytes())):
+                    raise ReplayDifference('Preserving admitted replay: scan or input identity changed')
+                with closing(sqlite3.connect((root / 'admission.sqlite').as_uri() + '?mode=ro', uri=True)) as db:
+                    frozen = _frozen_admission(db)
+                identity = frozen.pop('pit_scan', None)
+                if _scan_approval(scan, frozen) != identity:
+                    raise ReplayDifference('Preserving admitted replay: scan differs from admission')
             if completed or (report.is_file() and not passed(json.loads(report.read_bytes()))):
                 queue_report(scan)
                 if completed and scan_only and not force:
                     return
-            archive = checkout / 'checkout.tar'
-            with archive.open('wb') as stream:
-                subprocess.run(['git', 'archive', commit, *_CODE_DIRS], cwd=PATH.main, stdout=stream, check=True)
-            with tarfile.open(archive) as source:
-                source.extractall(checkout, filter='data')
-            archive.unlink()
+            _stage_checkout(checkout, commit, head)
             if completed and not force:
                 result = json.loads(report.read_bytes())
                 Logger.info('Reusing the completed frozen PIT scan. Admission will verify all input digests.')

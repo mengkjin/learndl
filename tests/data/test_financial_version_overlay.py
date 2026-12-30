@@ -51,6 +51,75 @@ class FinancialVersionOverlayTest(unittest.TestCase):
             self.assertEqual(after.bps.tolist(), [3.])
         self.assertEqual(first.bps.tolist(), [2., 999., 999., 3.])
 
+    def test_reviewed_floor_gates_the_same_source_row_in_both_readers(self):
+        vendor, starts, later = 20200908, 20200909, 20200910
+        original = self.raw.iloc[[0]].assign(f_ann_date=self.early, report_type='1', n_income_attr_p=10.)
+        first = original.assign(f_ann_date=vendor, n_income_attr_p=20.)
+        newer = first.assign(n_income_attr_p=21.)
+        other = first.assign(secid=977, ts_code='000977.SZ')
+        unfetched = first.assign(n_income_attr_p=22.)
+        rows = version_columns(pd.concat([original, first, newer, other, unfetched], ignore_index=True))
+        rows[AVAILABLE_FROM] = pd.array([None, vendor, later, vendor, 20200911], dtype='Int64')
+        rows[REPLACED_FROM] = pd.array([None, later, None, None, None], dtype='Int64')
+        digest = source_row_digest(first.iloc[0].to_dict())
+        late_digest = source_row_digest(unfetched.iloc[0].to_dict())
+        floors = {('income', self.period): {(976, vendor, digest): starts, (976, vendor, late_digest): starts}}
+        with (patch.object(fin, 'vendor_availability_floors', return_value=floors),
+              patch('src.data.loader.financial_versions.vendor_availability_floors', return_value=floors),
+              patch.object(fin.DB, 'load', return_value=rows)):
+            ordinary = fin.IS.data_loader(self.period, 'income').set_index('end_date')
+            legacy = fin._vendor_availability(canonical_dates(ordinary, 'f_ann_date'))
+            self.assertEqual(legacy.loc[legacy.secid.eq(976), 'available_date'].tolist(),
+                             [self.early, starts, later, 20200911])
+            self.assertEqual(legacy.loc[legacy.secid.eq(977), 'available_date'].tolist(), [vendor])
+            for day, value in ((vendor, 10.), (starts, 20.), (later, 21.)):
+                reviewed, conflicts = self.resolve(rows, [], day, table='income')
+                self.assertTrue(conflicts.empty)
+                self.assertEqual(reviewed.at[(976, self.period), 'n_income_attr_p'], value)
+                self.assertEqual(reviewed.at[(977, self.period), 'n_income_attr_p'], 20.)
+        self.assertEqual(rows.at[1, AVAILABLE_FROM], vendor)
+
+        self.addCleanup(fin.IS.clear_all)
+        fin.IS.clear_all()
+        first_download = version_columns(pd.concat([original, first], ignore_index=True))
+        with (patch.object(fin, 'vendor_availability_floors', return_value=floors),
+              patch('src.data.loader.financial_versions.vendor_availability_floors', return_value=floors),
+              patch.object(fin.DB, 'load', return_value=first_download)):
+            def amount() -> list:
+                prepared = fin._prepare_filings(fin.IS, (self.period,), 'income', 'n_income_attr_p')
+                selected = fin._select_pit_rows(prepared, 'n_income_attr_p', vendor, 'income')
+                return selected.xs(976, level='secid')['n_income_attr_p'].tolist()
+
+            with fin.financial_replay_v2_inputs():
+                self.assertEqual(amount(), [20.])
+            self.assertEqual(amount(), [10.])
+            with fin.financial_replay_v2_inputs():
+                self.assertEqual(amount(), [20.])
+            with fin.financial_replay_legacy_inputs():
+                supplements = fin.IS.supplements
+                assert supplements is not None
+                self.assertNotIn('income/n_income_attr_p/600240/20250331/20250430', supplements.replay_inputs())
+            self.assertEqual(amount(), [10.])
+
+    def test_cash_flow_inputs_keep_recovered_filings_alongside_timed_vendor_rows(self):
+        raw = version_columns(self.raw.iloc[[0]].assign(
+            f_ann_date=self.revision, comp_type='1', report_type='1', total_profit=20.,
+        ))
+        raw[AVAILABLE_FROM] = pd.array([20230701], dtype='Int64')
+        recovered = pd.DataFrame({
+            'secid': [977], 'end_date': [self.period], 'ann_date': [self.early], 'comp_type': ['1'],
+            'total_profit': [10.], '_flag': [-2], '_until': [self.revision],
+        })
+        supplements = fin.IS.supplements
+        assert supplements is not None and supplements.recovered is not None
+        with (patch.object(fin.IS, 'get', return_value=raw),
+              patch.object(supplements.recovered, 'filings', return_value=recovered)):
+            rows = fin._statement_rows(fin.IS, self.period, fin.INCOME_FIELDS)
+            _, before = fin._latest_filings(rows, self.early)
+            _, after = fin._latest_filings(rows, 20230701)
+        self.assertEqual(before.set_index('secid').total_profit.to_dict(), {977: 10.})
+        self.assertEqual(after.set_index('secid').total_profit.to_dict(), {976: 20.})
+
     def setUp(self):
         self.file = Path(self.enterContext(TemporaryDirectory())) / 'versions.feather'
         self.period = 20200630

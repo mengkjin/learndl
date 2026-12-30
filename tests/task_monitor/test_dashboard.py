@@ -169,6 +169,38 @@ class DashboardTest(unittest.TestCase):
             browser.close()
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
+    def test_browser_isolated_scan_and_partial_worker_metrics(self):
+        from src.shared.file_ops import atomic_json
+
+        path = self.publisher.shared / 'data-maintenance.json'
+        scan = dict(status='running', task='financial_history_replay', stage='pit_scan',
+                    item='indicator/20250630/920469', checkpoint_count=194,
+                    factor_replay={'isolated_checkpoints': 2424})
+        work = dict(step='Financial PIT', done=433, total=454, unit='partitions', last_completed='')
+        metrics = dict(workers=4, limit=4, coverage=1., throughput=0., peak_bytes=2**30)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
+            page = browser.new_page()
+            panel = page.locator('#data-maintenance')
+            for record in (scan, dict(scan, work_progress=work),
+                           dict(scan, factor_replay={'workers': 4, 'limit': 4})):
+                atomic_json(path, {'continuous_maintenance': record})
+                page.goto(self.base + '/?lang=en')
+                expect(panel).to_contain_text('indicator/20250630/920469')
+                expect(page.locator('#error')).to_be_hidden()
+                expect(panel).not_to_contain_text('Compute workers')
+                expect(panel).not_to_contain_text('NaN')
+                if 'work_progress' in record:
+                    expect(panel).to_contain_text('Financial PIT · 433/454 partitions')
+                    expect(panel.get_by_role('progressbar')).to_have_attribute('value', '433')
+            atomic_json(path, {'continuous_maintenance': dict(scan, stage='values', factor_replay=metrics)})
+            page.goto(self.base + '/?lang=en')
+            expect(panel).to_contain_text('Compute workers 4/4')
+            expect(panel).to_contain_text('0.0 factor dates/s')
+            expect(page.locator('#error')).to_be_hidden()
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_displays_idle_and_parked_data_maintenance(self):
         from src.shared.file_ops import atomic_json
 

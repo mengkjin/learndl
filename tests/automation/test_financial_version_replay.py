@@ -16,6 +16,7 @@ import pandas as pd
 
 from src.ops import financial_version_replay as replay
 from src.ops.financial_version_audit import combine_archives
+from src.ops.scheduling import data_maintenance as maintenance
 from src.data.loader.financial_versions import source_row_digest
 from src.proj import DB
 from src.proj.db.io.mmap import ArrayMemoryMap, isolated_mmap_publication
@@ -25,6 +26,87 @@ __all__ = []
 
 
 class FinancialVersionReplayTest(unittest.TestCase):
+    def test_isolated_progress_preserves_work_and_workers_without_faking_safe_boundaries(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(maintenance, '_directory', return_value=root))
+        self.enterContext(patch.dict(os.environ, LEARNDL_MANAGED_RUN='probe'))
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        child = replay._IsolatedCheckpoint(root, db)
+        self.addCleanup(child.close)
+        parent = replay.Checkpoint()
+        parent.position.update(task='financial_history_replay')
+        progress = root / 'progress.json'
+
+        def forward(previous: int) -> int:
+            return replay._forward_progress(parent, json.loads(progress.read_bytes()), previous)
+
+        child(task='financial_history_replay', stage='pit_scan')
+        replay.show_progress(child, 'Financial PIT', 433, 454, 'partitions')
+        child(stage='pit_scan', item='indicator/20250630/920469')
+        count = forward(0)
+        row = maintenance.read(maintenance.TASK)
+        self.assertEqual(row['work_progress'], child.work_progress)
+        self.assertEqual(row['work_progress']['done'], 433)
+        self.assertEqual(row['factor_replay'], {'isolated_checkpoints': count})
+
+        child(stage='values', item='factor')
+        count = forward(count)
+        self.assertIsNone(maintenance.read(maintenance.TASK)['work_progress'])
+        replay.show_progress(child, 'factor_values', 25, 100, 'factor_dates')
+        workers = [maintenance.ReplayWorker(pid=n, phase='calculating', date=20250102, factor='factor')
+                   for n in range(1, 5)]
+        child.parallel_observation(workers, [], force=True)
+        checkpoint = maintenance.read('checkpoint-probe')
+        self.assertEqual(forward(count), count)
+        active = maintenance.read(maintenance.TASK)
+        self.assertEqual(active['factor_replay_activity']['workers'], workers)
+        self.assertEqual(active['work_progress']['done'], 25)
+        self.assertEqual(maintenance.read('checkpoint-probe'), checkpoint)
+
+        metrics = dict(workers=4, limit=4, throughput=1.5, peak_bytes=4096, coverage=1., ranges=[])
+        child.parallel_boundary(metrics)
+        count = forward(count)
+        self.assertEqual(maintenance.read(maintenance.TASK)['factor_replay'],
+                         dict(metrics, isolated_checkpoints=count))
+        checkpoint = maintenance.read('checkpoint-probe')
+        child.parallel_observation([], [], force=True)
+        child.parallel_finished()
+        self.assertEqual(forward(count), count)
+        row = maintenance.read(maintenance.TASK)
+        self.assertEqual(row['factor_replay_activity']['workers'], [])
+        self.assertNotIn('workers', row['factor_replay'])
+        self.assertEqual(maintenance.read('checkpoint-probe'), checkpoint)
+        child(stage='labels', item='')
+        forward(count)
+        self.assertNotIn('factor_replay_activity', maintenance.read(maintenance.TASK))
+
+    def test_coordinate_skips_old_snapshot_and_forwards_fast_exit(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(maintenance, '_directory', return_value=root))
+        self.enterContext(patch.object(maintenance, '_system_request', return_value=None))
+        self.enterContext(patch.object(maintenance, '_yield_reason', return_value=None))
+        self.enterContext(patch.dict(os.environ, LEARNDL_MANAGED_RUN='probe'))
+        guard = replay.Checkpoint()
+        self.addCleanup(guard.close)
+        path = root / 'progress.json'
+        path.write_text(json.dumps(dict(stage='old', checkpoints=999)))
+        with patch.object(replay.subprocess, 'Popen') as launch:
+            child = launch.return_value.__enter__.return_value
+            child.wait.return_value = 0
+            self.assertEqual(replay._coordinate(root, root, ['probe'], guard), 0)
+            self.assertNotIn('factor_replay', guard.position)
+
+            def finish(timeout: int):
+                path.write_text(json.dumps(dict(stage='pit_scan', item='summary', checkpoints=3,
+                                                work_progress=dict(step='Financial PIT', done=454, total=454,
+                                                                   unit='partitions', last_completed=''))))
+                return 0
+
+            child.wait.side_effect = finish
+            self.assertEqual(replay._coordinate(root, root, ['probe'], guard), 0)
+            self.assertEqual(maintenance.read(maintenance.TASK)['work_progress']['done'], 454)
+
     def test_frozen_baseline_requires_admitted_indicator_row_and_knowledge_day(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

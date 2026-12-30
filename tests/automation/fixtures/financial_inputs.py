@@ -5,8 +5,11 @@ __all__ = ['december_26_inputs']
 
 
 def december_26_inputs(current: dict[str, str]) -> dict[str, str]:
-    """Undo only the reviewed futures restatements, leaving all other mutations detectable."""
+    """Undo only the known later supplements, leaving other mutations detectable."""
     inputs = current.copy()
+    huaye = 'income/n_income_attr_p/600240/20250331/20250430'
+    inputs.pop(huaye)
+    inputs.pop(huaye + '/exclude')
     for issuer, period, day in ((600927, 20241231, 20251207), (600927, 20250930, 20251207),
                                 (603093, 20241231, 20251024)):
         for field in ('oth_assets', 'adv_receipts', 'contract_liab'):

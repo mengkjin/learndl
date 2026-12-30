@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
+import csv
 from datetime import date
 from functools import lru_cache
 from hashlib import sha256
@@ -15,11 +16,12 @@ import re
 import pandas as pd
 
 from src.proj import Logger, PATH
-from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM
+from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, version_columns
 
 __all__ = [
     'FinancialVersions', 'active_financial_versions', 'canonical_dates', 'source_row_digest',
     'verified_replay_mounts', 'without_financial_versions', 'exclude_vendor_versions', 'vendor_exclusions',
+    'vendor_availability_floors', 'apply_vendor_availability_floors',
 ]
 
 _TABLES = frozenset(('income', 'balance', 'cashflow', 'indicator'))
@@ -76,6 +78,53 @@ def canonical_dates(rows: pd.DataFrame, source_date: str, *, periods: pd.Series 
 
 def _day(value: object) -> date:
     return date.fromisoformat(str(value))
+
+
+@lru_cache(maxsize=1)
+def vendor_availability_floors() -> dict[tuple[str, int], dict[tuple[int, int, str], int]]:
+    """Load evidence-bound minimum availability days for individual vendor rows."""
+    path = PATH.resource / 'default_data' / 'supplement' / 'financial' / 'availability_floors.csv'
+    rules: dict[tuple[str, int], dict[tuple[int, int, str], int]] = {}
+    with path.open(encoding='utf-8', newline='') as source:
+        for row in csv.DictReader(source):
+            table, digest = row['table'], row['row_sha256']
+            issuer, period, vendor, available = (int(row[key]) for key in
+                                                ('secid', 'end_date', 'vendor_date', 'available_date'))
+            if (table not in _TABLES or issuer < 0 or not _DIGEST.fullmatch(digest)
+                    or not _day(period) <= _day(vendor) < _day(available) or not row['evidence'].strip()):
+                raise ValueError(f'Invalid vendor availability floor: {table}/{issuer}/{period}/{vendor}')
+            scoped = rules.setdefault((table, period), {})
+            key = issuer, vendor, digest
+            if key in scoped:
+                raise ValueError(f'Duplicate vendor availability floor: {table}/{period}/{key}')
+            scoped[key] = available
+    return rules
+
+
+def apply_vendor_availability_floors(
+    rows: pd.DataFrame, table: str, period: int,
+) -> tuple[pd.DataFrame, set[tuple[int, int]]]:
+    """Delay evidence-matched payloads and identify their filing timelines."""
+    rules = vendor_availability_floors().get((table, period))
+    if not rules or rows.empty:
+        return rows, set()
+    axis = 'ann_date' if table == 'indicator' else 'f_ann_date'
+    vendor = pd.to_numeric(rows[axis], errors='coerce')
+    scopes = {(issuer, day) for issuer, day, _ in rules}
+    minimum = pd.Series(pd.NA, index=rows.index, dtype='Int64')
+    matched = set()
+    for issuer, day in scopes:
+        candidates = rows.loc[rows.secid.eq(issuer) & vendor.eq(day)]
+        for index, row in candidates.iterrows():
+            floor = rules.get((issuer, day, source_row_digest(row.to_dict())))
+            if floor is not None:
+                minimum.at[index] = floor
+                matched.add((issuer, day))
+    if not matched:
+        return rows, matched
+    dated = version_columns(rows)
+    observed = dated[AVAILABLE_FROM]
+    return dated.assign(**{AVAILABLE_FROM: observed.mask(minimum.gt(observed.fillna(0)).fillna(False), minimum)}), matched
 
 
 @lru_cache(maxsize=1)

@@ -28,7 +28,7 @@ from collections.abc import Callable
 from typing import Any , Literal , TypeAlias , get_args
 from src.shared.class_property import class_property
 from src.proj import CALENDAR, DB, Logger, PATH
-from src.data.util import INFO
+from src.data.util import DFCollection, INFO
 
 from .access import DateDataAccess
 from .financial_earnings import earnings_review, identify_profit_rows, reviewed_profit_row
@@ -40,7 +40,8 @@ from .financial_supplements import FinancialSupplements
 from .financial_templates import STATEMENT_CHECKS, corroborate_statement
 from .financial_pit import FinancialPIT, financial_pit_cache, statement_fields
 from .financial_versions import (
-    active_financial_versions, canonical_dates, exclude_vendor_versions, source_row_digest, vendor_exclusions,
+    active_financial_versions, apply_vendor_availability_floors, canonical_dates, exclude_vendor_versions,
+    source_row_digest, vendor_availability_floors, vendor_exclusions,
 )
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, LEGACY_ROW, REPLACED_FROM, VERSION_COLUMNS, legacy_rows
 from .free_cash_flow import (
@@ -50,6 +51,8 @@ from .free_cash_flow import (
 __all__ = [
     'INDI' , 'BS' , 'CF' , 'IS' , 'FINA' , 'FinData' , 'DiffMethod', 'QtrMethod', 'financial_observation_cache',
     'strict_financial_history', 'frozen_financial_replay', 'uses_frozen_financial_replay', 'financial_replay_v2_inputs',
+    'financial_replay_legacy_inputs',
+    'uses_legacy_financial_inputs',
     'uses_strict_financial_history', 'financial_disclosure_blocked', 'prior_financial_selection', 'financial_conflict_context',
     'financial_conflict_recorder', 'mask_unresolved_latest', 'financial_change', 'report_free_cash_coverage',
 ]
@@ -75,6 +78,8 @@ _TRACE_LATEST_PERIODS: ContextVar[bool] = ContextVar('trace_financial_latest_per
 _LEGACY_HISTORY: ContextVar[bool] = ContextVar('legacy_financial_history', default=False)
 _FROZEN_REPLAY: ContextVar[bool] = ContextVar('frozen_financial_replay', default=False)
 _V2_INPUTS: ContextVar[bool] = ContextVar('financial_replay_v2_inputs', default=False)
+_LEGACY_PARTITIONS: ContextVar[dict[tuple[type, str], DFCollection] | None] = ContextVar(
+    'legacy_financial_partitions', default=None)
 _SELECTION: ContextVar[str] = ContextVar('financial_selection', default='current')
 
 
@@ -580,21 +585,38 @@ class FDataAccess(DateDataAccess):
     DEFAULT_YOY_METHOD : YoyMethod = 'ttm'
     @class_property
     def supplements() -> FinancialSupplements | None:
-        return _reviewed_filings(not (_V2_INPUTS.get() or _FROZEN_REPLAY.get()))
+        return _reviewed_filings(not (_V2_INPUTS.get() or _FROZEN_REPLAY.get()),
+                                 include_revisions=_LEGACY_PARTITIONS.get() is None)
+
+    def _pandas_collection(self, data_type: str) -> DFCollection:
+        partitions = _LEGACY_PARTITIONS.get()
+        if partitions is None:
+            return super()._pandas_collection(data_type)
+        key = type(self), data_type
+        if key not in partitions:
+            partitions[key] = DFCollection(self.MAX_LEN, self.DATE_KEY)
+        return partitions[key]
 
     def data_loader(self , date , data_type):
         """Load a single-date slice for ``data_type`` without NA column checking."""
         table = self.DB_KEYS[data_type]
-        exact = (table, date) in vendor_exclusions() and not _V2_INPUTS.get()
-        if exact or (table == 'indicator' and not _V2_INPUTS.get()):
+        use_current = not _V2_INPUTS.get()
+        current_revisions = use_current and _LEGACY_PARTITIONS.get() is None
+        excluded = vendor_exclusions().get((table, date), {}) if use_current else {}
+        floors = vendor_availability_floors().get((table, date), {}) if current_revisions else {}
+        if use_current and (table == 'indicator' or excluded or floors):
             raw = DB.load(self.DB_SRC, table, date, check_na_cols=False, vendor_history=True)
             kept = exclude_vendor_versions(raw, table, date)
-            if AVAILABLE_FROM in kept:
-                issuer = (pd.Series(True, index=kept.index) if table == 'indicator'
-                          else kept.secid.isin(code for code, _ in vendor_exclusions()[table, date]))
-                dated = kept.loc[issuer & ~kept[LEGACY_ROW].eq(False)].drop(
+            kept, matched = apply_vendor_availability_floors(kept, table, date) if floors else (kept, set())
+            if AVAILABLE_FROM in kept and (table == 'indicator' or excluded or matched):
+                timed = pd.Series(table == 'indicator', index=kept.index)
+                if excluded:
+                    timed |= kept.secid.isin(code for code, _ in excluded)
+                for code, vendor_day in matched:
+                    timed |= kept.secid.eq(code) & pd.to_numeric(kept[self.ANN_DATA_COL], errors='coerce').eq(vendor_day)
+                dated = kept.loc[timed & ~kept[LEGACY_ROW].eq(False)].drop(
                     columns=[name for name in VERSION_COLUMNS if name not in (AVAILABLE_FROM, REPLACED_FROM)])
-                ordinary = legacy_rows(kept.loc[~issuer])
+                ordinary = legacy_rows(kept.loc[~timed])
                 frame = pd.concat([ordinary, dated], ignore_index=True) if not ordinary.empty else dated
             else:
                 frame = legacy_rows(kept)
@@ -1146,8 +1168,9 @@ class FDataAccess(DateDataAccess):
     def fields(self):
         """Return the column names available in ``SINGLE_TYPE``."""
         assert self.SINGLE_TYPE is not None , 'SINGLE_TYPE must be set'
-        if self.collections[self.SINGLE_TYPE]: 
-            return self.collections[self.SINGLE_TYPE].columns()
+        collection = self._pandas_collection(self.SINGLE_TYPE)
+        if collection:
+            return collection.columns()
         else:
             return self.get(20231231 , self.SINGLE_TYPE).columns.values
 
@@ -1399,7 +1422,8 @@ def _prepare_filings(
                      else ('ebit', 'ebitda', 'other_bus_cost', 'assets_impair_loss'))
         if field in ('ebit', 'ebitda') and _current_rules():
             if not _V2_INPUTS.get():
-                evidence = raw.drop(columns=['published_date', 'available_date', 'date_quality', '_row_digest', '_version_issuer'],
+                evidence = raw.drop(columns=['published_date', 'available_date', 'date_quality', '_row_digest',
+                                             '_version_issuer', AVAILABLE_FROM, REPLACED_FROM, '_vendor_order', '_until'],
                                     errors='ignore')
                 if '_profit_row' in (signed := identify_profit_rows(evidence)):
                     raw = raw.assign(_profit_row=signed['_profit_row'])
@@ -1465,7 +1489,7 @@ def _statement_rows(access: FDataAccess, period: int, fields: tuple[str, ...]) -
             valid = access.supplements.exclude_vendor_fields(access.SINGLE_TYPE, field, rows)
             if len(valid) < len(rows):
                 rows[f'_exclude_{field}'] = ~rows.index.isin(valid.index)
-    return rows
+    return _with_available_date(rows) if 'available_date' in rows else rows
 
 
 def _review_statement_inputs(latest: pd.DataFrame, fields: tuple[str, ...], table: str, date: int) -> pd.DataFrame:
@@ -1695,14 +1719,30 @@ def prior_financial_selection(*, server: bool = False):
 
 
 @contextmanager
-def financial_replay_v2_inputs():
-    """Reproduce retired v2 inputs for isolated comparisons without sharing observation caches."""
-    token = _V2_INPUTS.set(True)
+def financial_replay_legacy_inputs():
+    """Keep older replays on their disclosure inputs and private caches."""
+    partitions = _LEGACY_PARTITIONS.set({})
     cache = _observation_cache.set(None)
     try:
         yield
     finally:
         _observation_cache.reset(cache)
+        _LEGACY_PARTITIONS.reset(partitions)
+
+
+def uses_legacy_financial_inputs() -> bool:
+    """Tell worker processes whether to use the older supplement set."""
+    return _LEGACY_PARTITIONS.get() is not None
+
+
+@contextmanager
+def financial_replay_v2_inputs():
+    """Reproduce retired v2 inputs for isolated comparisons."""
+    token = _V2_INPUTS.set(True)
+    try:
+        with financial_replay_legacy_inputs():
+            yield
+    finally:
         _V2_INPUTS.reset(token)
 
 
@@ -1711,7 +1751,7 @@ def frozen_financial_replay():
     """Pin both input selection and dependent event formulas to the frozen ledger."""
     token = _FROZEN_REPLAY.set(True)
     try:
-        with strict_financial_history():
+        with financial_replay_legacy_inputs(), strict_financial_history():
             yield
     finally:
         _FROZEN_REPLAY.reset(token)
@@ -2002,8 +2042,8 @@ class FinData:
         return val
 
 
-@lru_cache(maxsize=2)
-def _reviewed_filings(recovered: bool = True) -> FinancialSupplements:
+@lru_cache(maxsize=4)
+def _reviewed_filings(recovered: bool = True, *, include_revisions: bool = True) -> FinancialSupplements:
     """Load reviewed filings when a financial query first needs them."""
     default_data = PATH.resource / 'default_data'
     return FinancialSupplements(
@@ -2011,4 +2051,5 @@ def _reviewed_filings(recovered: bool = True) -> FinancialSupplements:
         {access.SINGLE_TYPE: access.ANN_DATA_COL for access in (BS, IS, CF, INDI)},
         issuers=default_data / 'mapping' / 'financial' / 'issuer_history.csv',
         recovered=recovered,
+        include_revisions=include_revisions,
     )

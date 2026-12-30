@@ -259,6 +259,7 @@
     - src/data/loader/free_cash_flow.py
     - src/data/loader/financial_reconciliation.py
     - src/data/loader/financial_supplements.py
+    - .resources/default_data/supplement/financial/availability_floors.csv
     - src/data/loader/financial_recovery.py
     - tests/data/test_financial_recovery.py
     - src/data/loader/financial_review.py

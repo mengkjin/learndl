@@ -268,6 +268,9 @@ class _Worker:
 
 def _launch(guard: Checkpoint, profile: Profile, dates: Sequence[int], threads: int,
             events: deque[ReplayEvent]) -> _Worker:
+    from src.data.loader.financial_data import uses_legacy_financial_inputs
+
+    legacy_financial_inputs = profile == 'financial' and uses_legacy_financial_inputs()
     log = TemporaryFile()
     parent, child = socket.socketpair()
     try:
@@ -278,8 +281,8 @@ def _launch(guard: Checkpoint, profile: Profile, dates: Sequence[int], threads: 
                 env[name] = str(threads)
             command = [sys.executable, '-u', '-c',
                        'import sys; from src.ops.factor_replay_worker import run_worker; '
-                       'run_worker(int(sys.argv[1]), sys.argv[2], int(sys.argv[3]))',
-                       str(child.fileno()), profile, str(threads)]
+                       'run_worker(int(sys.argv[1]), sys.argv[2], int(sys.argv[3]), legacy_financial_inputs=sys.argv[4]=="1")',
+                       str(child.fileno()), profile, str(threads), str(int(legacy_financial_inputs))]
             process = subprocess.Popen(command, cwd=PATH.main, env=env, stdin=subprocess.DEVNULL,
                                        stdout=log, stderr=subprocess.STDOUT,
                                        pass_fds=(child.fileno(), guard.parallel_lease_fd()))

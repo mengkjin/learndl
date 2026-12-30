@@ -82,7 +82,7 @@ class FinancialSupplements:
     """Index reviewed filings and field corrections."""
 
     def __init__(self, root: Path, announcement_fields: dict[str, str], *, issuers: Path | None = None,
-                 recovered: bool = False):
+                 recovered: bool = False, include_revisions: bool = True):
         self.recovered = RecoveredFilings(root / 'recovered') if recovered else None
         self._aliases: list[tuple[int, int, int]] = []
         self._fields: dict[tuple[str, str], pd.DataFrame] = {}
@@ -99,7 +99,10 @@ class FinancialSupplements:
         self._rows: dict[tuple[str, int], list[dict[str, str | int | float | bool | None]]] = {}
         groups: dict[tuple[str, str], list[dict[str, int | float]]] = {}
         seen: set[tuple[str, int, int, int]] = set()
-        for path in sorted(root.glob('*/*.json')):
+        paths = list(root.glob('*/*.json'))
+        if include_revisions:
+            paths.extend((root / 'revisions').glob('*/*.json'))
+        for path in sorted(paths):
             table = path.parent.name
             announcement_field = announcement_fields.get(table)
             if announcement_field is None:

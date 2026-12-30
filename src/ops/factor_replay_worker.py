@@ -91,8 +91,19 @@ class _StopWorker(Exception):
     """The parent requested a stop at a boundary or closed the connection."""
 
 
-def run_worker(fd: int, profile: Profile, threads: int) -> None:
+def run_worker(fd: int, profile: Profile, threads: int, *, legacy_financial_inputs: bool = False) -> None:
     """Read dated plans and acknowledge safe boundaries before advancing."""
+    if not legacy_financial_inputs:
+        _run_worker(fd, profile, threads)
+        return
+
+    from src.data.loader.financial_data import financial_replay_legacy_inputs
+
+    with financial_replay_legacy_inputs():
+        _run_worker(fd, profile, threads)
+
+
+def _run_worker(fd: int, profile: Profile, threads: int) -> None:
     import torch
 
     from src.data.loader import DATAVENDOR, financial_observation_cache

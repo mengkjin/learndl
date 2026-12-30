@@ -23,7 +23,7 @@ from src.ops.nightly_factor_repair import Repair, _factor_groups, _fingerprint, 
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import Checkpoint, show_progress
 from src.data.loader import DATAVENDOR, INDI, financial_observation_cache
-from src.data.loader.financial_data import financial_conflict_context, frozen_financial_replay
+from src.data.loader.financial_data import financial_conflict_context, financial_replay_legacy_inputs, frozen_financial_replay
 from src.data.loader.financial_earnings import earnings_baseline, earnings_review
 from src.data.loader.financial_review import review_disclosure
 from src.data.loader.financial_versions import active_financial_versions
@@ -1280,7 +1280,8 @@ def run(guard, _slot: float) -> tuple[str, str]:
 
 def run_history(guard, _slot: float) -> tuple[str, str]:
     """Compare stored partitions under restored filings and the new PIT history policy."""
-    return _run(guard, _HISTORY_REVISION)
+    with financial_replay_legacy_inputs():
+        return _run(guard, _HISTORY_REVISION)
 
 
 def retired(guard, _slot: float) -> tuple[str, str]:
@@ -1295,7 +1296,7 @@ def run_full(guard, _slot: float) -> tuple[str, str]:
     reports = getattr(guard, 'stage_reports', None)
     if reports is not None and reports.job.revision != _FULL_REVISION:
         raise RuntimeError(f'Financial replay requires task revision {_FULL_REVISION}')
-    with replay_conflict_archive():
+    with financial_replay_legacy_inputs(), replay_conflict_archive():
         return _run(guard, _FULL_REVISION)
 
 

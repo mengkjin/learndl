@@ -76,8 +76,8 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
 
     def clear_all(self):
         """clear all the data in the collection"""
-        for collection in self.collections.values():
-            collection.clear()
+        for data_type in self.collections:
+            self._pandas_collection(data_type).clear()
         for collection in self.pl_collections.values():
             collection.clear()
 
@@ -86,20 +86,24 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
         data_type_list = [data_type] if isinstance(data_type , str) else list(self.DB_KEYS.keys())
         for data_type in data_type_list:
             if data_type in self.collections: 
-                self.collections[data_type].truncate()
+                self._pandas_collection(data_type).truncate()
             if data_type in self.pl_collections: 
                 self.pl_collections[data_type].truncate()
+
+    def _pandas_collection(self, data_type: str) -> DFCollection:
+        """Return the partition cache for the current read context."""
+        return self.collections[data_type]
 
     def loads(self , dates : Base.alias.DateType , data_type : str , rename_date_key = None):
         """Bulk-load ``data_type`` for all dates that are not yet cached."""
         # overwrite=True: reload every requested date (double-checked in ``ensure_dates``).
-        collection = self.pl_collections[data_type] if data_type in self.pl_collections else self.collections[data_type]
+        collection = self.pl_collections[data_type] if data_type in self.pl_collections else self._pandas_collection(data_type)
         collection.ensure_dates(
             dates , lambda d: self.data_loader(d , data_type) , overwrite = True)
 
     def get(self , date: Base.intDate , data_type : str , field = None , overwrite = False , rename_date_key = None):
         """Return the cached DataFrame for a single ``date``, loading from DB if missing."""
-        collection = self.collections[data_type]
+        collection = self._pandas_collection(data_type)
         with collection.reserve_dates(date):
             if overwrite or int(date) not in collection:
                 collection.ensure_dates(date, lambda d: self.data_loader(d, data_type), overwrite=overwrite)
@@ -107,7 +111,7 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
 
     def gets(self , dates : Base.intDates , data_type : str , field = None , overwrite = False , rename_date_key = None):
         """Return a multi-date DataFrame for ``data_type``, loading any missing dates from DB."""
-        collection = self.collections[data_type]
+        collection = self._pandas_collection(data_type)
         with collection.reserve_dates(dates):
             collection.ensure_dates(dates, lambda d: self.data_loader(d, data_type), overwrite=overwrite)
             return collection.gets(dates, field, rename_date_key=rename_date_key)

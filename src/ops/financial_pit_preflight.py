@@ -134,17 +134,16 @@ def run_scan(root: Path, view: FinancialPIT, through: int, *,
             receipt = _load(path, identity)
             if receipt is None:
                 before = len(errors)
-                boundaries: list[dict] = []
+
+                def record_error(record: dict, exc: Exception) -> None:
+                    errors.append({'table': table, 'period': period,
+                                   'error': f"{record['secid']}: {type(exc).__name__}: {exc}"})
+
                 with financial_pit_cache():
-                    for record in view.versions.period(table, period).to_dict('records'):
-                        progress(checked, len(inventory), f"{label}/{record['secid']}")
-                        try:
-                            boundaries.extend(verify_disclosure_boundaries(view, records=[record]))
-                        except MaintenanceYield:
-                            raise
-                        except Exception as exc:
-                            errors.append({'table': table, 'period': period,
-                                           'error': f"{record['secid']}: {type(exc).__name__}: {exc}"})
+                    boundaries = verify_disclosure_boundaries(
+                        view, records=view.versions.period(table, period).to_dict('records'), on_error=record_error,
+                        progress=lambda item: progress(checked, len(inventory), item),
+                    )
                     found, summary = audit_period(view, table, period, through)
                 if _identity(view, rules, table, period, through) != identity:
                     raise ValueError('Financial partition changed during audit')

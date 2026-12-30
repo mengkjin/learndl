@@ -22,6 +22,7 @@ from src.ops import financial_pit_preflight as gate
 from src.ops import financial_version_replay as replay
 from src.ops.financial_pit_scan import audit_period
 from src.ops.scheduling.data_maintenance import MaintenanceYield
+from src.ops.version_patch import git
 from src.proj import PATH, Proj
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM
 
@@ -128,6 +129,85 @@ class ScanTest(unittest.TestCase):
         self.assertEqual([(r['from'], r['through']) for r in issues], [(self.day, 20210423), (20210428, self.end)])
         self.sources['income'] = rows.assign(ebit=[0., 1.])
         self.assertIn('evidence', {i['kind'] for i in self._compare(view)})
+
+    def test_dates_shared_across_reviews_keep_receipts_and_errors_in_record_order(self):
+        entries = []
+        sources = []
+        for code in (688565, 605289):
+            rows = self._rows(code)
+            sources.append(rows)
+            digests = [source_row_digest(row) for row in rows.to_dict('records')]
+            entries.append(rows.to_dict('records')[0] | dict(
+                table='income', operation='select', status='confirmed', eligible_from=20210424,
+                eligible_until=20210428, published_date=self.day, available_date=self.day,
+                vendor_date=self.day, selected=digests[0], candidates='|'.join(digests), update_flag=99,
+                fields='ebit', evidence='fixture'))
+        self.entries = pd.DataFrame(entries)
+        self.sources['income'] = pd.concat(sources, ignore_index=True)
+        view = self._view()
+        checks = []
+        calls = []
+        observe = FinancialPIT.observations
+
+        def observing(self, table, period, asof, *, include_superseded=False):
+            if not include_superseded:
+                calls.append((table, period, asof))
+            return observe(self, table, period, asof, include_superseded=include_superseded)
+
+        with patch.object(FinancialPIT, 'observations', observing), financial_pit_cache():
+            receipts = replay.verify_disclosure_boundaries(view, records=entries, progress=checks.append)
+        self.assertEqual(calls, [('income', self.period, day) for day in (20210423, 20210424, 20210428)])
+        self.assertEqual(len(checks), 3)
+        self.assertEqual([r['key'][0] for r in receipts], [688565, 605289])
+        self.assertTrue(all(r['before'] == 20210423 and r['eligible_until'] == 20210428 for r in receipts))
+
+        errors = []
+        bad = [dict(entry, ebit=123.) for entry in entries]
+        self.assertEqual(replay.verify_disclosure_boundaries(
+            view, records=bad, on_error=lambda entry, exc: errors.append((entry['secid'], str(exc)))), [])
+        self.assertEqual([code for code, _ in errors], [688565, 605289])
+        self.assertTrue(all('Reviewed field differs' in message for _, message in errors))
+        with patch.object(FinancialPIT, 'observations', side_effect=MaintenanceYield('priority')):
+            with self.assertRaises(MaintenanceYield):
+                replay.verify_disclosure_boundaries(view, records=entries, on_error=Mock())
+
+    def test_quarantine_checks_share_all_dates_and_only_reject_the_wrong_digest(self):
+        source = Mock(supplements=None)
+        source.dates.return_value = {20210422, 20210423}
+        records = [dict(table='indicator', secid=code, end_date=self.period, vendor_date=self.day,
+                        eligible_from=20210424, available_date=20210424, operation='exclude', candidates='bad')
+                   for code in (688565, 605289)]
+
+        def visible(table, period, at):
+            return pd.DataFrame({'_version_issuer': [688565, 605289], '_vendor_day': [self.day, self.day],
+                                 '_vendor_digest': ['bad' if at == 20210422 else 'new', 'new']})
+
+        chosen = pd.DataFrame(index=pd.MultiIndex.from_tuples([], names=['secid', 'end_date']))
+        chosen.attrs['applied_versions'] = {(entry['secid'], self.period, self.day, 20210424) for entry in records}
+        source.observations.side_effect = visible
+        source.select_observations.return_value = chosen, None
+        errors = []
+        receipts = replay.verify_disclosure_boundaries(
+            source, records=records, on_error=lambda entry, exc: errors.append((entry['secid'], str(exc))))
+        self.assertEqual([c.args[-1] for c in source.observations.call_args_list],
+                         [20210421, 20210422, 20210423, 20210424])
+        source.dates.assert_called_once()
+        self.assertEqual(source.select_observations.call_count, 2)
+        self.assertEqual([r['key'][0] for r in receipts], [605289])
+        self.assertEqual(len(errors), 1)
+        self.assertIn('20210422', errors[0][1])
+
+        # A failed shared read must not conceal an earlier-priority effective-day failure.
+        def broken(table, period, at):
+            if at in (20210423, 20210424):
+                raise ValueError(f'failed on {at}')
+            return visible(table, period, at)
+
+        source.observations.side_effect = broken
+        errors.clear()
+        self.assertEqual(replay.verify_disclosure_boundaries(
+            source, records=records, on_error=lambda entry, exc: errors.append((entry['secid'], str(exc)))), [])
+        self.assertEqual(errors, [(688565, 'failed on 20210424'), (605289, 'failed on 20210424')])
 
     def test_confirmed_financial_template_limits_general_reads_only_while_active(self):
         rows = self._rows().assign(comp_type=['2', '1'])
@@ -292,6 +372,105 @@ class ScanTest(unittest.TestCase):
             launch.reset_mock()
             self.assertEqual(replay.run_managed(guard, 0.)[0], 'paused')
             launch.assert_not_called()
+
+    def test_upgrade_pins_original_checkout_for_scan_and_admitted_factor_resume(self):
+        repo = self.root / 'repo'
+        repo.mkdir()
+        git(repo, 'init', '--quiet')
+        for name in replay._CODE_DIRS:
+            (repo / name).mkdir()
+            (repo / name / 'version').write_text('original')
+
+        def commit():
+            git(repo, 'add', '.')
+            git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                'commit', '--no-gpg-sign', '-qm', 'fixture')
+            return git(repo, 'rev-parse', 'HEAD').decode().strip()
+
+        original = commit()
+        (repo / 'src/version').write_text('new')
+        head = commit()
+        self.enterContext(patch.object(replay.PATH, 'main', repo))
+        root = self.root / 'v4'
+        scan = root / 'pit-scan'
+        scan.mkdir(parents=True)
+        baseline = self.root / 'baseline'
+        baseline.mkdir()
+        for layer in replay._LAYERS:
+            (baseline / layer).mkdir()
+        (baseline / 'snapshot-id').write_text('fixture')
+        (baseline / 'formula.sqlite').write_bytes(b'fixture')
+        policy = dict(snapshot='fixture', through=self.end, differences={}, st_source='a' * 64,
+                      formula_sha256=sha256(b'fixture').hexdigest())
+        raw = json.dumps(policy).encode()
+        (root / 'comparison.json').write_bytes(raw)
+        scope = dict(source='fixture', policy=sha256(raw).hexdigest(), commit=original, through=self.end,
+                     st_source=policy['st_source'])
+        start = root / 'operator-start.json'
+        start.write_text(json.dumps(dict(scope, snapshot='fixture')))
+        self.assertEqual(replay._generation_commit(root, head), original)
+        part = scan / 'parts' / 'income-20171231.json'
+        part.parent.mkdir()
+        part.write_bytes(b'previous partition')
+
+        def inspect_scan(root_, work, command, guard):
+            self.assertNotEqual(root_, work)
+            self.assertIn('--scan-only', command)
+            self.assertIn(str(scan), command)
+            checkout = Path(command[command.index(str(repo / '.git')) - 1]).parent
+            self.assertEqual(git(checkout, 'rev-parse', 'HEAD').decode().strip(), original)
+            raise MaintenanceYield('priority')
+
+        with (patch('src.ops.version_patch.business_lease', return_value=nullcontext()),
+              patch.object(replay, 'preflight', return_value='test'),
+              patch.object(replay, '_coordinate', side_effect=inspect_scan)):
+            with self.assertRaises(MaintenanceYield):
+                replay._launch(root, baseline, Mock())
+        self.assertEqual(part.read_bytes(), b'previous partition')
+        self.assertFalse((root / 'admission.sqlite').exists())
+        report = json.dumps(dict(through=self.end, checked=4, partitions=4, errors=[], issues=[], identity='id')).encode()
+        (scan / 'report.json').write_bytes(report)
+        (scan / 'disclosures.json').write_bytes(b'[]')
+        (scan / 'clearance.json').write_text(json.dumps(dict(
+            scope=scope, report=sha256(report).hexdigest(), disclosures=sha256(b'[]').hexdigest())))
+        request = replay._scan_request(original, root, baseline)
+        (scan / 'reviewed-input').write_text(request + sha256(report).hexdigest())
+        replay._prepare_generation(root, baseline)
+        with replay._open_admission(root, dict(scope, pit_scan='id')):
+            pass
+        ledger = root / 'results-upper' / 'existing'
+        ledger.write_bytes(b'accepted dates')
+        before = {p: p.read_bytes() for p in scan.rglob('*') if p.is_file()}
+
+        def inspect(root_, work, command, guard):
+            self.assertEqual(root_, work)
+            self.assertNotIn('--scan-only', command)
+            checkout = Path(command[command.index(str(repo / '.git')) - 1]).parent
+            self.assertEqual(git(checkout, 'rev-parse', 'HEAD').decode().strip(), original)
+            self.assertEqual((checkout / 'src/version').read_text(), 'original')
+            self.assertIn(str(checkout / 'src'), command)
+            self.assertEqual(git(repo, 'rev-parse', 'HEAD').decode().strip(), head)
+            self.assertEqual((repo / 'src/version').read_text(), 'new')
+            raise MaintenanceYield('priority')
+
+        with (patch('src.ops.version_patch.business_lease', return_value=nullcontext()),
+              patch.object(replay, 'preflight', return_value='test'),
+              patch('src.ops.financial_pit_preflight.queue_report'),
+              patch.object(replay, '_coordinate', side_effect=inspect) as run):
+            with self.assertRaises(MaintenanceYield):
+                replay._launch(root, baseline, Mock())
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(before, {p: p.read_bytes() for p in scan.rglob('*') if p.is_file()})
+            start.write_text(json.dumps(dict(scope, commit=head, snapshot='fixture')))
+            with self.assertRaisesRegex(replay.ReplayDifference, 'inconsistent'):
+                replay._launch(root, baseline, Mock())
+            start.unlink()
+            self.assertEqual(replay._generation_commit(root, head), original)
+            (scan / 'disclosures.json').write_bytes(b'corrupt')
+            with self.assertRaisesRegex(replay.ReplayDifference, 'Preserving admitted replay'):
+                replay._launch(root, baseline, Mock())
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(ledger.read_bytes(), b'accepted dates')
 
     def test_resume_reuses_approved_scan_without_opening_live_st(self):
         root, baseline = self.root / 'v4', self.root / 'baseline'

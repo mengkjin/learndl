@@ -1,0 +1,7 @@
+table,secid,end_date,vendor_date,row_sha256,available_date,evidence
+balance,300762,20260930,20261229,57953ac563f8d0a5ca847a8fd66f8e5f4d57e486194283dda1d81a253bf2dbf2,20261230,2026-081 盘后更正 https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12791256&stockid=300762
+cashflow,300762,20260630,20261229,55936e2d9384b1d995527009fd4b6102c8ce8e9464296a84b9b2334c4ffd7abe,20261230,2026-081 盘后更正同批供应商现金流行 https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12791256&stockid=300762
+income,300762,20260630,20261229,dc2564f94f0a8df5d9d2c2cf16df85133b58737dbef67e00f097c3b67f24d09d,20261230,2026-081 盘后更正 https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12791256&stockid=300762
+income,300762,20260930,20261229,f335369544662a3807b619462f94204768490687e1770382aa73d20f1337c170,20261230,2026-081 盘后更正 https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12791256&stockid=300762
+indicator,300762,20260630,20261229,a092fa05baf3276434cdc4a3f6e8b4e37c35bee0e05d58330b42e20a0f9990d6,20261230,2026-081 盘后更正 https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12791256&stockid=300762
+indicator,300762,20260930,20261229,0dbbb82f78aa66060948229d6139ebdb6b994bd50f7d2d3509092b8ac6d66f42,20261230,2026-081 盘后更正 https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12791256&stockid=300762

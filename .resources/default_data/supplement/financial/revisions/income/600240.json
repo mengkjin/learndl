@@ -1,0 +1,23 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 600240,
+        "end_date": 20250331,
+        "ann_date": 20250430
+      },
+      "published_at": "2025-04-29",
+      "source": {
+        "filing": "华业资本 2025 年第一季度报告，合并利润表",
+        "filing_url": "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11072358&stockid=600240",
+        "evidence": "合并净利润 -180512724.87 元包含少数股东损益 -31.61 元，归母净利润为 -180512693.26 元。2025-04-29 原候选 d380f455e73577b52bd6f599665865c691c7a9349ee70e06c93e12ed56ed612d 与原报吻合。2025-04-30 供应商候选 01f6b1f53226deff8a0e0d657ca5c5f113e84723a71f957bf8207acea0a22d27 误填合并净利润。按公开日次日可用，仅修正归母净利润。"
+      },
+      "fields": {
+        "n_income_attr_p": {
+          "value": -180512693.26,
+          "vendor_ann_dates": [20250430]
+        }
+      }
+    }
+  ]
+}

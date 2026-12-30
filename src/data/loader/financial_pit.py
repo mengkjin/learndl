@@ -14,7 +14,9 @@ import pandas as pd
 from src.proj import CALENDAR, DB, Logger, PATH
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, VERSION_COLUMNS
 
-from .financial_versions import FinancialVersions, canonical_dates, exclude_vendor_versions, source_row_digest
+from .financial_versions import (
+    FinancialVersions, apply_vendor_availability_floors, canonical_dates, exclude_vendor_versions, source_row_digest,
+)
 from .free_cash_flow import FREE_CASH_FLOW_START
 
 if TYPE_CHECKING:
@@ -195,6 +197,7 @@ def statement_history(table: str, period: int, versions: FinancialVersions,
     """Prepare source rows, publication dates, and compatible recovered filings."""
     raw = exclude_vendor_versions(_raw(table, period), table, period)
     exclusions = raw.attrs.get('confirmed_exclusions', ())
+    raw, _ = apply_vendor_availability_floors(raw, table, period)
     axis = 'ann_date' if table == 'indicator' else 'f_ann_date'
     if supplements is not None:
         raw = supplements.append(table, period, raw)
@@ -610,6 +613,11 @@ class FinancialPIT:
 
     def _statement(self, table: str, period: int, asof: int, general_only: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
         rows = self.observations(table, period, asof)
+        return self.select_observations(rows, table, period, asof, general_only=general_only)
+
+    def select_observations(self, rows: pd.DataFrame, table: str, period: int, asof: int, *,
+                            general_only: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Select from the same live observations used for this date's exclusion checks."""
         applied = rows.attrs.get('applied_versions', frozenset())
         visible_history, peers = statement_peers(rows, table, general_only)
         peers, _ = self.resolve_peers(peers, table, period, asof)

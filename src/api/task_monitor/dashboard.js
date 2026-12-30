@@ -128,6 +128,8 @@ const words = {
   replay_failed: ['计算失败', 'Worker failed'],
   checkpointCount: ['本轮断点数', 'Checkpoints this run'],
   lastConfirmed: ['最近确认项', 'Last verified item'],
+  'Financial PIT': ['财务 PIT 预检', 'Financial PIT'],
+  partitions: ['分区', 'partitions'],
   factor_values: ['因子值', 'Factor values'],
   risk_tables: ['风险表', 'Risk tables'],
   prepare_shards: ['准备分片', 'Preparing shards'],
@@ -806,7 +808,9 @@ function maintenanceDetail(host, name, run) {
     content.append(element('p', `${t('checkpointCount')} · ${run.checkpoint_count.toLocaleString()}`, 'muted'));
   }
   const replay = run.factor_replay;
-  if (replay) {
+  if (replay && Number.isInteger(replay.workers) && Number.isInteger(replay.limit)
+      && Number.isFinite(replay.coverage) && Number.isFinite(replay.throughput)
+      && Number.isFinite(replay.peak_bytes)) {
     const duration = seconds => Number.isFinite(seconds) ? `${(seconds / 60).toFixed(1)} min` : '—';
     const metrics = [
       `${t('replayWorkers')} ${replay.workers}/${replay.limit}`,
@@ -817,11 +821,11 @@ function maintenanceDetail(host, name, run) {
     ];
     content.append(element('p', metrics.join(' · ')));
     const ranges = element('ul');
-    for (const range of replay.ranges) {
+    for (const range of Array.isArray(replay.ranges) ? replay.ranges : []) {
       ranges.append(element('li', [`${range.first}–${range.last}`, range.date, duration(range.remaining_seconds)]
         .filter(Boolean).join(' · ')));
     }
-    content.append(ranges);
+    if (ranges.childElementCount) content.append(ranges);
   }
   const activity = run.factor_replay_activity;
   if (activity?.workers?.length) {
