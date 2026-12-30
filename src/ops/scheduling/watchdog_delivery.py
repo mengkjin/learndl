@@ -77,7 +77,7 @@ def deliver(context, sender):
             failures.append(f'{type(exc).__name__}: {exc}')
     from .run_notifications import deliver_timeout_events
     from .install_request import deliver as deliver_installation
-    from .git_update import deliver_update_emails
+    from .upgrade_notifications import deliver_update_emails
     from .autofix import deliver as deliver_autofix
     from .maintenance_gate import configured
     from src.ops.tasks.interactive import maintain

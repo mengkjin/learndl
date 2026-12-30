@@ -19,18 +19,21 @@ import psutil
 
 from src.shared.resource.host import sample_resources
 
-from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
-from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
+from src.api.web.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
+from src.api.web.page_assets import serve_page_asset
+from src.api.web.restart_control import restart_button, restart_frame_source
+from src.api.web.service_activity import guard_service_actions
+from src.api.web.service_code import capture_project_code, dashboard_code, project_code
+from src.api.web.warning import MonitorWarning, RestartTarget, WarningField, WarningSolution
+from src.api.web.warnings import warning_response
+
+from src.api.learndl_monitor.console_assets import CONSOLE_ASSETS
 from src.api.learndl_monitor.pdf_preview import serve_pdf_asset
-from src.api.learndl_monitor.service_code import capture_project_code, dashboard_code, project_code
-from src.api.learndl_monitor.warning import MonitorWarning, RestartTarget, WarningField, WarningSolution
 from src.api.learndl_monitor.archive_control import registered_request, service_code_changes
 from src.api.learndl_monitor.archive.resources import ServiceProcess, sample_service_usage
 from src.api.learndl_monitor.instances import Instances
 from src.api.learndl_monitor.preferences import Preferences
-from src.api.learndl_monitor.warnings import warning_response
-from src.api.learndl_monitor.services import ARCHIVE_SERVICES, ROOT, STATE, SERVICES, Manager, guard_service_actions
-from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
+from src.api.learndl_monitor.services import ARCHIVE_SERVICES, ROOT, STATE, SERVICES, Manager
 
 __all__ = ['main']
 _RESTART_REASONS = {
@@ -250,8 +253,8 @@ def main():
                 self.send_header('Content-Length', str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
-            elif self.path in PAGE_ASSETS:
-                serve_page_asset(self, self.path)
+            elif self.path in CONSOLE_ASSETS:
+                serve_page_asset(self, self.path, CONSOLE_ASSETS)
             elif path.startswith('/pdfjs-5.7.284/'):
                 serve_pdf_asset(self, path.removeprefix('/pdfjs-5.7.284/'))
             elif path in ('/', '/instances', '/settings', '/project-status') or path.removeprefix('/') in ARCHIVE_SERVICES:

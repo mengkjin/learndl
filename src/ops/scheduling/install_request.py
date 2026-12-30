@@ -22,6 +22,8 @@ from pathlib import Path
 
 import portalocker
 
+from src.shared.file_ops import atomic_json
+
 from .autofix_store import state_dir
 from .process_scope import boot_id
 
@@ -33,7 +35,6 @@ def directory() -> Path:
 
 
 def save(row: dict) -> None:
-    from .installer import atomic_json
     target = directory()
     target.mkdir(parents=True, exist_ok=True)
     atomic_json(target / f'{row["id"]}.json', row)
@@ -177,7 +178,6 @@ def deliver(sender) -> bool:
                         latest['waiting_notified_at'] = time.time()
                     else:
                         latest['notified'] = True
-                    from .installer import atomic_json
                     atomic_json(path, latest)
                     if current().get('id') == row['id']:
                         save(latest)

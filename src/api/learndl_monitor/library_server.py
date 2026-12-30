@@ -14,15 +14,18 @@ from zipfile import BadZipFile
 
 import psutil
 
+from src.api.web.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin
+from src.api.web.page_assets import serve_page_asset
+from src.api.web.restart_control import restart_frame_source
+from src.api.web.service_activity import guard_service_actions
+from src.api.web.service_code import capture_project_code, project_code
+from src.api.web.warnings import warning_response
+
 from .artifact_library import Library, open_folder, open_local
-from .access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin
 from .mail_html import static_mail_html
-from .restart_control import restart_frame_source
-from .page_assets import PAGE_ASSETS, serve_page_asset
+from .console_assets import CONSOLE_ASSETS
 from .pdf_preview import serve_pdf_asset
-from .warnings import warning_response
-from .services import MODEL_SERVICES, SERVICES, STATE, guard_service_actions
-from .service_code import capture_project_code, project_code
+from .services import MODEL_SERVICES, SERVICES, STATE
 
 
 __all__ = ['main', 'library_markup']
@@ -87,8 +90,8 @@ def main(kind, *, state=STATE):
             if is_guest(self.headers) and (management or url.path == '/api/model-management'
                                            or kind != 'mail_archive' and url.path == '/manage'):
                 return self.reply({'error': ADMIN_REQUIRED}, 403)
-            if url.path in PAGE_ASSETS:
-                return serve_page_asset(self, url.path)
+            if url.path in CONSOLE_ASSETS:
+                return serve_page_asset(self, url.path, CONSOLE_ASSETS)
             pdf_member = url.path.removeprefix('/pdfjs-5.7.284/')
             if kind == 'model_preview' and pdf_member != url.path:
                 return serve_pdf_asset(self, pdf_member)

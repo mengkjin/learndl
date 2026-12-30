@@ -3,9 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import nullcontext, suppress
-from functools import wraps
 import json
-from pathlib import Path
 import secrets
 import threading
 from urllib.request import Request
@@ -14,6 +12,7 @@ from urllib.parse import urlsplit
 import portalocker
 import psutil
 
+from src.api.web.service_activity import service_activity
 from src.ops.dashboard_processes import DashboardProcesses
 from src.ops.monitor_services import (
     SERVICE_GROUPS, ServiceGroup,
@@ -23,35 +22,8 @@ from src.ops.paths import ROOT, MONITOR_STATE as STATE
 
 __all__ = [
     'ROOT', 'STATE', 'SERVICES', 'MODEL_SERVICES', 'ARCHIVE_SERVICES', 'SERVICE_GROUPS',
-    'ServiceGroup', 'Manager', 'open_loopback', 'stop_processes', 'service_activity', 'guard_service_actions',
+    'ServiceGroup', 'Manager', 'open_loopback', 'stop_processes',
 ]
-
-
-def service_activity(state: Path, key: str, *, shared=False):
-    """Exclude service actions while an automatic restart replaces their worker."""
-    mode = portalocker.LOCK_SH if shared else portalocker.LOCK_EX
-    return portalocker.Lock(state / f'{key}.activity.lock', timeout=0, fail_when_locked=True,
-                            flags=mode | portalocker.LOCK_NB)
-
-
-def guard_service_actions(state: Path, key: str, *, enabled=True):
-    def decorate(method):
-        if not enabled:
-            return method
-
-        @wraps(method)
-        def guarded(handler):
-            lock = service_activity(state, key, shared=True)
-            try:
-                lock.acquire()
-            except portalocker.exceptions.LockException:
-                return handler.reply({'error': 'A service operation is in progress. Try again shortly.'}, 409)
-            try:
-                return method(handler)
-            finally:
-                lock.release()
-        return guarded
-    return decorate
 
 
 class _ServiceBusy(ValueError):
@@ -137,7 +109,7 @@ class Manager(ServiceProcesses):
 
         def run():
             from .archive_control import service_code_changes
-            from .service_code import dashboard_code
+            from src.api.web.service_code import dashboard_code
 
             try:
                 for key in sorted(confirmed, key=lambda item: item == 'experiments'):

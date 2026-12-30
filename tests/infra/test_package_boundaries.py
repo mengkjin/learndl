@@ -52,7 +52,9 @@ class PackageBoundaryTest(unittest.TestCase):
             ('src/ops', ('src.api',)),
             ('src/api/pkgs', ('src.api.cli',)),
             ('src/api/interaction', ('src.api.cli', 'src.api.pkgs')),
-            ('src/api/learndl_monitor', ('src.api.cli',)),
+            ('src/api/learndl_monitor', ('src.api.cli', 'src.api.task_monitor')),
+            ('src/api/task_monitor', ('src.api.cli', 'src.api.learndl_monitor')),
+            ('src/api/web', ('src.api.cli', 'src.api.learndl_monitor', 'src.api.task_monitor')),
             ('src/data', ('src.ops', 'src.api', 'src.res')),
             ('src/proj', ('src.api', 'src.ops', 'src.res', 'src.data')),
         ]
@@ -110,6 +112,22 @@ class PackageBoundaryTest(unittest.TestCase):
                 for name in imported_modules(path, node):
                     self.assertFalse(name == 'src.api' or name.startswith('src.api.'),
                                      f'{path.relative_to(ROOT)} imports {name}')
+
+    def test_operational_metadata_does_not_load_execution_modules(self):
+        subprocess.run([sys.executable, '-B', '-c', """
+import sys
+from src.ops.scheduling import idle_queue, install_impact, install_request, maintenance_notice
+from src.ops.remote_operations import paths, reports
+from src.ops.tasks import ScriptHeader, ScriptParamInput, param_schema, script_header
+assert ScriptHeader is script_header.ScriptHeader
+assert ScriptParamInput is script_header.ScriptParamInput
+assert reports.receipt_database is paths.receipt_database
+for name in (
+    'src.ops.remote_operations.service', 'src.ops.tasks.script', 'src.ops.scheduling.idle_worklist',
+    'src.ops.scheduling.installer', 'src.ops.scheduling.git_update', 'src.ops.watchdog',
+):
+    assert name not in sys.modules, name
+"""], cwd=ROOT, check=True, timeout=30)
 
     def test_console_and_maintenance_queries_do_not_load_workers(self):
         subprocess.run([sys.executable, '-B', '-c', """

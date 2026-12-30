@@ -173,7 +173,7 @@ def finish(store: RunStore, run: dict, evidence: dict, detail: str) -> None:
         elif issues := evidence.get('input_issues'):
             _input_faults(db, model, build, issues, run['id'], now)
         elif run['phase'] in {'error', 'killed'}:
-            from .idle_worklist import settings
+            from .idle_queue import settings
             from .recovery import recovery_plan
 
             recovery = recovery_plan(store, run, settings(), now=now)

@@ -12,7 +12,7 @@ from typing import cast
 from unittest.mock import Mock, patch
 
 from src.ops import cli_recovery, monitor_lock, patch_diagnostics, patch_services
-from src.ops.scheduling import git_update
+from src.ops.scheduling import upgrade_mail_store, upgrade_notifications
 from src.ops.version_patch import AttemptRecord
 from src.shared.file_ops import atomic_json
 
@@ -39,15 +39,15 @@ class PatchDiagnosticsTest(unittest.TestCase):
         self.assertEqual(json.loads((self.root / 'failure.json').read_text()), summary)
 
         sender = Mock(side_effect=[False, True])
-        with patch.object(git_update, 'runtime_dir', return_value=self.root):
-            git_update.queue_version_failure(self.attempt)
-            git_update.queue_version_failure(self.attempt)
-            self.assertEqual(git_update.version_failure_mail_status('attempt'), 'queued')
-            self.assertFalse(git_update.deliver_update_emails(sender))
-            self.assertEqual(git_update.version_failure_mail_status('attempt'), 'waiting for retry')
-            self.assertTrue(git_update.deliver_update_emails(sender))
-            self.assertEqual(git_update.version_failure_mail_status('attempt'), 'SMTP accepted')
-            self.assertTrue(git_update.deliver_update_emails(sender))
+        with patch.object(upgrade_mail_store, 'runtime_dir', return_value=self.root):
+            upgrade_notifications.queue_version_failure(self.attempt)
+            upgrade_notifications.queue_version_failure(self.attempt)
+            self.assertEqual(upgrade_mail_store.version_failure_mail_status('attempt'), 'queued')
+            self.assertFalse(upgrade_notifications.deliver_update_emails(sender))
+            self.assertEqual(upgrade_mail_store.version_failure_mail_status('attempt'), 'waiting for retry')
+            self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
+            self.assertEqual(upgrade_mail_store.version_failure_mail_status('attempt'), 'SMTP accepted')
+            self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
         self.assertEqual(sender.call_count, 2)
         for delivery in sender.call_args_list:
             self.assertIn('Different files', delivery.args[1])

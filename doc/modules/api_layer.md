@@ -29,6 +29,7 @@ src/api/
 │   ├── files.py          # Git, model archive, log cleanup, WezTerm config
 │   ├── research.py       # Single-model schedule training
 │   └── source_code.py    # Dependency checks, code hygiene
+├── web/                  # Access checks, warnings, restart controls and shared page assets
 ├── learndl_monitor/      # Local web console and service manager
 ├── task_monitor/         # Task dashboard and web API
 └── contract.py           # APIEndpoint discovery and [API Interaction] schema
@@ -103,7 +104,8 @@ The CLI and Task Center use `src.ops.tasks` for script discovery, task persisten
 | Class | File | Role |
 |-------|------|------|
 | `PathItem` | `script.py` | Script/folder discovery under `PATH.scpt` |
-| `ScriptHeader` | `script.py` | YAML header parsed from script comment block |
+| `ScriptHeader`, `ScriptParamInput` | `script_header.py` | Parse the header and normalize parameter declarations |
+| `ScriptParamSchema` | `param_schema.py` | Merge header metadata and signature defaults |
 | `ScriptRunner` | `script.py` | Build tasks, preview commands, expose params |
 | `TaskDatabase` | `database.py` | SQLite persistence for tasks |
 | `TaskQueue` | `queue.py` | In-memory ordered task list with filters |

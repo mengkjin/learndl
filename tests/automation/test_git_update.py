@@ -24,7 +24,7 @@ from unittest.mock import Mock, patch
 import portalocker
 import psutil
 
-from src.ops.scheduling import checkout, maintenance_activity
+from src.ops.scheduling import checkout, maintenance_activity, upgrade_mail_store, upgrade_notifications, git_block_notice
 
 from src.ops.scheduling import git_update as updater
 from src.ops.watchdog import JobResult, WatchdogJob, run_watchdog
@@ -54,6 +54,7 @@ class GitUpdateTest(unittest.TestCase):
         self.training_blocker = maintenance_activity.training_blocker
         self.busy = self.enterContext(patch.object(maintenance_activity, 'training_blocker', return_value=None))
         self.enterContext(patch.object(updater, 'runtime_dir', return_value=self.root / 'runtime'))
+        self.enterContext(patch.object(upgrade_mail_store, 'runtime_dir', return_value=self.root / 'runtime'))
         self.enterContext(patch('src.proj.MACHINE', SimpleNamespace(platform_server=True, name='test-server')))
 
     def git(self, directory, *args):
@@ -95,7 +96,7 @@ class GitUpdateTest(unittest.TestCase):
         self.assertEqual(updated['follow_up'], ['Watchdog installation: current'])
         self.assertEqual(self.git(self.checkout, 'status', '--porcelain'), '')
         sender = Mock(return_value=True)
-        self.assertTrue(updater.deliver_update_emails(sender, notice_id=updated['notification_id']))
+        self.assertTrue(upgrade_notifications.deliver_update_emails(sender, notice_id=updated['notification_id']))
         self.assertIn('Follow-up: Watchdog installation: current', sender.call_args.args[1])
 
     def test_incompatible_process_contract_blocks_checkout_before_switching_files(self):
@@ -196,7 +197,7 @@ class GitUpdateTest(unittest.TestCase):
         config = {'scheduler_version': 3, 'version_patch': True, 'watchdog': {'jobs': {task: {'enabled': True}}}}
         for module in (channels, priority, data_maintenance, schedule_config):
             self.enterContext(patch.object(module, 'installed_config', return_value=config))
-        for module in (updater, schedule_config, data_maintenance, runtime_state):
+        for module in (updater, upgrade_mail_store, schedule_config, data_maintenance, runtime_state):
             self.enterContext(patch.object(module, 'runtime_dir', return_value=runtime))
         self.enterContext(patch('src.ops.scheduling.autofix_store.state_dir', return_value=control))
         self.enterContext(patch.object(maintenance_gate, 'state_dir', return_value=control))
@@ -220,7 +221,6 @@ class GitUpdateTest(unittest.TestCase):
         runs.put(run)
         self.enterContext(patch.object(maintenance_activity, 'active_runs', side_effect=runs.active))
         self.busy.side_effect = self.training_blocker
-        self.enterContext(patch.object(updater, 'RunStore', return_value=runs))
         self.enterContext(patch.object(FitLock, 'is_held', return_value=False))
         self.enterContext(patch.object(PATH, 'lc_machine', self.root))
 
@@ -325,16 +325,16 @@ class GitUpdateTest(unittest.TestCase):
         result = self.update()
         self.assertIn('notification_id', result)
         sender = Mock(side_effect=[False, OSError('SMTP unavailable'), True])
-        self.assertFalse(updater.deliver_update_emails(sender))
-        self.assertFalse(updater.deliver_update_emails(sender))
-        self.assertTrue(updater.deliver_update_emails(sender))
+        self.assertFalse(upgrade_notifications.deliver_update_emails(sender))
+        self.assertFalse(upgrade_notifications.deliver_update_emails(sender))
+        self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
         self.assertIn(self.before, sender.call_args.args[1])
         self.assertIn(self.after, sender.call_args.args[1])
         self.assertIn('code.py', sender.call_args.args[1])
         self.assertIn('test-server', sender.call_args.args[0])
         self.assertEqual(self.update()['status'], 'up_to_date')
-        updater.queue_update_email(result, self.checkout)
-        self.assertTrue(updater.deliver_update_emails(sender))
+        upgrade_notifications.queue_update_email(result, self.checkout)
+        self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
         self.assertEqual(sender.call_count, 3)
 
     def test_deferred_or_failed_pull_does_not_queue_success_mail(self):
@@ -344,7 +344,7 @@ class GitUpdateTest(unittest.TestCase):
         self.git(self.checkout, 'remote', 'set-url', 'origin', str(self.root / 'missing'))
         self.assertEqual(self.update()['status'], 'error')
         sender = Mock()
-        self.assertTrue(updater.deliver_update_emails(sender))
+        self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
         sender.assert_not_called()
 
     def test_dirty_staged_untracked_and_in_progress_are_preserved(self):
@@ -375,43 +375,43 @@ class GitUpdateTest(unittest.TestCase):
         sender = Mock(side_effect=[False, True, True])
         with patch.object(updater.time, 'time', return_value=4599):
             self.update()
-        updater.deliver_update_emails(sender)
+        upgrade_notifications.deliver_update_emails(sender)
         sender.assert_not_called()
         with patch.object(updater.time, 'time', return_value=4600):
             self.update()
-        self.assertFalse(updater.deliver_update_emails(sender))
+        self.assertFalse(upgrade_notifications.deliver_update_emails(sender))
         first = sender.call_args
-        self.assertTrue(updater.deliver_update_emails(sender))
+        self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
         self.assertEqual(first, sender.call_args)
         self.assertIn('Git Update Paused', first.args[0])
         self.assertIn('?? manual.log', first.args[1])
         self.assertNotIn('private log contents', first.args[1])
         self.assertIn('Automatic checkout stays paused while local changes remain.', first.args[1])
         self.update()
-        updater.deliver_update_emails(sender)
+        upgrade_notifications.deliver_update_emails(sender)
         self.assertEqual(sender.call_count, 2)
         # Observing a clean checkout closes the episode; recurrence can notify.
         log.unlink()
-        self.assertIsNone(updater.repository_blocker(self.checkout, time.monotonic() + 10))
+        self.assertIsNone(checkout.repository_blocker(self.checkout, time.monotonic() + 10))
         log.write_text('new episode')
         with patch.object(updater.time, 'time', return_value=100000):
             self.update()
         with patch.object(updater.time, 'time', return_value=103600):
             self.update()
-        updater.deliver_update_emails(sender)
+        upgrade_notifications.deliver_update_emails(sender)
         self.assertEqual(sender.call_count, 3)
         self.assertNotEqual(first.kwargs['delivery_id'], sender.call_args.kwargs['delivery_id'])
 
     def test_legacy_dirty_notice_is_not_repeated_after_schema_upgrade(self):
-        store = updater._mail_store()
+        store = upgrade_mail_store.UpgradeMailStore()
         with store.connect() as db:
             db.execute('CREATE TABLE git_repository_notice '
                        '(repository TEXT PRIMARY KEY, notice_id TEXT NOT NULL)')
             db.execute('INSERT INTO git_repository_notice VALUES (?,?)',
                        (str(self.checkout.resolve()), 'already-notified'))
-        updater._record_repository_status(self.checkout, '?? manual.log')
+        git_block_notice.observe_changes(self.checkout, '?? manual.log')
         sender = Mock()
-        updater.deliver_update_emails(sender)
+        upgrade_notifications.deliver_update_emails(sender)
         sender.assert_not_called()
         with store.connect() as db:
             self.assertIn('first_seen', [row[1] for row in db.execute('PRAGMA table_info(git_repository_notice)')])
@@ -420,9 +420,9 @@ class GitUpdateTest(unittest.TestCase):
         import time
         (self.checkout / '.git' / 'info' / 'exclude').write_text('ignored.log\n')
         (self.checkout / 'ignored.log').write_text('runtime output')
-        self.assertIsNone(updater.repository_blocker(self.checkout, time.monotonic() + 10))
+        self.assertIsNone(checkout.repository_blocker(self.checkout, time.monotonic() + 10))
         sender = Mock()
-        updater.deliver_update_emails(sender)
+        upgrade_notifications.deliver_update_emails(sender)
         sender.assert_not_called()
 
     def test_local_commit_branch_and_detached_head_never_rewritten(self):
@@ -503,30 +503,30 @@ class GitUpdateTest(unittest.TestCase):
         sender = Mock(side_effect=[False, True, True])
         for now in (1000, 4599):
             with patch.object(notices.time, 'time', return_value=now):
-                blocker = updater.repository_blocker(self.checkout, time.monotonic()+10)
+                blocker = checkout.repository_blocker(self.checkout, time.monotonic()+10)
                 assert blocker is not None
                 self.assertIn('index.lock', blocker)
-        updater.deliver_update_emails(sender)
+        upgrade_notifications.deliver_update_emails(sender)
         sender.assert_not_called()
         for now in (4600, 100000):
             with patch.object(notices.time, 'time', return_value=now):
-                updater.repository_blocker(self.checkout, time.monotonic()+10)
-        self.assertFalse(updater.deliver_update_emails(sender))
+                checkout.repository_blocker(self.checkout, time.monotonic()+10)
+        self.assertFalse(upgrade_notifications.deliver_update_emails(sender))
         first = sender.call_args
-        self.assertTrue(updater.deliver_update_emails(sender))
+        self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
         self.assertEqual(first, sender.call_args)
-        updater.deliver_update_emails(sender)
+        upgrade_notifications.deliver_update_emails(sender)
         self.assertEqual(sender.call_count, 2)
         self.assertIn('index.lock', first.args[1])
         self.assertTrue(lock.exists())
         lock.unlink()
-        updater.repository_blocker(self.checkout, time.monotonic()+10)
+        checkout.repository_blocker(self.checkout, time.monotonic()+10)
         # Unfinished operations share the same conservative notification policy.
         (self.checkout / '.git' / 'MERGE_HEAD').write_text(self.after)
         for now in (101000, 104600):
             with patch.object(notices.time, 'time', return_value=now):
-                updater.repository_blocker(self.checkout, time.monotonic()+10)
-        updater.deliver_update_emails(sender)
+                checkout.repository_blocker(self.checkout, time.monotonic()+10)
+        upgrade_notifications.deliver_update_emails(sender)
         self.assertEqual(sender.call_count, 3)
         self.assertIn('MERGE_HEAD', sender.call_args.args[1])
 
@@ -641,7 +641,7 @@ class WatchdogUpdateOrderTest(unittest.TestCase):
             jobs = [WatchdogJob('git_auto_update', 300, lambda _: (order.append('git') or JobResult(stats={'status': 'error', 'reason': 'offline'}))),
                     WatchdogJob('maintenance', 60, lambda _: (order.append('maintenance') or JobResult()))]
             with patch('src.ops.scheduling.config.installed_config', return_value=None), \
-                 patch.object(updater, 'runtime_dir', return_value=root), \
+                 patch.object(upgrade_mail_store, 'runtime_dir', return_value=root), \
                  patch('src.ops.watchdog._deliver_alerts', side_effect=lambda **_: (order.append('alerts') or True)), \
                  patch('src.ops.scheduling.run_notifications.deliver_timeout_events', side_effect=lambda _: (order.append('mail') or True)):
                 args: dict[str, Any] = dict(task_db=Mock(), cache=Mock(), units=[], state_path=root / 'state.json', email_sender=Mock(), jobs=jobs)
@@ -657,10 +657,10 @@ class WatchdogUpdateOrderTest(unittest.TestCase):
             root = Path(temp)
             result: dict[str, Any] = dict(status='updated', before='a' * 40, after='b' * 40, changed_files=['code.py'])
             def update(_):
-                result['notification_id'] = updater.queue_update_email(result, root)
+                result['notification_id'] = upgrade_notifications.queue_update_email(result, root)
                 return JobResult(stats=cast(dict[str, object], result))
             job = WatchdogJob('git_auto_update', 300, update)
-            with patch.object(updater, 'runtime_dir', return_value=root), \
+            with patch.object(upgrade_mail_store, 'runtime_dir', return_value=root), \
                  patch('src.ops.scheduling.config.installed_config', return_value=None), \
                  patch('src.ops.watchdog._deliver_alerts', return_value=True), \
                  patch('src.ops.scheduling.run_notifications.deliver_timeout_events', return_value=True):

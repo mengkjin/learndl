@@ -12,7 +12,7 @@ from src.api.cli.launcher import DirectCallHub
 from src.api.cli.script import RunPipelineScript
 from src.api.cli import script_params
 from src.ops.tasks.param_schema import ScriptParamSchema
-from src.ops.tasks.script import ScriptParamInput
+from src.ops.tasks.script_header import ScriptParamInput
 
 __all__ = []
 

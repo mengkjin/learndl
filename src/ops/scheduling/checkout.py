@@ -12,7 +12,7 @@ import subprocess
 
 from .config import runtime_dir
 
-__all__ = ['GitUpdateError', 'run_git', 'clean_head', 'checkout_status']
+__all__ = ['GitUpdateError', 'run_git', 'clean_head', 'checkout_status', 'repository_blocker']
 
 
 def clean_head(root: Path) -> str | None:
@@ -95,3 +95,26 @@ def run_git(root: Path, args: list[str], deadline: float, *, allow_failure: bool
         if process.returncode:
             return ''
         return output.rstrip('\n') if '--porcelain=v1' in args else output.strip()
+
+
+def repository_blocker(root: Path, deadline: float) -> str | None:
+    if run_git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], deadline, allow_failure=True) != 'master':
+        return 'current branch is not master'
+    from .git_block_notice import MARKERS, observe, observe_changes
+    markers = []
+    for name in MARKERS:
+        path = Path(run_git(root, ['rev-parse', '--git-path', name], deadline))
+        path = path if path.is_absolute() else root / path
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            continue
+        markers.append(dict(path=str(path), mtime=info.st_mtime, size=info.st_size))
+    observe(root, markers)
+    if markers:
+        return 'another Git operation is in progress: ' + ', '.join(item['path'] for item in markers)
+    status = run_git(root, ['-c', 'core.quotePath=true', 'status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=none'], deadline)
+    observe_changes(root, status)
+    if status:
+        return 'local changes or untracked files'
+    return None

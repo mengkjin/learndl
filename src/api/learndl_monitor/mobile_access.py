@@ -15,10 +15,14 @@ from urllib.parse import urlsplit
 import psutil
 
 from src.ops.console import logger
-from .access import GUEST_SERVICES, ROLE_HEADER
+from src.api.web.access import GUEST_SERVICES, ROLE_HEADER
 from .services import SERVICES, STATE
 
-__all__ = ['main']
+__all__ = [
+    'MOBILE', 'CONFIG', 'HTTPD', 'TAILSCALE', 'GATEWAY', 'Route',
+    'OPTUNA_READ', 'OPTUNA_POST', 'OPTUNA_PUT', 'TENSORBOARD_EXPERIMENT', 'TENSORBOARD_QUERY', 'TENSORBOARD_READ',
+    'record_route', 'ports', 'apache_config', 'serve_config', 'reconcile', 'main',
+]
 
 MOBILE = STATE / 'mobile'
 CONFIG = MOBILE / 'httpd.conf'

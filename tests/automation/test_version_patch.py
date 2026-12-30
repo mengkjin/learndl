@@ -19,11 +19,11 @@ import portalocker
 
 from src.ops import version_patch as version
 from src.ops import patch_admission, upgrade_requests
-from src.ops.scheduling import checkout, desktop_status, desktop_upgrade
+from src.ops.scheduling import checkout, desktop_status, desktop_upgrade, upgrade_mail_store, upgrade_notifications
 from src.ops.scheduling import autofix, calendar_lanes, channels, git_update, priority, runner
 from src.ops.scheduling.autofix_store import Store, initialize
 from src.ops.scheduling import maintenance_gate, worker_bootstrap
-from src.ops.scheduling import idle_worklist as idle
+from src.ops.scheduling import idle_queue, idle_worklist as idle
 from src.ops.scheduling.run_store import RunStore
 
 __all__ = ['ReleaseNotesTest', 'VersionPatchTest']
@@ -51,6 +51,7 @@ class VersionPatchTest(unittest.TestCase):
         self.runtime = self.root.parent / 'runtime'
         self.scheduling = self.runtime / 'scheduling'
         self.scheduling.mkdir(parents=True)
+        self.enterContext(patch.object(upgrade_mail_store, 'runtime_dir', side_effect=lambda: self.scheduling))
         self.git('init', '-b', 'master')
         self.git('config', 'user.name', 'Test')
         self.git('config', 'user.email', 'test@example.invalid')
@@ -72,7 +73,7 @@ class VersionPatchTest(unittest.TestCase):
         self.enterContext(patch.object(upgrade_requests, 'execution_mode', return_value='desktop'))
         self.enterContext(patch.object(maintenance_gate, 'permit', return_value=nullcontext()))
         self.enterContext(patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value=None))
-        self.enterContext(patch.object(git_update, 'queue_version_failure'))
+        self.enterContext(patch.object(upgrade_notifications, 'queue_version_failure'))
         return state, settings
 
     def desktop_upstream(self):
@@ -376,7 +377,7 @@ class VersionPatchTest(unittest.TestCase):
             self.assertEqual(upgrade_requests.read(self.scheduling)['phase'], 'cancelled')
 
     def test_monitor_mode_change_requires_new_confirmation_and_releases_queued_warning(self):
-        from src.api.learndl_monitor.warnings import _collect
+        from src.api.web.warnings import _collect
 
         self.release('0.7.2')
         self.patch_file('0.7.2', '001_example', 'def apply(ctx): pass\ndef verify(ctx): return True\n')
@@ -527,7 +528,7 @@ def verify(ctx): return True
         origin = self.desktop_upstream()
         options = {'enabled': True}
         self.enterContext(patch.object(git_update, '_installation_summary', return_value='unchanged'))
-        self.enterContext(patch.object(git_update, 'queue_update_email', return_value='test'))
+        self.enterContext(patch.object(upgrade_notifications, 'queue_update_email', return_value='test'))
 
         def pull(kind, full, base='0.8.2'):
             updated = git_update._channel_update(self.root, options)
@@ -575,7 +576,7 @@ def verify(ctx): return True
         self.git_worker(self.control())
         origin = self.desktop_upstream()
         before = self.git('rev-parse', 'HEAD')
-        self.enterContext(patch.object(git_update, 'queue_update_email', side_effect=AssertionError))
+        self.enterContext(patch.object(upgrade_notifications, 'queue_update_email', side_effect=AssertionError))
         for mode in ('mixed', 'tamper', 'extra', 'missing', 'baseline', 'downgrade', 'reset', 'parent',
                      'migration', 'patch_ledger', 'patch_admission'):
             with self.subTest(mode=mode):
@@ -615,7 +616,7 @@ def verify(ctx): return True
         self.git_worker(self.control())
         origin = self.desktop_upstream()
         options = {'enabled': True}
-        with patch.object(git_update, 'queue_update_email', return_value='test'):
+        with patch.object(upgrade_notifications, 'queue_update_email', return_value='test'):
             self._experiment(origin, 'one', 'file.txt', 'first')
             self.assertEqual(git_update._channel_update(self.root, options)['status'], 'updated')
             self.assertEqual(git_update._channel_update(self.root, options, verify_only=True)['status'], 'verified')
@@ -635,7 +636,7 @@ def verify(ctx): return True
         origin = self.desktop_upstream()
         self._experiment(origin, 'one', 'one.txt', 'one')
         options = {'enabled': True}
-        with patch.object(git_update, 'queue_update_email', return_value='test'):
+        with patch.object(upgrade_notifications, 'queue_update_email', return_value='test'):
             result = git_update._channel_update(self.root, options)
         self.assertEqual(result['status'], 'updated', result)
         pending = priority.read(store)
@@ -648,11 +649,12 @@ def verify(ctx): return True
 from pathlib import Path
 import sys
 from unittest.mock import patch
-from src.ops.scheduling import git_update, priority
+from src.ops.scheduling import git_update, priority, upgrade_notifications, upgrade_mail_store
 root, runtime, control = map(Path, sys.argv[1:])
 with (patch.object(git_update, 'runtime_dir', return_value=runtime),
+      patch.object(upgrade_mail_store, 'runtime_dir', return_value=runtime),
       patch('src.ops.scheduling.maintenance_activity.training_blocker', return_value=None),
-      patch.object(git_update, '_publish_verified_update'),
+      patch.object(upgrade_notifications, 'publish_verified_update'),
       patch('src.ops.scheduling.autofix_store.state_dir', return_value=control),
       patch('src.ops.scheduling.maintenance_gate.state_dir', return_value=control),
       patch('src.ops.scheduling.config.installed_config', return_value={'scheduler_version': 3}),
@@ -716,10 +718,10 @@ def verify(ctx):
         self.assertEqual(len(list(version.ledger_path(self.runtime).parent.glob('attempts/*/backup/example.json'))), 1)
 
         sender = Mock(side_effect=[False, True])
-        with patch.object(git_update, 'runtime_dir', return_value=self.scheduling):
-            self.assertFalse(git_update.deliver_update_emails(sender))
-            self.assertTrue(git_update.deliver_update_emails(sender))
-            self.assertTrue(git_update.deliver_update_emails(sender))
+        with patch.object(upgrade_mail_store, 'runtime_dir', return_value=self.scheduling):
+            self.assertFalse(upgrade_notifications.deliver_update_emails(sender))
+            self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
+            self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
         self.assertEqual(sender.call_count, 2)
         self.assertEqual(sender.call_args_list[0], sender.call_args_list[1])
         self.assertIn('Data version: 0.7.1 -> 0.7.11', sender.call_args.args[1])
@@ -733,7 +735,7 @@ def verify(ctx):
         self.commit()
         self.assertEqual(self.apply()['status'], 'blocked')
         enqueue = Mock()
-        version.queue_completed_batches(self.runtime, enqueue)
+        upgrade_mail_store.queue_completed_batches(self.runtime, enqueue)
         enqueue.assert_not_called()
 
         second.write_text(script % 'True')
@@ -741,10 +743,10 @@ def verify(ctx):
         self.assertEqual(self.apply(retry='0.7.2/002')['patches'], ['0.7.2/002'])
         enqueue.side_effect = OSError('mail store unavailable')
         with self.assertRaisesRegex(OSError, 'mail store unavailable'):
-            version.queue_completed_batches(self.runtime, enqueue)
+            upgrade_mail_store.queue_completed_batches(self.runtime, enqueue)
         enqueue.side_effect = None
-        version.queue_completed_batches(self.runtime, enqueue)
-        version.queue_completed_batches(self.runtime, enqueue)
+        upgrade_mail_store.queue_completed_batches(self.runtime, enqueue)
+        upgrade_mail_store.queue_completed_batches(self.runtime, enqueue)
         self.assertEqual(enqueue.call_count, 2)
         self.assertEqual(enqueue.call_args_list[0], enqueue.call_args_list[1])
         self.assertEqual(json.loads(enqueue.call_args.args[1])['patches'], ['0.7.2/002'])
@@ -1219,13 +1221,14 @@ def verify(ctx):
 """)
         self.commit()
         store = RunStore(self.scheduling / 'runs.sqlite')
-        request = dict(id='queued-model', task='model', version='model-v1', owner=idle.OWNER, phase='queued')
+        request = dict(id='queued-model', task='model', version='model-v1', owner=idle_queue.OWNER, phase='queued')
         store.put(request)
+        self.enterContext(patch.object(idle_queue, 'runtime_dir', return_value=self.scheduling))
         self.enterContext(patch.object(idle, 'runtime_dir', return_value=self.scheduling))
         self.enterContext(patch.object(patch_admission, 'business_lease', partial(patch_admission.business_lease, root=self.root)))
         self.enterContext(patch.object(idle, 'RunStore', return_value=store))
         self.enterContext(patch.object(ScriptLock, 'LOCK_DIR', self.scheduling / 'script_lock'))
-        self.enterContext(patch.object(idle, 'installed_config', return_value={'watchdog': {'jobs': {
+        self.enterContext(patch.object(idle_queue, 'installed_config', return_value={'watchdog': {'jobs': {
             'idle_worklist': {'enabled': True}}}}))
         self.enterContext(patch.object(idle, 'idle_reason', return_value=None))
         self.enterContext(patch.object(idle, 'candidate', return_value=request))
@@ -1235,7 +1238,7 @@ def verify(ctx):
         def assert_waiting(reason):
             self.assertIn(reason, idle.dispatch({'enabled': True}, store)['idle_worklist'])
             self.assertEqual(idle.worker(), 0)
-            self.assertEqual(store.owned(idle.OWNER), [request])
+            self.assertEqual(store.owned(idle_queue.OWNER), [request])
             launch.assert_not_called()
 
         self.assertEqual(idle.worker(), 0)
@@ -1263,8 +1266,9 @@ def verify(ctx):
 
     def test_worklist_waits_for_first_ledger_on_legacy_install(self):
         self.use_fresh_runtime()
-        with (patch.object(idle, 'runtime_dir', return_value=self.scheduling),
-              patch.object(idle, 'installed_config', return_value={'scheduler_version': 3}),
+        with (patch.object(idle_queue, 'runtime_dir', return_value=self.scheduling),
+              patch.object(idle, 'runtime_dir', return_value=self.scheduling),
+              patch.object(idle_queue, 'installed_config', return_value={'scheduler_version': 3}),
               patch.object(idle, 'RunStore') as store):
             self.assertIn('migration check failed', idle.dispatch({'enabled': True})['idle_worklist'])
             self.assertEqual(idle.worker(), 0)
@@ -1471,7 +1475,7 @@ sys.stdin.buffer.read()
         location.write_text('def apply(ctx): pass\ndef verify(ctx): return True\n')
         self.git('-C', str(origin), 'add', '.')
         self.git('-C', str(origin), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'upgrade')
-        with patch.object(git_update, 'queue_update_email', return_value='notice'):
+        with patch.object(upgrade_notifications, 'queue_update_email', return_value='notice'):
             result = git_update._channel_update(self.root, {'enabled': True})
         self.assertEqual(result['status'], 'updated')
         self.assertTrue(result['checkout_attempted'])
@@ -1559,7 +1563,7 @@ sys.stdin.buffer.read()
             self.assertEqual(result['status'], expected, result)
             return version.status(self.root, self.runtime)['records']
 
-        with patch.object(git_update, 'queue_update_email', return_value='notice'):
+        with patch.object(upgrade_notifications, 'queue_update_email', return_value='notice'):
             publish('broken release')
             self.assertEqual(worker('updated'), [])
             attempts = worker('blocked')
@@ -1656,7 +1660,7 @@ sys.stdin.buffer.read()
         (self.scheduling / 'installed.json').write_text('{"scheduler_version": 3}')
         with (patch.object(priority, 'enabled', return_value=True),
               patch('src.ops.scheduling.autofix_store.state_dir', return_value=control),
-              patch.object(git_update, 'repository_blocker', return_value=None)):
+              patch.object(checkout, 'repository_blocker', return_value=None)):
             result = git_update._admitted_update(self.root, {}, migrate=lambda: {'status': 'blocked', 'reason': 'test'})
             self.assertEqual(result['status'], 'blocked')
             self.assertTrue(worker_bootstrap.wait_for_code(control, 'lane'))
@@ -1671,12 +1675,12 @@ sys.stdin.buffer.read()
                                     attempt=1, status='failed', log_path='/tmp/patch.log',
                                     started=1, finished=2, error='verification failed', path='patch.py', digest='test')
         sender = Mock(side_effect=[False, True])
-        with patch.object(git_update, 'runtime_dir', return_value=self.scheduling):
-            git_update.queue_version_failure(row)
-            git_update.queue_version_failure(row)
-            self.assertFalse(git_update.deliver_update_emails(sender))
-            self.assertTrue(git_update.deliver_update_emails(sender))
-            self.assertTrue(git_update.deliver_update_emails(sender))
+        with patch.object(upgrade_mail_store, 'runtime_dir', return_value=self.scheduling):
+            upgrade_notifications.queue_version_failure(row)
+            upgrade_notifications.queue_version_failure(row)
+            self.assertFalse(upgrade_notifications.deliver_update_emails(sender))
+            self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
+            self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
         self.assertEqual(sender.call_count, 2)
         self.assertIn('retry 0.7.2/001', sender.call_args.args[1])
 

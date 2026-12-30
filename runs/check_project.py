@@ -82,7 +82,8 @@ def check_test_discovery(directory: Path) -> int:
 
 
 def check_script_headers(root: Path) -> int:
-    from src.ops.tasks.script import PathItem, ScriptHeader
+    from src.ops.tasks.script import PathItem
+    from src.ops.tasks.script_header import ScriptHeader
 
     failed = 0
     count = 0

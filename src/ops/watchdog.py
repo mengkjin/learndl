@@ -657,7 +657,7 @@ def run_watchdog(
     from src.ops.cli_recovery import deliver as deliver_cli_alerts
     interactive_delivered = maintain(task_db, email_sender)
     cli_delivered = deliver_cli_alerts(email_sender)
-    from src.ops.scheduling.git_update import deliver_update_emails
+    from src.ops.scheduling.upgrade_notifications import deliver_update_emails
     git_mail_delivered = deliver_update_emails(email_sender)
     for job in selected_jobs:
         if job.name != 'git_auto_update' or not _job_due(state['jobs'].get(job.name, {}), job.interval_seconds, check_time):

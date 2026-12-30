@@ -380,7 +380,7 @@ def _update_ticket_model(ticket):
 
 
 def candidates(store):
-    from .idle_worklist import OWNER, settings
+    from .idle_queue import OWNER, settings
     from .worklists import version
     from .recovery import evidence, recovery_plan
     from .model_update_health import read_health
@@ -490,7 +490,7 @@ def candidate(store, *, unified=False, omit=frozenset(), include_updates=True):
 
 
 def cancel(store, ticket_id):
-    from .idle_worklist import OWNER, queue_lock
+    from .idle_queue import OWNER, queue_lock
 
     if len(ticket_id) != 32 or any(c not in '0123456789abcdef' for c in ticket_id):
         raise ValueError('Expected a maintenance resume ID')

@@ -181,7 +181,7 @@ class RemoteRegressionTest(unittest.TestCase):
     def test_publish_after_pause(self):
         import sqlite3
         from contextlib import closing
-        from src.ops.remote_operations.service import receipt_database
+        from src.ops.remote_operations.paths import receipt_database
 
         t = self.fixture(ot.RemoteOperationsTest)
         client = OperationsClient(t.mac)

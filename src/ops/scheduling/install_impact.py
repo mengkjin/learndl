@@ -3,6 +3,7 @@ from __future__ import annotations
 
 __all__ = [
     'PROTOCOL',
+    'SAFE_IDLE_PARAMETERS',
     'safe_parameters',
     'classify',
     'publish', 'generation',
@@ -11,6 +12,8 @@ __all__ = [
 import hashlib
 import json
 from pathlib import Path
+
+from src.shared.file_ops import atomic_json
 
 PROTOCOL = 2
 SAFE_IDLE_PARAMETERS = frozenset({
@@ -103,7 +106,6 @@ def generation(config):
 
 def publish(directory, config):
     """An immutable snapshot plus one atomic pointer, also readable by old workers."""
-    from .installer import atomic_json
     digest = generation(config)
     snapshots = directory / 'generations'
     snapshots.mkdir(exist_ok=True)

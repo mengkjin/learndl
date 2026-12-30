@@ -22,11 +22,13 @@ import webbrowser
 import portalocker
 import psutil
 
+from src.api.web.access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_action, project_origin
+from src.api.web.page_assets import serve_page_asset
+from src.api.web.warnings import warning_response
+
 from .auto_restart import start_auto_restart
 from .preferences import Preferences
-from .access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_action, project_origin
-from .page_assets import PAGE_ASSETS, serve_page_asset
-from .warnings import warning_response
+from .console_assets import CONSOLE_ASSETS
 from . import upgrades
 from .services import ARCHIVE_SERVICES, ROOT, STATE, Manager, SERVICES, open_loopback
 
@@ -261,12 +263,12 @@ def main():
         def do_GET(self):
             request_url = urlsplit(self.path)
             path = request_url.path
-            if path in ('/', '/stopped', '/service-restart') or path in PAGE_ASSETS:
+            if path in ('/', '/stopped', '/service-restart') or path in CONSOLE_ASSETS:
                 if not self.local():
                     self.send_error(403)
                     return
-                if path in PAGE_ASSETS:
-                    return serve_page_asset(self, path)
+                if path in CONSOLE_ASSETS:
+                    return serve_page_asset(self, path, CONSOLE_ASSETS)
                 if path == '/service-restart':
                     page = Path(__file__).with_name('restart_bridge.html').read_text()
                     return self.page(page.replace('__CONSOLE_TOKEN__', token),

@@ -123,7 +123,7 @@ def is_research_run(run: dict) -> bool:
 def apply(*, request_id: str, actor: str, issued: float, now: float, mode: str,
           minutes: int = 60, generation: str | None = None) -> dict[str, object]:
     """Serialize the pause with the idle worker's final admission transaction."""
-    from .idle_worklist import queue_lock
+    from .idle_queue import queue_lock
 
     if mode not in ('new', 'yield', 'resume') or not 1 <= minutes <= 240:
         raise ValueError('Invalid research pause')

@@ -17,7 +17,7 @@ from src.shared.artifact_config import Config, sandboxed
 from src.ops.baidu_backup.state_bundle import BasePoint, StateSource, capture_state, inspect_state
 from src.ops.baidu_backup.state_crypto import seal_state, sealing_keys
 from src.ops.console import logger
-from src.ops.remote_operations.service import receipt_database
+from src.ops.remote_operations.paths import receipt_database
 from src.ops.scheduling.backup_service import state_dir
 from src.ops.scheduling.rollback_control import request as rollback_request
 from src.ops.patch_ledger import ledger_path

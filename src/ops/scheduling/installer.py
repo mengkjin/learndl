@@ -16,7 +16,6 @@ __all__ = [
     'next_times',
     'build_plan',
     'inspect_plan',
-    'atomic_json',
     'validate_unit',
     'apply_plan',
     'verify_ledgers',
@@ -41,6 +40,8 @@ from zoneinfo import ZoneInfo
 
 import portalocker
 import psutil
+
+from src.shared.file_ops import atomic_bytes, atomic_json
 
 from .config import calendar_line, entrypoint_pattern, resolve_entrypoint, load_config, runtime_dir, schedule_slots
 from src.ops.paths import ROOT, config_directory
@@ -284,13 +285,6 @@ def inspect_plan(plan, directory):
     return plan
 
 
-def atomic_json(path: Path, value: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + '.tmp')
-    temporary.write_text(json.dumps(value, indent=2))
-    temporary.replace(path)
-
-
 def validate_unit(name: str, contents: str) -> None:
     """Validate backups too: user-writable manifests cannot supply root units."""
     from src.proj import PATH
@@ -509,7 +503,6 @@ def _apply_plan(plan: dict, directory: Path) -> None:
     from .install_impact import PROTOCOL, _service_drift
     from .install_state import control_targets, differences
     from .autofix_store import state_dir, Store
-    from src.shared.file_ops import atomic_bytes
 
     from .backup_service import backup_targets
 

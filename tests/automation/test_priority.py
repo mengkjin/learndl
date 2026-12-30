@@ -129,12 +129,12 @@ class PriorityTests(unittest.TestCase):
             self.assertFalse(priority.git_due(self.store))
         priority.write(self.store, {'phase': 'checkout', 'target': 'new', 'last_completed': 0})
         with patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.directory), \
-             patch.object(git_update, 'repository_blocker', return_value=None), \
+             patch('src.ops.scheduling.checkout.repository_blocker', return_value=None), \
              patch('src.ops.scheduling.checkout.run_git', return_value='old'):
             self.assertEqual(git_update._admitted_update(self.root, {})['status'], 'blocked')
             self.assertTrue(priority.git_due(self.store))
         with patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.directory), \
-             patch.object(git_update, 'repository_blocker', return_value=None), \
+             patch('src.ops.scheduling.checkout.repository_blocker', return_value=None), \
              patch('src.ops.scheduling.checkout.run_git', return_value='new'):
             self.assertEqual(git_update._admitted_update(self.root, {})['status'], 'verified')
             self.assertFalse(priority.git_due(self.store))
@@ -241,7 +241,7 @@ class HelperQueueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.object(config, 'runtime_dir', return_value=Path(temp)):
             for target in ('src.ops.scheduling.run_notifications.deliver_timeout_events',
                            'src.ops.scheduling.install_request.deliver',
-                           'src.ops.scheduling.git_update.deliver_update_emails',
+                           'src.ops.scheduling.upgrade_notifications.deliver_update_emails',
                            'src.ops.tasks.interactive.maintain',
                            'src.ops.cli_recovery.deliver'):
                 self.enterContext(patch(target, return_value=True))

@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from src.shared.artifact_config import Config
 from src.ops.remote_operations.protocol import Pairing, new_request
-from src.ops.remote_operations.service import accept, receipt_database
+from src.ops.remote_operations.paths import receipt_database
+from src.ops.remote_operations.service import accept
 from src.ops.remote_operations.training_policy import resolve_plan, validate_marker
 from src.proj import PATH
 from src.ops.scheduling.worklist_state import WorklistState

@@ -22,7 +22,7 @@ import yaml
 
 from src.ops.scheduling.worklists import version
 from src.ops.scheduling.worklist_state import WorklistState
-from src.ops.scheduling import idle_worklist as idle, recovery, run_notifications, run_store, runtime
+from src.ops.scheduling import idle_queue, idle_worklist as idle, recovery, run_notifications, run_store, runtime
 from src.ops.scheduling.config import load_config
 from src.ops.scheduling.installer import build_plan, validate_unit
 from src.proj import PATH
@@ -150,10 +150,11 @@ class RecoveryTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.enterContext(patch.object(PATH, 'lc_machine', self.root))
         self.enterContext(patch.object(run_store, 'runtime_dir', return_value=self.root))
+        self.enterContext(patch.object(idle_queue, 'runtime_dir', return_value=self.root))
         self.enterContext(patch.object(idle, 'runtime_dir', return_value=self.root))
         self.enterContext(patch.object(idle.patch_admission, 'admission_reason', return_value=None))
         self.enterContext(patch.object(idle, 'idle_reason', return_value=None))
-        self.enterContext(patch.object(idle, 'settings', return_value={'enabled': True}))
+        self.enterContext(patch.object(idle_queue, 'settings', return_value={'enabled': True}))
         self.enterContext(patch.object(recovery, 'boot_id', return_value='boot'))
         self.enterContext(patch.object(recovery.psutil, 'virtual_memory', return_value=SimpleNamespace(total=100, available=50)))
         self.enterContext(patch.object(training_history, 'git', return_value='commit'))
@@ -169,7 +170,7 @@ class RecoveryTest(unittest.TestCase):
         self.folder.mkdir()
         self.store = run_store.RunStore()
         revisions = WorklistState.revisions('first')
-        self.parent_run: dict[str, Any] = dict(id='parent', owner=idle.OWNER, task='first', phase='error',
+        self.parent_run: dict[str, Any] = dict(id='parent', owner=idle_queue.OWNER, task='first', phase='error',
                         revisions=revisions, version=version(revisions), returncode=-9,
                         boot_id='boot', started_at=1, finished_at=100, pid=os.getpid(),
                         invocation_id='invocation', timeout_seconds=None, script_email_enabled=True)
@@ -277,7 +278,7 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(request['parent_run_id'], 'parent')
         self.assertNotIn('resume_model_path', request)
         self.assertEqual(request['retry_index'], 1)
-        failed = dict(request, id='retry', owner=idle.OWNER, phase='error', returncode=1, finished_at=100)
+        failed = dict(request, id='retry', owner=idle_queue.OWNER, phase='error', returncode=1, finished_at=100)
         self.store.put(failed)
         self.assertEqual(require_candidate(self.store)['task'], 'second')
         failed.update(phase='complete', returncode=0)
@@ -294,7 +295,7 @@ class RecoveryTest(unittest.TestCase):
         for number in range(1, 4):
             request = require_candidate(self.store)
             self.assertEqual(request['retry_index'], number)
-            request.update(id=f'retry-{number}', owner=idle.OWNER, phase='error', returncode=-9,
+            request.update(id=f'retry-{number}', owner=idle_queue.OWNER, phase='error', returncode=-9,
                            finished_at=100, boot_id='boot')
             self.store.put(request)
             recovery.record(self.store, request['id'], service_result='oom-kill', model_path=str(self.folder))

@@ -6,14 +6,14 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.api.learndl_monitor.warnings import _collect
+from src.api.web.warnings import _collect
 from src.ops.tasks.patch_progress import FILENAME
 from src.ops.tasks.log_handoff import task_key
 
 
 class MonitorWarningTest(unittest.TestCase):
     def test_verified_install_supersedes_only_older_installation_drift(self):
-        from src.api.learndl_monitor.upgrades import installation_status
+        from src.api.web.warnings import installation_status
         row = dict(phase='success', updated_at=20, reason='Installation verified', verification={'result': 'verified'})
         with TemporaryDirectory() as temporary, patch('src.ops.scheduling.install_request.current', return_value=row):
             directory = Path(temporary)

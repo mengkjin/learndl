@@ -7,7 +7,7 @@ from src.shared.artifact_config import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.scheduling.model_dependency_state import FILENAME, read_health
 
-from .warning import MonitorWarning, WarningField
+from src.api.web.warning import MonitorWarning, WarningField
 
 __all__ = ['model_warnings']
 

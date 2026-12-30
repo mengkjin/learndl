@@ -19,6 +19,8 @@ Resolve roles and limits with `src.shared.artifact_config.Config`. Reuse `src.pr
 Read [operator and API examples](../../../runs/artifact_exchange/README.md) before adding a producer.
 Use `src/ops/artifact_exchange/core.py` for publication, `manifest.py` for member checks and `receiver.py` for receipt and recovery. Configuration lives in `src.shared.artifact_config`. Panel discovery uses `src/api/learndl_monitor/experiment_sources.py` and instance actions use `instances.py`.
 
+Use `src.ops.tasks.model_update_history` for model update mail classification. Reuse the task index within a single listing request. Keep archived messages and notifications intact.
+
 ## Producer contract
 
 - Choose a stable research `category`, an explicit `experiment` identity, and a unique `run_id`.

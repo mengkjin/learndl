@@ -151,50 +151,50 @@ assert not any(name.startswith(('src.ops.', 'src.api.')) for name in sys.modules
         self.assertTrue(mail_notifications.retained_attachment(self.outbox, 'revision-original', checksum))
 
     def test_git_archive_before_patch_is_independent_of_smtp_retry(self):
-        from src.ops.scheduling import git_update
+        from src.ops.scheduling import upgrade_mail_store, upgrade_notifications
 
         result = dict(before='a' * 40, after='b' * 40, changed_files=['worker.py'])
         with (
-            patch.object(git_update, 'runtime_dir', return_value=self.root / 'runtime'),
+            patch.object(upgrade_mail_store, 'runtime_dir', return_value=self.root / 'runtime'),
             patch('src.proj.PATH', SimpleNamespace(email_outbox=self.outbox)),
             patch.object(Email, 'recipient', return_value='ops@example.test'),
         ):
-            key = git_update.queue_update_email(result, self.root)
+            key = upgrade_notifications.queue_update_email(result, self.root)
             Email.archive_only('Unrelated notice', 'regular worker will publish this')
             for _ in range(2):
-                git_update._publish_verified_update(self.root, result, result['after'])
+                upgrade_notifications.publish_verified_update(self.root, result, result['after'])
             self.smtp.assert_not_called()
             item, = self.received()
             self.assertEqual(item['metadata']['notification_id'], 'git-update:' + key)
             with patch.object(Email, 'retain_notification', side_effect=AssertionError('duplicate retention')):
                 self.smtp.side_effect = [OSError('offline'), None]
-                self.assertFalse(git_update.deliver_update_emails(Email.send, notice_id=key))
+                self.assertFalse(upgrade_notifications.deliver_update_emails(Email.send, notice_id=key))
                 with patch('time.time', return_value=4e9):
-                    self.assertTrue(git_update.deliver_update_emails(Email.send, notice_id=key))
+                    self.assertTrue(upgrade_notifications.deliver_update_emails(Email.send, notice_id=key))
             self.assertEqual(self.smtp.call_count, 2)
             self.assertEqual(len(self.records()), 2)
 
     def test_clean_git_publish_and_patch_success_only_archive(self):
-        from src.ops.scheduling import git_update
+        from src.ops.scheduling import upgrade_mail_store, upgrade_notifications
 
-        with (patch.object(git_update, 'runtime_dir', return_value=self.root / 'runtime'),
+        with (patch.object(upgrade_mail_store, 'runtime_dir', return_value=self.root / 'runtime'),
               patch('src.proj.PATH', SimpleNamespace(email_outbox=self.outbox))):
             result = dict(before='a' * 40, after='b' * 40, follow_up=['Watchdog installation: current'])
-            key = git_update.queue_update_email(result, self.root)
-            git_update._publish_verified_update(self.root, result, result['after'])
+            key = upgrade_notifications.queue_update_email(result, self.root)
+            upgrade_notifications.publish_verified_update(self.root, result, result['after'])
             item, = self.received()
             self.assertEqual(item['metadata']['smtp_status'], 'disabled')
-            self.assertTrue(git_update.deliver_update_emails(Email.send, notice_id=key))
+            self.assertTrue(upgrade_notifications.deliver_update_emails(Email.send, notice_id=key))
             success = dict(kind='version_patch_success', patches=['a'], host='server', commit_hash='head',
                            finished_at=1, source_version='1', target_version='2', attempts_dir='attempts')
-            with git_update._mail_store().connect() as db:
+            with upgrade_mail_store.UpgradeMailStore().connect() as db:
                 db.execute('INSERT INTO git_update_mail VALUES (?,?,0)', ('success', json.dumps(success)))
-            self.assertTrue(git_update.deliver_update_emails(Email.send, notice_id='success'))
+            self.assertTrue(upgrade_notifications.deliver_update_emails(Email.send, notice_id='success'))
             self.smtp.assert_not_called()
             for index, follow_up in enumerate([['Watchdog installation: authorization required'],
                                                ['dependency change', 'Watchdog installation: current']]):
-                key = git_update.queue_update_email(dict(result, after=str(index) * 40, follow_up=follow_up), self.root)
-                self.assertTrue(git_update.deliver_update_emails(Email.send, notice_id=key))
+                key = upgrade_notifications.queue_update_email(dict(result, after=str(index) * 40, follow_up=follow_up), self.root)
+                self.assertTrue(upgrade_notifications.deliver_update_emails(Email.send, notice_id=key))
             self.assertEqual(self.smtp.call_count, 2)
             self.assertEqual(len(self.records()), 4)
 
@@ -250,7 +250,7 @@ assert not any(name.startswith(('src.ops.', 'src.api.')) for name in sys.modules
                    started_at=1, timeout_seconds=None)
         store.put(run)
         store.event(run, 'started', 'started')
-        with (patch('src.ops.tasks.task.TaskDatabase'), patch('src.ops.scheduling.idle_worklist.settings', return_value={}),
+        with (patch('src.ops.tasks.task.TaskDatabase'), patch('src.ops.scheduling.idle_queue.settings', return_value={}),
               patch('src.ops.scheduling.recovery.recovery_plan', return_value={})):
             with patch.object(Email, 'retain_notification', return_value=None):
                 self.assertFalse(run_notifications.deliver_timeout_events(Email.send, store))

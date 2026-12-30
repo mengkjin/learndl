@@ -7,6 +7,7 @@ import sys
 import time
 from typing import NotRequired, TypedDict
 
+from src.api.web.warnings import installation_status
 from src.ops import upgrade_requests as requests
 from src.ops.scheduling.config import runtime_dir
 
@@ -15,7 +16,7 @@ from src.ops.scheduling.checkout import clean_head
 from src.ops.scheduling.desktop_status import FETCH_INTERVAL, read_progress
 from .preferences import Preferences
 
-__all__ = ['preview', 'submit', 'installation_status', 'installation_preview', 'start_desktop_worker', 'desktop_upgrade_status', 'validate_desktop_upgrade_setting']
+__all__ = ['preview', 'submit', 'installation_preview', 'start_desktop_worker', 'desktop_upgrade_status', 'validate_desktop_upgrade_setting']
 
 
 class _InstallationPreview(TypedDict):
@@ -29,44 +30,12 @@ class _InstallationPreview(TypedDict):
     error: NotRequired[str]
 
 
-_INSTALLATION_PHASES = {
-    'registering': ('正在登记安装', 'Registering installation'),
-    'waiting': ('等待空闲', 'Waiting for an idle window'),
-    'draining': ('正在排空任务', 'Draining tasks'),
-    'installing': ('正在安装', 'Installing'),
-    'repair_required': ('需要修复安装', 'Installation repair required'),
-    'success': ('安装已完成', 'Installation completed'),
-    'cancelled': ('安装已取消或过期', 'Installation cancelled or expired'),
-    'failed': ('安装失败', 'Installation failed'),
-}
-
-
 def preview():
     return requests.preview(ROOT, runtime_dir())
 
 
 def submit(identifier):
     return requests.submit(ROOT, runtime_dir(), identifier)
-
-
-def installation_status(directory):
-    from src.ops.scheduling import install_request
-
-    check = requests.read(directory, 'installation-check.json')
-    row = install_request.current()
-    event = check.get('event')
-    phase = row.get('phase')
-    if event in (None, 'current', 'retiming completed') and phase not in install_request.ACTIVE:
-        return None
-    latest_request = phase in install_request.ACTIVE or row.get('updated_at', 0) >= check.get('checked_at', 0)
-    if (phase == 'success' and row.get('verification', {}).get('result') == 'verified'
-            and event in {'authorization required', 'blocked by installation transaction'}
-            and check.get('checked_at') and latest_request):
-        return None
-    label = _INSTALLATION_PHASES.get(phase) if latest_request and phase is not None else None
-    return {'label': label or ('安装差异待核对', 'Installation changes to review'),
-            'phase': phase if latest_request else None, 'reason': row.get('reason') if latest_request else event,
-            'expires_at': row.get('expires_at') if latest_request else None}
 
 
 def installation_preview():

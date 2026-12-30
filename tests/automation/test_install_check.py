@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.ops.scheduling import install_check as check, retiming_privileged as privileged
-from src.ops.scheduling import git_update
+from src.ops.scheduling import git_update, upgrade_mail_store, upgrade_notifications
 
 TIMER = ('[Unit]\nDescription=Daily\n[Timer]\nOnCalendar=Mon *-*-* 12:00:00 UTC\n'
          'AccuracySec=1s\nPersistent=false\n[Install]\nWantedBy=timers.target\n')
@@ -48,6 +48,7 @@ class InstallationCheckTest(unittest.TestCase):
         self.directory = Path(temp.name)
         self.enterContext(patch.object(check, 'runtime_dir', return_value=self.directory))
         self.enterContext(patch.object(git_update, 'runtime_dir', return_value=self.directory))
+        self.enterContext(patch.object(upgrade_mail_store, 'runtime_dir', return_value=self.directory))
         self.old = _Config(host='host', timezone='UTC', tasks={'daily': {'enabled': True}},
                            schedules={'daily': {'task': 'daily', 'days': ['mon'], 'times': ['12:00']}})
         self.new = copy.deepcopy(self.old)
@@ -93,13 +94,13 @@ class InstallationCheckTest(unittest.TestCase):
             latest = json.loads(path.read_text())
             self.assertEqual((latest['checked_at'], latest['notice_id']), (20, first_notice))
             sender = Mock(side_effect=[False, True, True])
-            self.assertFalse(git_update.deliver_update_emails(sender, notice_id=None))
-            self.assertTrue(git_update.deliver_update_emails(sender))
+            self.assertFalse(upgrade_notifications.deliver_update_emails(sender, notice_id=None))
+            self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
             self.assertIn('plan --host host --config-dir /configuration --diff', sender.call_args.args[1])
             self.assertIn('defer --host host', sender.call_args.args[1])
             check.clear_episode()
             check.notify('authorization required', self.changes, self.location)
-            self.assertTrue(git_update.deliver_update_emails(sender))
+            self.assertTrue(upgrade_notifications.deliver_update_emails(sender))
             self.assertEqual(sender.call_count, 3)
             self.assertEqual(sender.call_args_list[0].kwargs['delivery_id'], sender.call_args_list[1].kwargs['delivery_id'])
             self.assertNotEqual(sender.call_args_list[1].kwargs['delivery_id'], sender.call_args_list[2].kwargs['delivery_id'])

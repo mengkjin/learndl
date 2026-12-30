@@ -19,6 +19,14 @@ Read patch state through `src.ops.patch_ledger` and acquire leases through
 and the scheduled Git worker share bounded commands in `scheduling.checkout`.
 The desktop command, opt-in setting, manual upgrade procedure and lock files stay unchanged.
 
+The queue settings, owner and `idle_queue.lock` live in `src.ops.scheduling.idle_queue`.
+Use `idle_worklist` for dispatch and execution. Installation status files use
+`src.shared.file_ops.atomic_json`. Keep the existing admission locks around multi-file
+changes. A single atomic file replacement cannot serialize the transaction.
+`upgrade_mail_store` handles the existing `git_update_mail` table in `runs.sqlite`,
+including handoff of completed patch batches. `upgrade_notifications` handles
+delivery and retry. Preserve notification IDs when retrying across revisions.
+
 This directory is the single editable source for non-training automation settings:
 `tasks.yaml` registers tasks, `updates.yaml` / `backfills.yaml` set calendar times,
 `maintenance.yaml` configures watchdog workers, `hosts/` supplies host overrides,
@@ -1808,7 +1816,7 @@ RL 实验、非生产模型更新的顺序调度。
 任务中心使用 `non_production_model_update` 分类，邮件档案使用同一分类关键字。任务中心的强化学习训练与续跑归入 `rl_experiment`。
 如需补齐历史非生产模型更新的分类索引，可分别在服务器与本机运行
 `python -m src.api.task_monitor.model_update_history` 预览，再加 `--apply` 保存可重建的分类索引。
-旧邮件按来源主机和 Watchdog Run ID 匹配任务记录。通知与任务原件保留，重复运行可补齐晚到记录。
+分类与索引读取由 `src.ops.tasks.model_update_history` 提供，每次邮件列表请求只构建一次索引。旧邮件按来源主机和 Watchdog Run ID 匹配任务记录。通知与任务原件保留，重复运行可补齐晚到记录。
 
 独立追赶测试在当前日期各模型成员及均值预测写完后检查断点。重训触发的派生结果更新在同一测试阶段完成。
 测试结束后随即完成内存汇总、报告写盘和产物交接，再释放通道。非 production 对齐和续跑关闭绘图，继续写数值报告。

@@ -11,6 +11,10 @@ The CLI and console share [create_storage_report](../../src/api/pkgs/storage.py)
 
 The console reads [experiment sources](../../src/api/learndl_monitor/experiment_sources.py) and manages [instances](../../src/api/learndl_monitor/instances.py) independently of the HTTP handler. Its desktop upgrade command still runs in a fresh process. The [worker](../../src/ops/scheduling/desktop_upgrade.py) rechecks the live preference before changing the checkout.
 
+### Shared monitor components
+
+Both applications use [web](../../src/api/web/) for access checks, warning payloads, service activity locks, restart controls and source change detection. Register common URLs in [page_assets.py](../../src/api/web/page_assets.py) and console-only URLs in [console_assets.py](../../src/api/learndl_monitor/console_assets.py). The task port serves the six common asset URLs. Use the console port for the archive, PDF viewer, comparison and storage resources. Restart existing console and task processes when deploying the moved Python modules and asset files. Page URLs and launch commands stay the same.
+
 ## Pipeline scripts and training
 
 **Run Pipeline Script** opens a pane for selecting numbered scripts and reviewing the parameter form. The form reads YAML header defaults and the script signature, refreshes dynamic options, and supports individual edits, restoring defaults, and preview. Only **Run script** submits the task. Choose session reuse to recall business parameters for the same script. The pane discards recalled values when it closes and always uses current defaults for execution IDs and sensitive fields.
@@ -23,7 +27,7 @@ v0.8.0 retires the Streamlit workbench, its API, editor and manual worklist scre
 
 用 `python -m src.ops.launcher cli` 打开终端菜单，用 `python -m src.api.learndl_monitor` 打开项目控制台和任务中心。选择器列出编号流水线脚本，隐藏以 `.` 或 `_` 开头的文件及目录。自带参数解析器的脚本可在头部声明 `entrypoint: standalone` 并使用专用命令。
 
-向终端菜单开放的每个编号流水线脚本都须以 `#` 注释形式提供 YAML 头，以空行结束，能由 [ScriptHeader.read_from_file()](../../src/ops/tasks/script.py) 解析。用 `@ScriptTool(task_name)` 装饰 `main()`，接入任务跟踪、锁和邮件。下面是使用动态调度选项的示例。
+向终端菜单开放的每个编号流水线脚本都须以 `#` 注释形式提供 YAML 头，以空行结束，能由 [ScriptHeader.read_from_file()](../../src/ops/tasks/script_header.py) 解析。用 `@ScriptTool(task_name)` 装饰 `main()`，接入任务跟踪、锁和邮件。下面是使用动态调度选项的示例。
 
 ```python
 # coding: utf-8

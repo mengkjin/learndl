@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from src.ops.scheduling import idle_worklist, training_maintenance as maintenance, training_resume
+from src.ops.scheduling import idle_queue, idle_worklist, training_maintenance as maintenance, training_resume
 from src.ops.scheduling.run_store import RunStore
 from src.ops.scheduling.runtime import idle_exit_needs_email
 from src.proj.util.script.fit_lock import FitLock, FitLockNN
@@ -26,6 +26,7 @@ class TrainingMaintenanceTest(TestCase):
         self.root = Path(temp)
         self.store = RunStore(self.root / 'runs.sqlite')
         self.enterContext(patch.object(maintenance, 'runtime_dir', return_value=self.root))
+        self.enterContext(patch.object(idle_queue, 'runtime_dir', return_value=self.root))
         self.enterContext(patch.object(idle_worklist, 'runtime_dir', return_value=self.root))
         self.enterContext(patch.object(maintenance, 'installed_config', return_value={}))
         self.enterContext(patch.object(FitLock, 'LOCK_DIR', self.root))
@@ -305,7 +306,7 @@ with guard:
                   'model_path': '/saved/model', 'worklist': None, 'schedule_name': None,
                   'email': True, 'maintenance': {'kind': 'patch'}}
         maintenance.enqueue(maintenance.TrainingPaused(ticket))
-        parent = {'id': 'original', 'phase': 'running', 'owner': idle_worklist.OWNER}
+        parent = {'id': 'original', 'phase': 'running', 'owner': idle_queue.OWNER}
         self.store.put(parent)
         self.assertIsNone(maintenance.candidate(self.store))
         self.store.put(dict(parent, phase='error', returncode=-15))
@@ -519,7 +520,8 @@ with guard:
         idle_worklist._queue({'id': 'resume', 'task': 'manual', 'version': 'resume',
                               'task_kind': maintenance.TASK}, self.store, {})
         maintenance.publish_request('git', 'new-head')
-        with (patch.object(idle_worklist, 'runtime_dir', return_value=self.root),
+        with (patch.object(idle_queue, 'runtime_dir', return_value=self.root),
+              patch.object(idle_worklist, 'runtime_dir', return_value=self.root),
               patch.object(idle_worklist, 'RunStore', return_value=self.store),
               patch.object(idle_worklist.patch_admission, 'business_lease', return_value=nullcontext()),
               patch('src.proj.util.script.script_lock.ScriptLock', return_value=nullcontext()),

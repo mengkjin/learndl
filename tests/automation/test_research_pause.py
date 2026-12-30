@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import psutil
 
-from src.ops.scheduling import idle_worklist, research_pause, training_scheduler
+from src.ops.scheduling import idle_queue, research_pause, training_scheduler
 from src.ops.scheduling.run_store import RunStore
 
 __all__ = ['ResearchPauseTest']
@@ -65,7 +65,7 @@ class ResearchPauseTest(unittest.TestCase):
         self.store = RunStore(self.root / 'runs.sqlite')
         self.now = time()
         for item in (patch.object(research_pause, 'runtime_dir', return_value=self.root),
-                     patch.object(idle_worklist, 'runtime_dir', return_value=self.root),
+                     patch.object(idle_queue, 'runtime_dir', return_value=self.root),
                      patch.object(research_pause, 'RunStore', return_value=self.store),
                      patch.object(research_pause, 'boot_id', return_value='boot')):
             item.start()

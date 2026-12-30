@@ -35,6 +35,7 @@
 - 模型开发、训练、续跑及目录按 [learndl-models](.agents/skills/learndl-models/SKILL.md#entry-points-and-model-contracts)。非生产自动更新先查[排除项与正式 fit 凭据](doc/workflows/training_run.md#非生产模型的首次训练与更新)。仅缺测试时锁定原构建补测，禁止直接重置含训练的清单。模型管理和交付按 [learndl-artifact-exchange](.agents/skills/learndl-artifact-exchange/SKILL.md)。
 - 本机 Orca 新建或改版非空待训练清单时，由生成清单的助手在原对话运行 `.venv/bin/python -m src.ops.worklist_analysis origin 清单名`（不带 .yaml），按[整组完成分析](doc/workflows/training_run.md#整组完成分析)写入顶层 `analysis_origin`。无原对话用 `none`，旧清单自动补录。
 - 业务 API 和控制台不导入终端命令。共用提示、选项和会话放在 `src.api.interaction`，该包不导入 `cli` 或 `pkgs`。显式传参的看板调用和存储扫描保持无交互。
+- 项目控制台与任务中心不互相导入。共享 Web 组件放在 `src.api.web`，业务查询放在相应运维模块。脚本头和参数声明使用 `src.ops.tasks.script_header` 或 `src.ops.tasks` 公共入口。
 - 遵守[任务与运维边界](doc/architecture.md#任务与运维边界)。后台查询、日志归档和进度发布直接使用 `src.ops.tasks`，运维层禁止导入 `src.api`，基础设施和数据层禁止导入 `src.ops`。
 
 - 调度、历史修复、Watchdog、版本补丁及手动或自动升级按 [learndl-automation](.agents/skills/learndl-automation/SKILL.md)。租约、队列、账本或恢复票据变更须核对新旧进程及持久状态，破坏兼容性时更新 `configs/automation/process_contracts.json` 并提供迁移步骤。变更[手动升级行为](configs/automation/README.md#一条命令升级服务器)须有明确需求并同步回归测试和运维文档。

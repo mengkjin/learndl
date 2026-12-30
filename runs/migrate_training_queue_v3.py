@@ -45,7 +45,8 @@ runtime_dir = _module('scheduling.config').runtime_dir
 _ACTIVITY = ('scheduling.maintenance_activity' if (ROOT / 'src/ops/scheduling/maintenance_activity.py').is_file()
              else 'scheduling.git_update')
 training_blocker = _module(_ACTIVITY).training_blocker
-queue_lock = _module('scheduling.idle_worklist').queue_lock
+_QUEUE = 'scheduling.idle_queue' if (ROOT / 'src/ops/scheduling/idle_queue.py').is_file() else 'scheduling.idle_worklist'
+queue_lock = _module(_QUEUE).queue_lock
 permit = _module('scheduling.maintenance_gate').permit
 evidence = _module('scheduling.recovery').evidence
 _RUN_STORE = 'scheduling.run_store' if (ROOT / 'src/ops/scheduling/run_store.py').is_file() else 'scheduling.runtime'

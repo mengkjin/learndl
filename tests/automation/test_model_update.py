@@ -417,7 +417,7 @@ class ModelUpdateTest(TestCase):
         with (TemporaryDirectory() as temporary,
               patch.object(model_update_work, 'enabled', return_value=True),
               patch.object(model_update, 'scan_model_updates', return_value=[plan]),
-              patch('src.ops.scheduling.idle_worklist.settings',
+              patch('src.ops.scheduling.idle_queue.settings',
                     return_value={'recovery_delay_seconds': 60, 'recovery_max_retries': 1,
                                   'recovery_min_available_memory_percent': 0})):
             store = RunStore(Path(temporary) / 'runs.sqlite')

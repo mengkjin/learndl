@@ -164,7 +164,7 @@ class StateBundleTest(unittest.TestCase):
 
         from src.shared.artifact_config import Config
         from src.ops.backup_state_export import main
-        from src.ops.remote_operations.service import receipt_database
+        from src.ops.remote_operations.paths import receipt_database
 
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()

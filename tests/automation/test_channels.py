@@ -736,7 +736,7 @@ class ChannelsTest(unittest.TestCase):
         channels.set_install_git_check(self.store, 'installation')
         with patch.object(git_update, 'runtime_dir', return_value=self.base), \
              patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control), \
-             patch.object(git_update, 'repository_blocker', return_value=None), \
+             patch('src.ops.scheduling.checkout.repository_blocker', return_value=None), \
              patch('src.ops.scheduling.checkout.run_git', side_effect=git), \
              patch.object(maintenance_gate, 'permit', side_effect=AssertionError('must not reserve')):
             result = git_update._channel_update(self.root, {'enabled': True})
@@ -754,7 +754,7 @@ class ChannelsTest(unittest.TestCase):
             with (self.subTest(dirty=dirty, failure=failure),
                   patch.object(git_update, 'runtime_dir', return_value=self.base),
                   patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control),
-                  patch.object(git_update, 'repository_blocker', return_value=dirty),
+                  patch('src.ops.scheduling.checkout.repository_blocker', return_value=dirty),
                   patch('src.ops.scheduling.checkout.run_git', side_effect=failure or ['', 'remote', "__version__ = '0.7.3'", '', 'local', 'other'])):
                 channels.set_install_git_check(self.store, 'installation')
                 self.assertEqual(git_update._channel_update(self.root, {'enabled': True})['status'], status)
@@ -781,7 +781,7 @@ class ChannelsTest(unittest.TestCase):
         with patch.object(git_update, 'runtime_dir', return_value=self.base), \
              patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control), \
              patch.object(maintenance_gate, 'state_dir', return_value=self.control), \
-             patch.object(git_update, 'repository_blocker', return_value=None), \
+             patch('src.ops.scheduling.checkout.repository_blocker', return_value=None), \
              patch('src.ops.scheduling.checkout.run_git', side_effect=git), \
              patch.object(git_update, '_contract_blocker', return_value=None) as compatibility, \
              patch.object(git_update, '_admitted_update') as update, \

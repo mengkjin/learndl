@@ -11,7 +11,7 @@ import time
 from dataclasses import asdict, replace
 from functools import cached_property
 
-from src.api.learndl_monitor.warning import MonitorWarning, WarningField, WarningSolution
+from src.api.web.warning import MonitorWarning, WarningField, WarningSolution
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.paths import ROOT
 from src.ops.tasks import business_schedule, patch_progress, training_evidence

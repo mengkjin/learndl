@@ -17,6 +17,8 @@ import uuid
 
 import portalocker
 
+from src.shared.file_ops import atomic_json
+
 from src.ops.console import logger
 from src.ops.paths import ROOT, config_directory
 from src.ops import patch_admission
@@ -25,6 +27,7 @@ from .config import installed_config, load_config, runtime_dir, schedule_slots
 from .install_impact import generation, publish, safe_parameters
 from .install_state import render_changes
 from . import retiming_privileged as privileged
+from .upgrade_mail_store import UpgradeMailStore
 
 __all__ = ['RETIMING', 'privileged_command', 'check', 'authorize', 'installation_summary',
            'authorized', 'clear_episode', 'context', 'notify', 'online_parameters', 'permission',
@@ -135,16 +138,14 @@ def authorized(snapshot_data, grant):
 
 
 def clear_episode():
-    from .git_update import _mail_store
-    with _mail_store().connect() as db:
+    with UpgradeMailStore().connect() as db:
         db.execute('CREATE TABLE IF NOT EXISTS installation_check_state (id INTEGER PRIMARY KEY, digest TEXT)')
         db.execute('DELETE FROM installation_check_state')
-    installer.atomic_json(runtime_dir() / 'installation-check.json', {'event': 'current'})
+    atomic_json(runtime_dir() / 'installation-check.json', {'event': 'current'})
 
 
 def notify(event, changes, location, *, applied=False, checked_at=None):
     """One outbox entry per observed episode, irrespective of unrelated Git commits."""
-    from .git_update import _mail_store
     directory = runtime_dir()
     path = directory / 'installation-check.json'
     digest = hashlib.sha256(json.dumps([event, changes], sort_keys=True).encode()).hexdigest()
@@ -165,7 +166,7 @@ def notify(event, changes, location, *, applied=False, checked_at=None):
     key = 'installation-check-' + uuid.uuid4().hex
     data = {'kind': 'installation_check', 'subject': f'Watchdog installation - {event} - {location["host"]}', 'body': body}
     observation = {'digest': digest, 'event': event, 'checked_at': time.time() if checked_at is None else checked_at}
-    with _mail_store().connect() as db:
+    with UpgradeMailStore().connect() as db:
         db.execute('CREATE TABLE IF NOT EXISTS installation_check_state (id INTEGER PRIMARY KEY, digest TEXT)')
         db.execute('BEGIN IMMEDIATE')
         previous = db.execute('SELECT digest FROM installation_check_state WHERE id=1').fetchone()
@@ -175,9 +176,9 @@ def notify(event, changes, location, *, applied=False, checked_at=None):
                 observation['notice_id'] = last['notice_id']
         else:
             db.execute('INSERT OR REPLACE INTO installation_check_state VALUES (1, ?)', (digest,))
-            db.execute('INSERT INTO git_update_mail(id,data) VALUES (?,?)', (key, json.dumps(data)))
+            UpgradeMailStore.insert(db, key, data)
             observation['notice_id'] = key
-    installer.atomic_json(path, observation)
+    atomic_json(path, observation)
 
 
 def online_parameters(data):
@@ -198,13 +199,13 @@ def publish_parameters(directory, data, parameters):
     # recorded generation became active even if the worker exits after publish.
     path = directory / 'parameter-publications' / f'{time.time_ns()}-{target}.json'
     record = {'head': head, 'generation': target, 'parameters': parameters}
-    installer.atomic_json(path, dict(record, status='pending'))
+    atomic_json(path, dict(record, status='pending'))
     try:
         publish(directory, config)
     except Exception as exc:
-        installer.atomic_json(path, dict(record, status='failed', error=str(exc)))
+        atomic_json(path, dict(record, status='failed', error=str(exc)))
         raise
-    installer.atomic_json(path, dict(record, status='verified'))
+    atomic_json(path, dict(record, status='verified'))
 
 
 def _decision(data, directory):
@@ -284,8 +285,8 @@ def check():
                         install_flow.transact(approval)
                     except Exception as exc:
                         error = f'{type(exc).__name__}: {exc}'
-                        installer.atomic_json(directory / 'automatic-retiming-failure.json',
-                                              {'fingerprint': _change_digest(changes), 'error': error})
+                        atomic_json(directory / 'automatic-retiming-failure.json',
+                                    {'fingerprint': _change_digest(changes), 'error': error})
                         report('automatic retiming failed; manual recovery required', dict(changes, error=error), location)
                         return
                     finally:
@@ -324,7 +325,7 @@ def authorize(action, host, config_dir):
         frozen = source.rsplit("if __name__ == '__main__':", 1)[0]
         frozen += '\nsetup(json.loads(sys.stdin.read()), ' + repr(source) + ')\n'
         subprocess.run(['sudo', '/usr/bin/python3', '-I', '-c', frozen], input=json.dumps(payload), text=True, check=True)
-        installer.atomic_json(directory / 'installation-context.json', location)
+        atomic_json(directory / 'installation-context.json', location)
     logger.info('Retiming permission %s complete', action)
     return 0
 

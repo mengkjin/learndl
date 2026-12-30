@@ -13,7 +13,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.request import ProxyHandler, build_opener
 
-from src.api.learndl_monitor import archive_control, auto_restart, service_code, services
+from src.api.learndl_monitor import archive_control, auto_restart, services
+from src.api.web import service_code
+from src.api.web.service_activity import service_activity
 
 __all__ = []
 
@@ -357,7 +359,7 @@ for module in ('torch', 'pandas', 'src.res.algo.nn', 'src.ops.scheduling.model_d
         with (patch.object(self.manager, 'snapshot', side_effect=rows.__getitem__),
               patch.object(self.manager, 'submit', side_effect=submit) as operation,
               patch('src.api.learndl_monitor.archive_control.service_code_changes', return_value=['changed.py']),
-              services.service_activity(Path(self.temporary.name), 'mail_archive', shared=True)):
+              service_activity(Path(self.temporary.name), 'mail_archive', shared=True)):
             skipped = {}
             result = self.manager.restart_running(targets[::-1], affected=True, automatic_check=lambda: checkout_is_clean,
                                                   on_skip=lambda row, reason: skipped.update({row['id']: reason}))
@@ -381,7 +383,7 @@ for module in ('torch', 'pandas', 'src.res.algo.nn', 'src.ops.scheduling.model_d
               patch.object(auto_restart, 'STATE', state), patch.object(auto_restart, 'ROOT', state),
               patch.object(auto_restart, '_clean_head', return_value='head'),
               patch.object(auto_restart, 'probe_service_code', return_value=(['changed.py'], True)),
-              services.service_activity(state, 'mail_archive', shared=True)):
+              service_activity(state, 'mail_archive', shared=True)):
             previous = self.manager.restart_running([target])
             worker.restart('head')
 

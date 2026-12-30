@@ -49,7 +49,7 @@ function page(remembered = '', search = '') {
     },
   });
   context.location = context.window.location;
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../src/api/learndl_monitor/navigation.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../src/api/web/navigation.js'), 'utf8'), context);
   vm.runInContext(script, context);
   vm.runInContext(`
     const storage = mountStorageInsights(document, {

@@ -70,6 +70,11 @@
 
 - doc: doc/architecture.md
   sources:
+    - src/api/web/
+    - src/ops/scheduling/idle_queue.py
+    - src/ops/scheduling/upgrade_mail_store.py
+    - src/ops/scheduling/upgrade_notifications.py
+    - src/ops/remote_operations/paths.py
     - src/ops/artifact_exchange/production_sync.py
     - src/ops/scheduling/cuda_admission.py
     - tests/infra/test_package_boundaries.py
@@ -151,6 +156,8 @@
 
 - doc: scripts/.version_patch/README.md
   sources:
+    - src/ops/scheduling/upgrade_mail_store.py
+    - src/ops/scheduling/upgrade_notifications.py
     - src/ops/patch_ledger.py
     - src/ops/patch_admission.py
     - src/ops/tasks/patch_progress.py
@@ -515,6 +522,7 @@
 
 - doc: doc/modules/api_layer.md
   sources:
+    - src/api/web/
     - src/api/pkgs/
     - src/api/cli/
     - src/api/interaction/
@@ -524,6 +532,9 @@
 
 - doc: doc/modules/interactive_app.md
   sources:
+    - src/api/web/
+    - tests/learndl_monitor/test_web_components.py
+    - src/ops/scheduling/idle_queue.py
     - src/ops/monitor_services.py
     - src/ops/dashboard_processes.py
     - src/ops/monitor_lock.py
@@ -552,6 +563,13 @@
 
 - doc: configs/automation/README.md
   sources:
+    - src/ops/scheduling/idle_queue.py
+    - src/ops/scheduling/upgrade_mail_store.py
+    - src/ops/scheduling/upgrade_notifications.py
+    - src/ops/tasks/model_update_history.py
+    - tests/automation/test_scheduling_boundaries.py
+    - tests/automation/test_model_update_history.py
+    - tests/automation/test_upgrade_mail_store.py
     - src/ops/scheduling/cuda_admission.py
     - src/ops/scheduling/cuda_probe.py
     - src/ops/scheduling/cuda_health.py

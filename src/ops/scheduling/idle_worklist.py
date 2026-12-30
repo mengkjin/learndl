@@ -2,11 +2,7 @@
 from __future__ import annotations
 
 __all__ = [
-    'OWNER',
-    'ACTIVE',
     'DEFERRED',
-    'settings',
-    'queue_lock',
     'gpu_memory_percent',
     'idle_reason',
     'worklist_schedules',
@@ -31,7 +27,8 @@ from contextlib import ExitStack
 import portalocker
 import psutil
 
-from .config import installed_config, runtime_dir
+from . import idle_queue
+from .config import runtime_dir
 from .worklists import version
 from .process_scope import members, process_cgroup, boot_id
 from .run_store import RunStore
@@ -41,20 +38,7 @@ from src.ops import patch_admission
 from src.ops.console import logger
 from src.shared.model_update_activity import AutomaticUpdateWaiting, MODEL_UPDATE, is_model_update
 
-OWNER = 'idle_worklist'
-ACTIVE = {'queued', 'starting', 'running', 'terminating', 'finalizing'}
 DEFERRED = 75
-
-
-def settings() -> dict:
-    config = installed_config() or {}
-    return config.get('watchdog', {}).get('jobs', {}).get(OWNER, {})
-
-
-def queue_lock():
-    directory = runtime_dir()
-    directory.mkdir(parents=True, exist_ok=True)
-    return portalocker.Lock(str(directory / 'idle_queue.lock'), timeout=0)
 
 
 def gpu_memory_percent(*, releasing: set[int] | None = None) -> float:
@@ -112,7 +96,7 @@ def worklist_schedules(store: RunStore) -> tuple[dict, dict, list[str]]:
     worklist, _, errors = load(automatic=True)
     for error in errors:
         key = version({'error': error})
-        store.event({'id': f'worklist-config-{key}', 'owner': OWNER}, 'configuration_error', error)
+        store.event({'id': f'worklist-config-{key}', 'owner': idle_queue.OWNER}, 'configuration_error', error)
     entries = WorklistState.entries(worklist)
     rerun_mark = WorklistState.rerun_mark(worklist)
     schedules, missing = {}, []
@@ -126,7 +110,7 @@ def worklist_schedules(store: RunStore) -> tuple[dict, dict, list[str]]:
             continue
         except ValueError as exc:
             key = version({'name': name, 'error': str(exc)})
-            store.event({'id': f'worklist-config-{key}', 'owner': OWNER}, 'configuration_error', str(exc))
+            store.event({'id': f'worklist-config-{key}', 'owner': idle_queue.OWNER}, 'configuration_error', str(exc))
             missing.append(name)
             continue
         schedules[name] = revisions
@@ -143,7 +127,7 @@ def worklist_schedules(store: RunStore) -> tuple[dict, dict, list[str]]:
                   'Other valid schedules remain eligible for idle training.\n'
                   f'Rerun mark: {rerun_mark}')
         # Notification-only event: never create a fictitious training run.
-        store.event({'id': f'worklist-config-{key}', 'owner': OWNER}, 'configuration_error', detail)
+        store.event({'id': f'worklist-config-{key}', 'owner': idle_queue.OWNER}, 'configuration_error', detail)
     return worklist, schedules, missing
 
 
@@ -161,8 +145,8 @@ def _candidate(store: RunStore, worklist: dict, schedules: dict, *, only: str | 
 
     if blocks_kind('idle'):
         return None
-    options = settings() if options is None else options
-    attempts = store.owned(OWNER)
+    options = idle_queue.settings() if options is None else options
+    attempts = store.owned(idle_queue.OWNER)
     # Explicit post-maintenance requests take precedence over ordinary worklist order.
     # Existing version/completion checks below still suppress repeat execution.
     ordered = sorted(schedules.items(), key=lambda item: 'training_request' not in item[1])
@@ -180,7 +164,7 @@ def _candidate(store: RunStore, worklist: dict, schedules: dict, *, only: str | 
             continue
         recovery = {}
         if latest and latest['phase'] != 'complete' and not latest.get('retry_allowed'):
-            if latest['phase'] in ACTIVE:
+            if latest['phase'] in idle_queue.ACTIVE:
                 continue
             recovery = recovery_plan(store, latest, options)
             record(store, latest['id'], recovery=recovery)
@@ -208,7 +192,7 @@ def _candidate(store: RunStore, worklist: dict, schedules: dict, *, only: str | 
 def _defer_retired_requests(store: RunStore) -> None:
     retired = {'nn_metrics_ab': 'NN metrics A/B workflow retired',
                'model_lifecycle': 'Production training runs in production_model_update'}
-    for run in store.owned(OWNER):
+    for run in store.owned(idle_queue.OWNER):
         if run['phase'] != 'queued':
             continue
         if run.get('task_kind') == MODEL_UPDATE:
@@ -252,7 +236,7 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
     from . import research_pause
     from . import training_maintenance as maintenance
     from . import training_scheduler as scheduler
-    with queue_lock():
+    with idle_queue.queue_lock():
         mode, switching = scheduler.policy()
         if switching:
             return {'idle_worklist': 'waiting for training scheduler mode transition'}
@@ -264,7 +248,7 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
         # Superseded queues are deferrals, not attempted training. Running jobs
         # keep their exact snapshot even if the configuration changes.
         state = rl.status(store)
-        for run in ([] if research_paused else store.owned(OWNER)):
+        for run in ([] if research_paused else store.owned(idle_queue.OWNER)):
             if run.get('task_kind') == rl.TASK and run['phase'] == 'queued' and not run.get('rl_paused_parent'):
                 if state.get('version') != run['version'] or state.get('status') not in {'queued', 'pending'}:
                     run['phase'] = 'deferred'
@@ -277,7 +261,7 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
             ready = not blocker and _promotion_resources_ready(options, store, scheduler.active_idle_runs())
             upgrade = model_lifecycle.candidate(store, options, observe=mode == 'observe') if ready else None
             scheduler.discover_promotion(upgrade, ready)
-        active = [run for run in store.owned(OWNER) if run['phase'] in ACTIVE
+        active = [run for run in store.owned(idle_queue.OWNER) if run['phase'] in idle_queue.ACTIVE
                   and (run['phase'] != 'queued' or not research_pause.blocks_run(run))]
         yielding = (mode == 'unified' and active and all(
             scheduler.automatic_kind(run) in ('rl', 'non_production') and run['phase'] != 'queued' for run in active))
@@ -346,7 +330,7 @@ def _blocked_update_resumes(store):
     from .model_update_health import inspect_health, pending_updates
     from src.res.model.workflow.model_update import scan_model_updates
 
-    queued = [row for row in store.owned(OWNER) if row['phase'] == 'queued']
+    queued = [row for row in store.owned(idle_queue.OWNER) if row['phase'] == 'queued']
     tickets = {row.get('resume_ticket_id', row['id']): row['model_update_model']
                for row in (*queued, *maintenance.candidates(store)) if row.get('model_update_model')}
     if not tickets:
@@ -379,7 +363,7 @@ def _prefer_promotion(store, options, mode, request):
 
 def _queue(request, store, options):
     request.setdefault('id', uuid.uuid4().hex)
-    request.update(owner=OWNER, phase='queued', queued_at=time.time(),
+    request.update(owner=idle_queue.OWNER, phase='queued', queued_at=time.time(),
                    progress_timeout_seconds=options.get('progress_timeout_seconds', 43200), timeout_seconds=None)
     store.put(request)
 
@@ -461,31 +445,31 @@ def worker() -> int:
             mode, switching = scheduler.policy()
             blocked_resumes = _blocked_update_resumes(store) if mode == 'unified' and not switching else frozenset()
             if blocked_resumes:
-                with queue_lock():
-                    for queued in store.owned(OWNER):
+                with idle_queue.queue_lock():
+                    for queued in store.owned(idle_queue.OWNER):
                         if (queued['phase'] == 'queued'
                                 and queued.get('resume_ticket_id') in blocked_resumes):
                             store.put(queued | {'phase': 'deferred'})
             if (mode == 'unified' and not switching and model_update_work.enabled()
-                    and not any(row['phase'] in ACTIVE for row in store.owned(OWNER))
-                    and not maintenance.maintenance_request('research') and not idle_reason(settings())):
+                    and not any(row['phase'] in idle_queue.ACTIVE for row in store.owned(idle_queue.OWNER))
+                    and not maintenance.maintenance_request('research') and not idle_reason(idle_queue.settings())):
                 # Legacy inventories can take minutes to read. Keep the Watchdog and
                 # the shared queue available for higher-priority arrivals throughout.
-                if _dispatch(settings(), store, blocked_resumes=blocked_resumes).get('idle_worklist') == 'no eligible schedules':
+                if _dispatch(idle_queue.settings(), store, blocked_resumes=blocked_resumes).get('idle_worklist') == 'no eligible schedules':
                     discovered = model_update_work.candidate(store, mode)
                     if discovered and not paused():
-                        _dispatch(settings(), store, non_production=discovered, blocked_resumes=blocked_resumes)
-            with queue_lock():
+                        _dispatch(idle_queue.settings(), store, non_production=discovered, blocked_resumes=blocked_resumes)
+            with idle_queue.queue_lock():
                 mode, switching = scheduler.policy()
                 if switching:
                     return 0
                 _defer_retired_requests(store)
-                options = settings()
+                options = idle_queue.settings()
                 if maintenance.available() and maintenance.maintenance_request('research'):
                     return 0
                 from .research_pause import blocks_run
 
-                queued = [run for run in store.owned(OWNER) if run['phase'] == 'queued'
+                queued = [run for run in store.owned(idle_queue.OWNER) if run['phase'] == 'queued'
                           and run.get('resume_ticket_id') not in blocked_resumes and not blocks_run(run)]
                 if (maintenance.available() and (mode == 'unified'
                         or not any(run.get('task_kind') == maintenance.TASK for run in queued))
@@ -510,7 +494,7 @@ def worker() -> int:
                         request = preferred
                 if request is None or blocks_run(request):
                     return 0
-                others = [run for run in store.owned(OWNER) if run['phase'] in ACTIVE - {'queued'} and run['id'] != request['id']]
+                others = [run for run in store.owned(idle_queue.OWNER) if run['phase'] in idle_queue.ACTIVE - {'queued'} and run['id'] != request['id']]
                 # Candidate must ignore its own queued row, while preserving failed attempts.
                 request['phase'] = 'deferred'
                 store.put(request)
@@ -673,8 +657,8 @@ def reset_worklist(store: RunStore | None = None) -> str:
     from .worklist_state import WorklistState
     from src.res.model.lifecycle.records import now, write_json
     store = store or RunStore()
-    with queue_lock(), ExitStack() as locks:
-        if any(run['phase'] in ACTIVE for run in store.owned(OWNER)):
+    with idle_queue.queue_lock(), ExitStack() as locks:
+        if any(run['phase'] in idle_queue.ACTIVE for run in store.owned(idle_queue.OWNER)):
             raise RuntimeError('Cannot reset a queued or active worklist')
         _, schedules, missing = worklist_schedules(store)
         if missing:
@@ -694,9 +678,9 @@ def reset(schedule: str, store: RunStore | None = None) -> None:
     store = store or RunStore()
     from src.proj.env.schedules import schedule_stem
     schedule = schedule_stem(schedule)
-    with queue_lock():
-        runs = [run for run in store.owned(OWNER) if run['task'] == schedule]
-        if any(run['phase'] in ACTIVE for run in runs):
+    with idle_queue.queue_lock():
+        runs = [run for run in store.owned(idle_queue.OWNER) if run['task'] == schedule]
+        if any(run['phase'] in idle_queue.ACTIVE for run in runs):
             raise RuntimeError('Cannot reset a queued or active schedule')
         for run in runs:
             run['retry_allowed'] = True
@@ -743,7 +727,7 @@ def main() -> int:
     if args.command in {'status', 'worklist-status', 'rl-status'}:
         from .recovery import evidence
         store = RunStore()
-        runs = [dict(run, evidence=evidence(store, run['id'])) for run in store.owned(OWNER)]
+        runs = [dict(run, evidence=evidence(store, run['id'])) for run in store.owned(idle_queue.OWNER)]
         if args.command == 'rl-status':
             from .rl_experiment import status
             result = {'configuration': status(store),

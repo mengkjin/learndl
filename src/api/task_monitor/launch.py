@@ -18,15 +18,16 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import psutil
 
-from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
-from src.api.learndl_monitor.warnings import warning_response
-from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
-from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
-from src.api.learndl_monitor.service_code import capture_project_code, project_code
-from src.api.learndl_monitor.services import STATE, guard_service_actions
+from src.api.web.page_assets import PAGE_ASSETS, serve_page_asset
+from src.api.web.warnings import warning_response
+from src.api.web.restart_control import restart_button, restart_frame_source
+from src.api.web.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
+from src.api.web.service_code import capture_project_code, project_code
+from src.api.web.service_activity import guard_service_actions
+from src.ops.paths import MONITOR_STATE as STATE
 from src.api.task_monitor.web_api import TaskCenter
 
-__all__ = ['create_server', 'main']
+__all__ = ['create_server', 'main', 'ASSETS', 'MAX_HTML_PREVIEW_BYTES', 'PAGES', 'STATIC']
 
 ASSETS = Path(__file__).parent
 MAX_HTML_PREVIEW_BYTES = 4 * 1024 * 1024

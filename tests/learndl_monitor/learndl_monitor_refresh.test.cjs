@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const ok=services=>({ok:true,status:200,json:async()=>({services})});
-const navigation=fs.readFileSync('src/api/learndl_monitor/navigation.js','utf8');
+const navigation=fs.readFileSync('src/api/web/navigation.js','utf8');
 const settings=fs.readFileSync('src/api/learndl_monitor/archive/settings.js','utf8');
 
 test('a ready replacement console reloads the same page once and saves its tabs', ()=>{
@@ -166,7 +166,7 @@ test('inline restart checks the active service origin and PID before submitting'
 
 test('restart progress updates details without reopening a dismissed code warning', () => {
  const context=vm.createContext({document:{getElementById:()=>null}});
- vm.runInContext(fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8'),context);
+ vm.runInContext(fs.readFileSync('src/api/web/warning_bar.js','utf8'),context);
  const bar=vm.runInContext(`Object.assign(Object.create(MonitorWarningBar.prototype),
    {state:MonitorWarningBar.initialState(),render(){}})`,context);
  const update=(value,transient=true)=>bar.update([{id:'reload-services',
@@ -192,7 +192,7 @@ test('restart progress updates details without reopening a dismissed code warnin
 
 test('partial restart recovery keeps a warning dismissed until another worker fails', () => {
  const context=vm.createContext({document:{getElementById:()=>null}});
- vm.runInContext(fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8'),context);
+ vm.runInContext(fs.readFileSync('src/api/web/warning_bar.js','utf8'),context);
  const bar=vm.runInContext(`Object.assign(Object.create(MonitorWarningBar.prototype),
    {state:MonitorWarningBar.initialState(),render(){}})`,context);
  const tasks={id:'tasks',pid:11,created:100,name:['任务','Tasks'],files:['worker.py']};
@@ -220,7 +220,7 @@ test('partial restart recovery keeps a warning dismissed until another worker fa
 
 test('restoring a dismissed warning accepts previously saved object fingerprints', () => {
  const context=vm.createContext({document:{getElementById:()=>null}});
- vm.runInContext(fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8'),context);
+ vm.runInContext(fs.readFileSync('src/api/web/warning_bar.js','utf8'),context);
  const bar=vm.runInContext(`Object.assign(Object.create(MonitorWarningBar.prototype),
    {state:MonitorWarningBar.initialState(),render(){}})`,context);
  const field={value:'Waiting for verification'};
@@ -235,7 +235,7 @@ test('restoring a dismissed warning accepts previously saved object fingerprints
 });
 
 test('maintenance requests explain old console HTML responses and preserve JSON errors', async()=>{
- const warningBar=fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8');
+ const warningBar=fs.readFileSync('src/api/web/warning_bar.js','utf8');
  const context=vm.createContext({AbortSignal, document:{getElementById:()=>null}});
  vm.runInContext(warningBar,context);
  const request=(path,lang)=>vm.runInContext('monitorUpgradeRequest('+JSON.stringify(path)+

@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 
 from src.api.learndl_monitor import __main__ as console
+from src.api.learndl_monitor.console_assets import CONSOLE_ASSETS
 
 __all__ = []
 
@@ -108,6 +109,16 @@ class ConsoleEntryTest(unittest.TestCase):
             return handler
 
         local = {'Host': '127.0.0.1:8500'}
+        for url, (_, mime) in CONSOLE_ASSETS.items():
+            with self.subTest(url=url):
+                response = request(url, local)
+                response.send_response.assert_called_once_with(200)
+                content = response.wfile.getvalue()
+                self.assertTrue(content)
+                expected = mime if mime == 'image/png' else mime + '; charset=utf-8'
+                response.send_header.assert_any_call('Content-Type', expected)
+                response.send_header.assert_any_call('Cache-Control', 'no-store')
+                response.send_header.assert_any_call('Content-Length', str(len(content)))
         manager.return_value.snapshot.return_value = {'state': 'running'}
         request('/?lang=en', local).send_header.assert_any_call('Location', 'http://127.0.0.1:8505/?lang=en')
         request('/?recovery=1&lang=en', local).send_header.assert_any_call('Location', 'http://127.0.0.1:8505/?lang=en')

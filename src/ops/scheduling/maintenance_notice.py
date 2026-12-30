@@ -25,6 +25,8 @@ from typing import TypedDict
 import portalocker
 import psutil
 
+from src.shared.file_ops import atomic_json
+
 from .config import runtime_dir
 from .autofix_store import state_dir
 
@@ -164,7 +166,6 @@ def attachment(snapshot):
     if len(snapshot['tasks']) <= 10:
         return []
     import hashlib
-    from .installer import atomic_json
     payload = json.dumps(snapshot, sort_keys=True)
     directory = runtime_dir() / 'maintenance-notices'
     directory.mkdir(parents=True, exist_ok=True)

@@ -146,7 +146,7 @@ def deliver_timeout_events(sender: Callable[..., bool], store: RunStore | None =
         details, recovery = {}, {}
         if run.get('owner') == 'idle_worklist':
             from .recovery import evidence, recovery_plan
-            from .idle_worklist import settings
+            from .idle_queue import settings
             current = store.get(run['id']) or run
             details = evidence(store, run['id'])
             if current.get('phase') not in {'queued', 'starting', 'running', 'deferred'}:

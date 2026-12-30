@@ -34,6 +34,8 @@ from pathlib import Path
 import portalocker
 import psutil
 
+from src.shared.file_ops import atomic_json
+
 from . import installer as install
 from . import install_request as requests
 from .autofix_store import initialize, state_dir
@@ -185,8 +187,8 @@ def transact(approval: dict) -> None:
             raise RuntimeError(f'Installation conflicts: {plan["conflicts"]}')
         (directory / 'automatic-retiming-failure.json').unlink(missing_ok=True)
         if 'host' in approval and 'config_dir' in approval:
-            install.atomic_json(directory / 'installation-context.json',
-                                {key: approval[key] for key in ('host', 'config_dir')})
+            atomic_json(directory / 'installation-context.json',
+                        {key: approval[key] for key in ('host', 'config_dir')})
     except Exception:
         after = transaction_path.read_bytes() if transaction_path.exists() else None
         if after != before:

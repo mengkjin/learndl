@@ -21,7 +21,7 @@ from src.ops.console import logger
 from src.shared.file_ops import atomic_bytes, real_tree
 
 from .protocol import Pairing, Request, canonical, identifier, request_digest
-from .service import receipt_database
+from .paths import receipt_database
 
 __all__ = ['handle', 'worker', 'received_report', 'training_deliveries', 'main']
 

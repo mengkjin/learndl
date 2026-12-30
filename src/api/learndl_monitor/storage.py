@@ -16,12 +16,15 @@ from urllib.parse import urlsplit
 import portalocker
 import psutil
 
-from .service_code import capture_project_code, project_code
-from .page_assets import PAGE_ASSETS, serve_page_asset
-from .warning import MonitorWarning, WarningField
-from .warnings import warning_response
-from .services import STATE, SERVICES, service_activity
-from .access import project_origin
+from src.api.web.access import project_origin
+from src.api.web.page_assets import PANEL_RESIZE, serve_page_asset
+from src.api.web.service_activity import service_activity
+from src.api.web.service_code import capture_project_code, project_code
+from src.api.web.warning import MonitorWarning, WarningField
+from src.api.web.warnings import warning_response
+
+from .console_assets import CONSOLE_ASSETS
+from .services import STATE, SERVICES
 
 __all__ = ['main', 'report_warnings']
 
@@ -97,7 +100,7 @@ def main():
     def embed_snapshot(page, parent_origin):
         style = (assets / 'storage_snapshot.css').read_text(encoding='utf-8')
         script = '\n'.join((f'const storageParentOrigin = {json.dumps(parent_origin)};',
-                            (assets / 'panel_resize.js').read_text(encoding='utf-8'),
+                            PANEL_RESIZE.read_text(encoding='utf-8'),
                             (assets / 'storage_snapshot.js').read_text(encoding='utf-8')))
         page = page.replace('</style>', f'</style><style>{style}</style>', 1)
         document, closing, suffix = page.rpartition('</html>')
@@ -234,8 +237,8 @@ def main():
             if not self.allowed():
                 self.send_error(403)
                 return
-            if self.path in PAGE_ASSETS:
-                return serve_page_asset(self, self.path)
+            if self.path in CONSOLE_ASSETS:
+                return serve_page_asset(self, self.path, CONSOLE_ASSETS)
             if self.path == '/' + token + '/restart-needed':
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')

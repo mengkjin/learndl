@@ -16,7 +16,7 @@ class ResearchNotificationsTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.store = run_store.RunStore(Path(temp.name) / 'runs.sqlite')
         self.enterContext(patch('src.ops.tasks.task.TaskDatabase'))
-        self.enterContext(patch('src.ops.scheduling.idle_worklist.settings', return_value={}))
+        self.enterContext(patch('src.ops.scheduling.idle_queue.settings', return_value={}))
 
     def run_record(self, kind):
         return dict(id=kind, task=kind, task_kind=kind, owner='idle_worklist',

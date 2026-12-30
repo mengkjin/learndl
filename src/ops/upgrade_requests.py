@@ -234,7 +234,7 @@ def desktop_tick(root, directory, *, automatic_check=None):
     from src.ops.scheduling.maintenance_gate import MaintenanceBusy, pass_fds, permit
     from src.ops import version_patch as version
     from src.ops.scheduling.maintenance_activity import training_blocker
-    from src.ops.scheduling.git_update import queue_version_failure
+    from src.ops.scheduling.upgrade_notifications import queue_version_failure
 
     row = pending(root, directory, 'desktop')
     if row and row.get('automatic'):

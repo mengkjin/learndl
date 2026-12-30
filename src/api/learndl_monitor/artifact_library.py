@@ -22,11 +22,11 @@ from src.ops.artifact_exchange.manifest import safe_path
 from src.ops.artifact_exchange.model_builds import archived_builds
 from src.shared.model_provenance import LOG_PHASES, metadata_path, model_id, read_properties
 from src.ops.artifact_exchange.model_metadata import BACKFILL_TASK, INVENTORY
+from src.ops.tasks.model_update_history import TaskIndex, mail_classification, publisher_mail, task_index
+from src.shared.model_update_activity import MODEL_UPDATE
 from .instances import Instances
 from .model_catalog import describe_html_logs, html_log_run
 from .services import ROOT, STATE
-from src.api.task_monitor.model_update_history import mail_classification, publisher_mail, task_index
-from src.shared.model_update_activity import MODEL_UPDATE
 
 
 __all__ = ['Library', 'open_folder', 'open_local', 'LOCAL_DATA_TYPES', 'read_json', 'existing']
@@ -169,7 +169,7 @@ class Library:
                                   instance_state=instances.state if instances else None,
                                   running_instances=instances.discover if instances else None)
 
-    def rows(self):
+    def rows(self, *, tasks: TaskIndex | None = None):
         catalog = {}
         marks_path = self.state / 'archived.json'
         marks = set(read_json(marks_path)) if marks_path.exists() else set()
@@ -200,7 +200,8 @@ class Library:
             if self.config.role == 'publisher':
                 from src.proj import PATH
 
-                tasks = task_index(self.config, PATH.runtime)
+                if tasks is None:
+                    tasks = task_index(self.config, PATH.runtime)
                 host = self.config.source_host
                 for folder, meta, source in publisher_mail(PATH.email_outbox):
                     if (host, meta['notification_id']) in seen_mail or not mail_classification(host, meta, tasks):
@@ -327,12 +328,13 @@ class Library:
     def listing(self, run='', *, catalog=None):
         rows = []
         annotations = self._mail_annotations() if self.kind == 'mail_archive' else {}
-        records = (self.rows() if catalog is None else catalog).values()
-        html_logs = describe_html_logs(records) if self.kind == 'model_preview' else {}
-        tasks = {}
+        tasks: TaskIndex = {}
         if self.kind == 'mail_archive':
             from src.proj import PATH
+
             tasks = task_index(self.config, PATH.runtime)
+        records = (self.rows(tasks=tasks) if catalog is None else catalog).values()
+        html_logs = describe_html_logs(records) if self.kind == 'model_preview' else {}
         for row in records:
             if row['type'] == 'metadata_index':
                 continue

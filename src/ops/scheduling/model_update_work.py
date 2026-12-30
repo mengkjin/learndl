@@ -26,7 +26,7 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
     if mode != 'unified' or not enabled():
         return None
     from src.res.model.workflow.model_update import scan_model_updates
-    from .idle_worklist import settings
+    from .idle_queue import settings
     from .recovery import exit_reason, recovery_plan
     from .model_update_health import inspect_health, pending_updates
     from .model_update_candidates import CandidateChecks

@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch
 import portalocker
 import yaml
 
-from src.ops.scheduling import idle_worklist as idle, rl_experiment as rl, run_notifications, run_store, runtime
+from src.ops.scheduling import idle_queue, idle_worklist as idle, rl_experiment as rl, run_notifications, run_store, runtime
 from src.ops.scheduling.config import resolve_entrypoint
 from src.ops.scheduling.recovery import evidence, recovery_plan
 from src.proj import PATH
@@ -45,6 +45,7 @@ class RLSchedulingTest(unittest.TestCase):
         self.store = run_store.RunStore(self.root / 'state/runs.sqlite')
         self.enterContext(patch.object(rl, 'settings', return_value={'enabled': True, 'interval_seconds': 0}))
         self.enterContext(patch.object(PATH, 'main', self.root))
+        self.enterContext(patch.object(idle_queue, 'runtime_dir', return_value=self.root / 'runtime'))
         self.enterContext(patch.object(idle, 'runtime_dir', return_value=self.root / 'runtime'))
         self.enterContext(patch.object(idle.patch_admission, 'admission_reason', return_value=None))
         self.enterContext(patch.object(rl, 'runtime_dir', return_value=self.root / 'runtime'))
@@ -94,7 +95,7 @@ class RLSchedulingTest(unittest.TestCase):
         request = require_rl(self.store)
         self.assertEqual(request['resume_request_id'], 'resume-one')
         idle.dispatch(self.options, self.store)
-        queued = [r for r in self.store.owned(idle.OWNER) if r['phase'] == 'queued']
+        queued = [r for r in self.store.owned(idle_queue.OWNER) if r['phase'] == 'queued']
         self.assertEqual(len(queued), 1)
         idle.dispatch(self.options, self.store)
         self.assertEqual(self.store.get(queued[0]['id'])['phase'], 'queued')
@@ -108,7 +109,7 @@ class RLSchedulingTest(unittest.TestCase):
     def test_resume_execution_keeps_original_output_and_uses_fit_guard(self):
         from src.ops.scheduling.rl_resume import recheck
         path, plan = self.resume_request()
-        request = require_rl(self.store) | dict(id='resume-job', owner=idle.OWNER, phase='running')
+        request = require_rl(self.store) | dict(id='resume-job', owner=idle_queue.OWNER, phase='running')
         self.store.put(request)
         with patch.object(rl, 'fit_guard', side_effect=portalocker.LockException('busy')):
             self.assertEqual(rl.execute(request, self.store), 75)
@@ -135,7 +136,7 @@ class RLSchedulingTest(unittest.TestCase):
         self.commit()
         request = require_rl(self.store)
         self.assertEqual(request['config']['experiment']['kind'], 'top50_supervised')
-        self.store.put(request | dict(id='top50', owner=idle.OWNER, phase='complete', returncode=0))
+        self.store.put(request | dict(id='top50', owner=idle_queue.OWNER, phase='complete', returncode=0))
         restarted = run_store.RunStore(self.store.path)
         self.assertIsNone(rl.observe(restarted))
         self.assertEqual(rl.status(restarted)['status'], 'complete')
@@ -177,7 +178,7 @@ class RLSchedulingTest(unittest.TestCase):
     def test_failure_and_success_never_retry_after_restart(self):
         for phase in ('error', 'complete', 'killed'):
             request = require_rl(self.store)
-            request.update(id=phase, phase=phase, owner=idle.OWNER)
+            request.update(id=phase, phase=phase, owner=idle_queue.OWNER)
             self.store.put(request)
             self.assertIsNone(rl.observe(run_store.RunStore(self.store.path)))
             self.assertFalse(recovery_plan(self.store, request, {})['retry'])
@@ -187,17 +188,17 @@ class RLSchedulingTest(unittest.TestCase):
 
     def test_latest_queue_disabled_and_removed(self):
         idle.dispatch(self.options, self.store)
-        first = self.store.owned(idle.OWNER)[0]
+        first = self.store.owned(idle_queue.OWNER)[0]
         self.doc['rerun_mark'] = 'new'
         self.commit()
         idle.dispatch(self.options, self.store)
-        rows = self.store.owned(idle.OWNER)
+        rows = self.store.owned(idle_queue.OWNER)
         self.assertEqual(self.store.get(first['id'])['phase'], 'deferred')
         self.assertEqual(sum(r['phase'] == 'queued' for r in rows), 1)
         self.doc['enabled'] = False
         self.commit()
         idle.dispatch(self.options, self.store)
-        self.assertFalse(any(r['phase'] == 'queued' for r in self.store.owned(idle.OWNER)))
+        self.assertFalse(any(r['phase'] == 'queued' for r in self.store.owned(idle_queue.OWNER)))
         self.path.unlink()
         self.assertIsNone(rl.observe(self.store))
 
@@ -205,10 +206,10 @@ class RLSchedulingTest(unittest.TestCase):
         with patch.object(idle, 'idle_reason', return_value='GPU busy'):
             idle.dispatch(self.options, self.store)
             self.assertEqual(rl.status(self.store)['wait_reason'], 'GPU busy')
-            self.assertEqual(self.store.owned(idle.OWNER), [])
+            self.assertEqual(self.store.owned(idle_queue.OWNER), [])
         idle.dispatch(self.options, self.store)
         idle.dispatch(self.options, self.store)
-        self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
+        self.assertEqual(len(self.store.owned(idle_queue.OWNER)), 1)
 
     def test_observation_interval_does_not_weaken_worker_recheck(self):
         first = require_rl(self.store)
@@ -225,18 +226,18 @@ class RLSchedulingTest(unittest.TestCase):
              patch.object(idle, '_candidate', return_value={'task': 'model', 'version': 'm'}) as model, \
              patch.object(training_scheduler, 'policy', return_value=('unified', False)):
             idle.dispatch({'enabled': True}, self.store)
-            queued = self.store.owned(idle.OWNER)[-1]
+            queued = self.store.owned(idle_queue.OWNER)[-1]
             self.assertEqual(queued['task'], 'model')
             self.store.put(queued | {'phase': 'complete'})
             model.return_value = None
             idle._dispatch({'enabled': True}, self.store, non_production={
                 'task': 'update', 'version': 'u', 'training_priority': 'non_production'})
-            self.assertEqual(self.store.owned(idle.OWNER)[-1]['task_kind'], rl.TASK)
+            self.assertEqual(self.store.owned(idle_queue.OWNER)[-1]['task_kind'], rl.TASK)
 
     def test_worklist_is_visible_while_rl_holds_the_channel(self):
         from src.ops.scheduling import training_scheduler
 
-        running = require_rl(self.store) | dict(id='active-rl', owner=idle.OWNER, phase='running', queued_at=2, started_at=3)
+        running = require_rl(self.store) | dict(id='active-rl', owner=idle_queue.OWNER, phase='running', queued_at=2, started_at=3)
         self.store.put(running)
         with patch.object(idle, 'worklist_schedules', return_value=({}, {'model': {}}, [])), \
              patch.object(idle, '_candidate', return_value={'task': 'model', 'version': 'm'}), \
@@ -244,12 +245,12 @@ class RLSchedulingTest(unittest.TestCase):
              patch.object(training_scheduler, 'policy', return_value=('unified', False)), \
              patch.object(idle, '_promotion_resources_ready', return_value=False):
             idle.dispatch({'enabled': True}, self.store)
-        self.assertEqual(self.store.owned(idle.OWNER)[-1]['task'], 'model')
+        self.assertEqual(self.store.owned(idle_queue.OWNER)[-1]['task'], 'model')
 
     def test_pause_uses_original_run_and_is_not_a_fresh_git_request(self):
         from src.ops.scheduling.recovery import record
 
-        first = require_rl(self.store) | dict(id='paused-rl', owner=idle.OWNER, phase='deferred', queued_at=1, started_at=2)
+        first = require_rl(self.store) | dict(id='paused-rl', owner=idle_queue.OWNER, phase='deferred', queued_at=1, started_at=2)
         self.store.put(first)
         record(self.store, 'paused-rl', script_outcome='maintenance_paused', checkpoint_config_sha256='a'*64)
         self.assertIsNone(rl.observe(self.store))
@@ -263,14 +264,14 @@ class RLSchedulingTest(unittest.TestCase):
         for mode in ('legacy', 'observe', 'unified'):
             with self.subTest(mode=mode), patch.object(training_scheduler, 'policy', return_value=(mode, False)):
                 idle.dispatch(self.options, self.store)
-                queued = self.store.owned(idle.OWNER)[-1]
+                queued = self.store.owned(idle_queue.OWNER)[-1]
                 self.assertEqual(queued['rl_paused_parent'], first['id'])
                 self.store.put(queued | {'phase': 'deferred'})
-        self.store.put(resumed | dict(id='resumed-rl', owner=idle.OWNER, phase='complete', queued_at=3, started_at=4))
+        self.store.put(resumed | dict(id='resumed-rl', owner=idle_queue.OWNER, phase='complete', queued_at=3, started_at=4))
         self.assertIsNone(rl.paused_candidate(self.store))
 
     def test_mail_single_result_suppression_and_no_email(self):
-        request = require_rl(self.store) | dict(id='run', owner=idle.OWNER, phase='complete',
+        request = require_rl(self.store) | dict(id='run', owner=idle_queue.OWNER, phase='complete',
                                                returncode=0, started_at=1, timeout_seconds=None)
         self.store.put(request)
         self.assertFalse(runtime.idle_exit_needs_email(self.store, request))
@@ -294,7 +295,7 @@ class RLSchedulingTest(unittest.TestCase):
             self.assertFalse(FitLock.is_held())
 
     def test_execute_snapshot_and_result_failure(self):
-        request = require_rl(self.store) | dict(id='run', owner=idle.OWNER, phase='running')
+        request = require_rl(self.store) | dict(id='run', owner=idle_queue.OWNER, phase='running')
         self.store.put(request)
         main = Mock(return_value=SimpleNamespace(success=True, execution_success=False))
         with patch.object(rl, 'fit_guard'), \
@@ -310,7 +311,7 @@ class RLSchedulingTest(unittest.TestCase):
         self.assertTrue((path.parent / 'rl_experiment.yaml').is_file())
 
     def test_changed_version_and_lock_contention_defer_before_training(self):
-        request = require_rl(self.store) | dict(id='run', owner=idle.OWNER, phase='running')
+        request = require_rl(self.store) | dict(id='run', owner=idle_queue.OWNER, phase='running')
         with patch.object(rl, 'fit_guard', side_effect=portalocker.LockException):
             self.assertEqual(rl.execute(request, self.store), 75)
         self.doc['rerun_mark'] = 'changed'
@@ -321,7 +322,7 @@ class RLSchedulingTest(unittest.TestCase):
 
     def test_worker_arguments_are_isolated_through_import_and_call(self):
         from src.ops.tasks.recorder import BackendTaskRecorder
-        request = require_rl(self.store) | dict(id='argv-test', owner=idle.OWNER, phase='running')
+        request = require_rl(self.store) | dict(id='argv-test', owner=idle_queue.OWNER, phase='running')
         self.store.put(request)
         worker_args = ['idle_worklist.py', '_child', request['id']]
         script = resolve_entrypoint('train_rl_experiment')
@@ -351,17 +352,17 @@ class RLSchedulingTest(unittest.TestCase):
                     self.assertIs(sys.argv, worker_args)
 
     def test_running_version_finishes_before_latest_is_queued(self):
-        request = require_rl(self.store) | dict(id='run', owner=idle.OWNER, phase='running', started_at=1)
+        request = require_rl(self.store) | dict(id='run', owner=idle_queue.OWNER, phase='running', started_at=1)
         self.store.put(request)
         self.doc['rerun_mark'] = 'newer'
         self.commit()
         idle.dispatch(self.options, self.store)
-        self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
+        self.assertEqual(len(self.store.owned(idle_queue.OWNER)), 1)
         self.assertEqual(self.store.get('run')['version'], request['version'])
         request['phase'] = 'complete'
         self.store.put(request)
         idle.dispatch(self.options, self.store)
-        self.assertNotEqual(self.store.owned(idle.OWNER)[-1]['version'], request['version'])
+        self.assertNotEqual(self.store.owned(idle_queue.OWNER)[-1]['version'], request['version'])
 
     def test_git_timeouts_wait_without_configuration_email_and_recover(self):
         run = subprocess.run
@@ -388,7 +389,7 @@ class RLSchedulingTest(unittest.TestCase):
 
     def test_git_timeout_defers_stale_rl_queue_but_allows_model_worklist(self):
         idle.dispatch(self.options, self.store)
-        queued = self.store.owned(idle.OWNER)[0]
+        queued = self.store.owned(idle_queue.OWNER)[0]
         model = dict(task='model', version='model-v1')
         with patch.object(rl, 'git_revision', side_effect=rl.GitProbeUnavailable('timeout')), \
              patch.object(idle, 'worklist_schedules', return_value=({}, {'model': {}}, [])), \
@@ -405,7 +406,7 @@ class RLSchedulingTest(unittest.TestCase):
         self.assertIsNone(rl.observe(self.store))
         with self.store.connect() as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM events').fetchone()[0], 1)
-        self.assertEqual(self.store.owned(idle.OWNER), [])
+        self.assertEqual(self.store.owned(idle_queue.OWNER), [])
 
     def test_invalid_config_notification_recipient_and_opt_out(self):
         self.doc.update(mode='invalid', recipient='research@example.invalid')
@@ -435,9 +436,9 @@ class RLSchedulingTest(unittest.TestCase):
 
     def test_worker_rechecks_configuration_and_does_not_launch_twice(self):
         idle.dispatch(self.options, self.store)
-        request = self.store.owned(idle.OWNER)[-1]
+        request = self.store.owned(idle_queue.OWNER)[-1]
         with patch.object(idle, 'RunStore', return_value=self.store), \
-             patch.object(idle, 'settings', return_value=self.options), \
+             patch.object(idle_queue, 'settings', return_value=self.options), \
              patch.object(idle, '_launch', return_value=0) as launch:
             self.assertEqual(idle.worker(), 0)
             self.assertEqual(idle.worker(), 0)
@@ -462,7 +463,7 @@ class RLSchedulingTest(unittest.TestCase):
                                               n_envs=1, rollout_steps=8, batch_size=8,
                                               update_epochs=1, hidden_dim=16, total_timesteps=16)
         self.commit()
-        request = require_rl(self.store) | dict(id='cpu-smoke', owner=idle.OWNER, phase='running')
+        request = require_rl(self.store) | dict(id='cpu-smoke', owner=idle_queue.OWNER, phase='running')
         self.store.put(request)
         with as_script_main(script):
             module = next(iter(dynamic_modules(script)))

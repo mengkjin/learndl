@@ -2,311 +2,29 @@
 from __future__ import annotations
 
 __all__ = [
-    'queue_update_email',
-    'queue_version_failure',
-    'version_failure_mail_status',
-    'deliver_update_emails',
     'GitUpdateError',
-    'repository_blocker',
     'training_blocker',  # Imported by the immutable 0.8.20 storage recovery patch.
     'check_and_update',
     'main',
 ]
 
 import json
-import hashlib
 import sqlite3
 import subprocess
 import sys
 import time
-import uuid
 from pathlib import Path
-from contextlib import ExitStack, closing, contextmanager
-from datetime import datetime, timezone
-from collections.abc import Callable
+from contextlib import ExitStack, contextmanager
 from functools import partial
-from typing import TYPE_CHECKING
 
 import portalocker
 
-from . import checkout, maintenance_activity
+from . import checkout, maintenance_activity, upgrade_notifications
 from .checkout import GitUpdateError
 from .config import runtime_dir
 from .maintenance_activity import training_blocker
-from .run_store import RunStore
 
 from src.ops.console import logger
-from src.ops.mail_policy import routine_git
-
-if TYPE_CHECKING:
-    from src.ops.patch_ledger import AttemptRecord
-
-
-def _mail_store() -> RunStore:
-    store = RunStore(runtime_dir() / 'runs.sqlite')
-    with store.connect() as connection:
-        connection.execute('CREATE TABLE IF NOT EXISTS git_update_mail '
-                           '(id TEXT PRIMARY KEY, data TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0)')
-    return store
-
-
-def _update_notice_id(root, before, after):
-    key = json.dumps([str(root.resolve()), before, after])
-    return hashlib.sha256(key.encode()).hexdigest()
-
-
-def queue_update_email(result: dict, root: Path) -> str:
-    """Persist one success notice per repository/commit transition before sending."""
-    from src.proj import MACHINE
-    notice_id = _update_notice_id(root, result['before'], result['after'])
-    data = dict(result, repository=str(root.resolve()), host=MACHINE.name,
-                updated_at=datetime.now(timezone.utc).isoformat())
-    store = _mail_store()
-    with store.connect() as connection:
-        connection.execute('INSERT OR IGNORE INTO git_update_mail(id,data) VALUES (?,?)',
-                           (notice_id, json.dumps(data)))
-    return notice_id
-
-
-def queue_version_failure(attempt: AttemptRecord) -> None:
-    """Queue one durable notification per failed or interrupted attempt."""
-    data = {key: attempt[key] for key in
-            ('patch', 'commit_hash', 'host', 'attempt', 'status', 'log_path')}
-    from src.ops.patch_diagnostics import failure_summary
-
-    data['kind'] = 'version_patch_failure'
-    data['failure'] = failure_summary(attempt)
-    with _mail_store().connect() as connection:
-        connection.execute('INSERT OR IGNORE INTO git_update_mail(id,data) VALUES (?,?)',
-                           ('version-' + attempt['id'], json.dumps(data)))
-
-
-def version_failure_mail_status(attempt_id: str) -> str:
-    """Read the failure notice status without creating the mail store."""
-    path = runtime_dir() / 'runs.sqlite'
-    try:
-        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as connection:
-            row = connection.execute('SELECT sent,data FROM git_update_mail WHERE id=?',
-                                     ('version-' + attempt_id,)).fetchone()
-    except (OSError, sqlite3.Error):
-        return 'unavailable'
-    if row is None:
-        return 'not queued'
-    if row[0]:
-        return 'SMTP accepted'
-    return 'waiting for retry' if json.loads(row[1]).get('delivery_attempted') else 'queued'
-
-
-def _record_repository_status(root: Path, status: str) -> None:
-    """Atomically enqueue once per observed dirty episode, independent of file churn."""
-    from src.proj import MACHINE
-    repository = str(root.resolve())
-    store = _mail_store()
-    with store.connect() as db:
-        db.execute('CREATE TABLE IF NOT EXISTS git_repository_notice '
-                   '(repository TEXT PRIMARY KEY, notice_id TEXT NOT NULL)')
-        db.execute('BEGIN IMMEDIATE')
-        # Nullable first_seen keeps already-notified legacy records suppressed.
-        columns = {row[1] for row in db.execute('PRAGMA table_info(git_repository_notice)')}
-        if 'first_seen' not in columns:
-            db.execute('ALTER TABLE git_repository_notice ADD COLUMN first_seen REAL')
-        if not status:
-            db.execute('DELETE FROM git_repository_notice WHERE repository=?', (repository,))
-            return
-        now = time.time()
-        db.execute("INSERT OR IGNORE INTO git_repository_notice(repository,notice_id,first_seen) VALUES (?,'',?)",
-                   (repository, now))
-        old_notice, first_seen = db.execute(
-            'SELECT notice_id,first_seen FROM git_repository_notice WHERE repository=?', (repository,)).fetchone()
-        from .git_block_notice import WAIT_SECONDS
-        if old_notice or now - first_seen < WAIT_SECONDS:
-            return
-        notice_id = 'dirty-' + uuid.uuid4().hex
-        lines = status.splitlines()
-        data = dict(kind='dirty_repository', host=MACHINE.name, repository=repository,
-                    observed_at=datetime.now(timezone.utc).isoformat(),
-                    first_seen=datetime.fromtimestamp(first_seen, timezone.utc).isoformat(),
-                    waited_seconds=int(now-first_seen), file_status=lines[:100], entry_count=len(lines))
-        db.execute('INSERT INTO git_update_mail(id,data) VALUES (?,?)', (notice_id, json.dumps(data)))
-        db.execute('UPDATE git_repository_notice SET notice_id=? WHERE repository=?', (notice_id, repository))
-
-
-def _repository_notice_body(data: dict) -> str:
-    return (f'Host: {data["host"]}\nRepository: {data["repository"]}\n'
-            f'Operation: Automatic Git update (origin/master)\n'
-            f'Evidence captured: {data["observed_at"]}\n'
-            f'First observed blocked: {data.get("first_seen", "not recorded")}\n'
-            f'Observed wait: {data.get("waited_seconds", "not recorded")} seconds\n'
-            'Reason: Local changes or untracked files; automatic update is paused.\n'
-            'Automatic checkout stays paused while local changes remain.\n'
-            f'Git status entries ({data["entry_count"]}; first 100 shown):\n' +
-            '\n'.join(data['file_status']) +
-            '\nStatus: ?? = untracked; first column = index, second = working tree.\n'
-            'Directories may summarize multiple untracked files. File contents are not included.\n'
-            'Action: Review git status --short. Commit intended source changes, or move generated '
-            'logs outside the checkout / configure appropriate ignore rules. Ignore rules do not '
-            'hide changes to already tracked files. No files were deleted, stashed or overwritten.\n'
-            'Checks continue normally and updates resume when all safety checks pass. '
-            'This episode is notified once, even if files keep changing. Failed delivery retries '
-            'this same snapshot; it may no longer reflect the state at delivery time.')
-
-
-def _queue_completed_patch_mail(store: RunStore) -> bool:
-    from src.ops.version_patch import MigrationError, queue_completed_batches
-
-    def enqueue(batch_id: str, data: str) -> None:
-        with store.connect() as connection:
-            connection.execute('INSERT OR IGNORE INTO git_update_mail(id,data) VALUES (?,?)',
-                               ('version-success-' + batch_id, data))
-
-    try:
-        queue_completed_batches(runtime_dir().parent, enqueue)
-    except (OSError, sqlite3.Error, MigrationError) as exc:
-        logger.error('Could not queue completed version patch emails: %s', exc)
-        return False
-    return True
-
-
-def _updated_message(data):
-    files = data.get('changed_files', [])
-    body = (f'Host: {data["host"]}\nRepository: {data["repository"]}\n'
-            f'Branch: master (origin/master)\nUpdated at: {data["updated_at"]}\n'
-            f'Before: {data["before"]}\nAfter: {data["after"]}\n'
-            f'Changed files ({len(files)}):\n' + '\n'.join(files[:100]))
-    if data.get('full_version'):
-        body += f'\nCode version: {data["full_version"]}'
-    if len(files) > 100:
-        body += f'\n... {len(files) - 100} more; see watchdog state for the full list.'
-    body += '\nFollow-up: ' + ('; '.join(data.get('follow_up', [])) or 'none detected')
-    subject = f'Watchdog Git Updated - {data["host"]} - {data["after"][:12]}'
-    return subject, body
-
-
-def _publish_verified_update(root, state, head):
-    """Publish the queued transition from fresh verified code before migration takes its time."""
-    if not state.get('before'):
-        return
-    key = _update_notice_id(root, state['before'], head)
-    try:
-        store = _mail_store()
-        with store.connect() as db:
-            row = db.execute('SELECT data FROM git_update_mail WHERE id=?', (key,)).fetchone()
-        if row is None:
-            return
-        from src.ops.artifact_exchange.mail_spool import deliver_pending
-        from src.proj.util.web.mail_notifications import publisher_wants_mail
-        from src.proj import MACHINE, PATH
-        from src.proj.util.web.emailer import Email
-
-        if not publisher_wants_mail():
-            return
-        data = json.loads(row[0])
-        delivery_id = f'git-update:{key}'
-        if not data.get('archive_retained'):
-            subject, body = _updated_message(data)
-            message = Email.message(subject, body, local_only=not MACHINE.emailable)
-            if not Email.retain_notification(message, notification_id=delivery_id,
-                                              smtp=MACHINE.emailable and not routine_git(data)):
-                return
-            data['archive_retained'] = True
-            with store.connect() as db:
-                db.execute('UPDATE git_update_mail SET data=? WHERE id=?', (json.dumps(data), key))
-        result = deliver_pending(PATH.email_outbox, notification_id=delivery_id)
-        if result['error']:
-            logger.warning('Git archive pending for %s: %s', head, result['error'])
-    except Exception as exc:
-        logger.warning('Git update archive deferred for %s: %s', head, exc)
-
-
-def deliver_update_emails(sender: Callable, *, notice_id: str | None = None) -> bool:
-    """Retry until the required archive or SMTP delivery has been confirmed."""
-    store = _mail_store()
-    delivered = notice_id is not None or _queue_completed_patch_mail(store)
-    with store.connect() as connection:
-        rows = connection.execute('SELECT id,data FROM git_update_mail WHERE sent=0' +
-                                  (' AND id=?' if notice_id else ''), (notice_id,) if notice_id else ()).fetchall()
-    for key, raw in rows:
-        data = json.loads(raw)
-        mail_options = {}
-        delivery_id = f'git-update:{key}'
-        if data.get('kind') == 'version_patch_failure':
-            mail_options['attachments'] = [data['log_path']]
-            # Older receipts contain the body alone and reject changed message content.
-            delivery_id += ':with-log-v1'
-            subject = f'Learndl version patch failed - {data["host"]} - {data["patch"]}'
-            from src.ops.patch_diagnostics import failure_summary
-
-            failure = data.get('failure') or failure_summary(data)
-            body = (f'Patch: {data["patch"]}\nCommit: {data["commit_hash"]}\n'
-                    f'Attempt: {data["attempt"]} ({data["status"]})\n'
-                    f'Step: {failure.get("step", "run")}\nError: {failure.get("error", "See the patch log")}\n')
-            for field in ('source', 'target', 'item', 'blocked_count', 'report', 'backup_dir'):
-                if field in failure:
-                    body += f'{field}: {failure[field]}\n'
-            body += (f'Log: {data["log_path"]}\nNew business tasks are paused.\n'
-                     f'Retry: {failure.get("retry") or (".venv/bin/python -m src.ops.version_patch retry " + data["patch"])}')
-        elif data.get('kind') == 'version_patch_success':
-            patches = '\n'.join(f'- {patch_id}' for patch_id in data['patches'])
-            finished = datetime.fromtimestamp(data['finished_at'], timezone.utc).isoformat()
-            subject = f'Learndl version patches completed - {data["host"]} - {data["target_version"]}'
-            body = (f'Host: {data["host"]}\nCommit: {data["commit_hash"]}\n'
-                    f'Data version: {data["source_version"]} -> {data["target_version"]}\n'
-                    f'Completed at: {finished}\nVerified patches ({len(data["patches"])}):\n{patches}\n'
-                    f'Attempt logs: {data["attempts_dir"]}')
-        elif data.get('kind') == 'installation_check':
-            subject, body = data['subject'], data['body']
-        elif data.get('kind') == 'git_operation':
-            subject = f'Watchdog Git Update Blocked - {data["host"]} - Git operation or lock'
-            body = data['body']
-        elif data.get('kind') == 'dirty_repository':
-            subject = f'Watchdog Git Update Paused - {data["host"]} - Local changes'
-            body = _repository_notice_body(data)
-        else:
-            subject, body = _updated_message(data)
-            if data.get('archive_retained'):
-                mail_options['already_retained'] = True
-        if routine_git(data):
-            mail_options['archive_only'] = True
-        try:
-            sent = sender(subject, body,
-                          confirmation_message='Learndl automatic Git update', queue_on_failure=False,
-                          delivery_id=delivery_id, **mail_options)
-        except Exception:
-            sent = False
-        if sent:
-            with store.connect() as connection:
-                connection.execute('UPDATE git_update_mail SET sent=1 WHERE id=?', (key,))
-        else:
-            if data.get('kind') == 'version_patch_failure' and not data.get('delivery_attempted'):
-                data['delivery_attempted'] = True
-                with store.connect() as connection:
-                    connection.execute('UPDATE git_update_mail SET data=? WHERE id=? AND sent=0',
-                                       (json.dumps(data), key))
-            delivered = False
-    return delivered
-
-
-def repository_blocker(root: Path, deadline: float) -> str | None:
-    if checkout.run_git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], deadline, allow_failure=True) != 'master':
-        return 'current branch is not master'
-    from .git_block_notice import MARKERS, observe
-    markers = []
-    for name in MARKERS:
-        path = Path(checkout.run_git(root, ['rev-parse', '--git-path', name], deadline))
-        path = path if path.is_absolute() else root / path
-        try:
-            info = path.stat()
-        except FileNotFoundError:
-            continue
-        markers.append(dict(path=str(path), mtime=info.st_mtime, size=info.st_size))
-    observe(_mail_store(), root, markers)
-    if markers:
-        return 'another Git operation is in progress: ' + ', '.join(item['path'] for item in markers)
-    status = checkout.run_git(root, ['-c', 'core.quotePath=true', 'status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=none'], deadline)
-    _record_repository_status(root, status)
-    if status:
-        return 'local changes or untracked files'
-    return None
 
 
 @contextmanager
@@ -404,7 +122,7 @@ def _admitted_update(root, options, *, target_snapshot=None, migrate=None, ordin
         # import/dispatch work from the process that changed the tree.
         deadline = time.monotonic() + options.get('max_seconds', 45)
         try:
-            reason = repository_blocker(root, deadline)
+            reason = checkout.repository_blocker(root, deadline)
             head = checkout.run_git(root, ['rev-parse', 'HEAD'], deadline)
             if reason or head != state.get('target'):
                 raise GitUpdateError(reason or 'checkout HEAD differs from the intended target')
@@ -418,7 +136,7 @@ def _admitted_update(root, options, *, target_snapshot=None, migrate=None, ordin
         except (OSError, GitUpdateError) as exc:
             priority.write(store, dict(state, phase='blocked', reason=str(exc), version_verified=False))
             return {'status': 'blocked', 'reason': str(exc)}
-        _publish_verified_update(root, state, head)
+        upgrade_notifications.publish_verified_update(root, state, head)
         result = {'status': 'verified', 'after': head}
         if state.get('full_version'):
             result['full_version'] = state['full_version']
@@ -487,7 +205,7 @@ def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bo
     result: dict = {}
     check_training = partial(maintenance_activity.training_blocker, allow_exited_continuous=True) if ordinary_git else maintenance_activity.training_blocker
     try:
-        if reason := repository_blocker(root, deadline):
+        if reason := checkout.repository_blocker(root, deadline):
             return {'status': 'deferred', 'reason': reason}
         before = checkout.run_git(root, ['rev-parse', 'HEAD'], deadline)
         result['before'] = before
@@ -515,7 +233,7 @@ def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bo
             return dict(result, status='blocked', reason=reason)
         changed = checkout.run_git(root, ['diff', '--name-only', before, target], deadline).splitlines()
         # Recheck after network access, immediately before replacing any files.
-        if reason := repository_blocker(root, deadline):
+        if reason := checkout.repository_blocker(root, deadline):
             return dict(result, status='deferred', reason=reason)
         if checkout.run_git(root, ['rev-parse', 'HEAD'], deadline) != before:
             return dict(result, status='deferred', reason='local HEAD changed during check')
@@ -551,7 +269,7 @@ def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bo
             follow_up.append('autofix definitions changed; the separate worker validates new enabled IDs; '
                              'this Git notification does not confirm Autofix startup or completion')
         result.update(status='updated', after=after, changed_files=changed, follow_up=follow_up)
-        result['notification_id'] = queue_update_email(result, root)
+        result['notification_id'] = upgrade_notifications.queue_update_email(result, root)
         return result
     except (OSError, GitUpdateError) as exc:
         # Returning an error result still advances the five-minute poll deadline;
@@ -570,7 +288,7 @@ def _automatic_patch_retry(root, runtime, deadline, head=None):
     head = head or checkout.run_git(root, ['rev-parse', 'HEAD'], deadline)
     if any(row['patch'] == failed['patch'] and row['commit_hash'] == head for row in snapshot['records']):
         return None
-    if repository_blocker(root, deadline):
+    if checkout.repository_blocker(root, deadline):
         return None
     previous = failed['commit_hash']
     if checkout.run_git(root, ['merge-base', previous, head], deadline, allow_failure=True) == previous:
@@ -598,7 +316,7 @@ def _failed_patch_for_remote_check(root, runtime, state, deadline):
     if failed['commit_hash'] != head:
         return None  # Retry a new local revision through exclusive reconciliation first.
     try:
-        queue_version_failure(failed)
+        upgrade_notifications.queue_version_failure(failed)
     except Exception as exc:
         logger.error('Could not queue version patch email: %s', exc)
     summary = failure_summary(failed)
@@ -675,7 +393,7 @@ def _channel_update(root, options, *, verify_only=False):
                 try:
                     def apply(retry):
                         return version.apply_pending(root, runtime, pass_fds=(fd, *pass_fds()),
-                                                     notify=queue_version_failure, retry=retry)
+                                                     notify=upgrade_notifications.queue_version_failure, retry=retry)
 
                     if outcome := upgrade_requests.run_requested(root, directory, 'watchdog', apply):
                         return outcome
@@ -736,7 +454,7 @@ def _channel_update(root, options, *, verify_only=False):
                 return result
             checked_repository = True
             deadline = time.monotonic() + options.get('max_seconds', 45)
-            if reason := repository_blocker(root, deadline):
+            if reason := checkout.repository_blocker(root, deadline):
                 result = dict(result, git_update={'status': 'deferred', 'reason': reason}) if result else {
                     'status': 'deferred', 'reason': reason}
                 return result

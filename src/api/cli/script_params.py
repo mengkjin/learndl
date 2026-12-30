@@ -9,7 +9,7 @@ from typing import Any
 from src.api.interaction.ask import AskFlag, AskFor
 from src.api.cli.script_choices import dynamic_choices
 from src.ops.tasks.param_schema import ScriptParamSchema
-from src.ops.tasks.script import ScriptHeader, ScriptParamInput
+from src.ops.tasks.script_header import ScriptHeader, ScriptParamInput
 from src.proj.log import Logger
 from src.proj.util.script.param_codec import (
     coerce_cli_input,

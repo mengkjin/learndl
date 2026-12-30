@@ -9,10 +9,9 @@ if TYPE_CHECKING:
     from .autorun import AutoRunTask as AutoRunTask
     from .command import ScriptCmd as ScriptCmd
     from .script_tool import ScriptTool as ScriptTool
+    from .script_header import ScriptHeader as ScriptHeader, ScriptParamInput as ScriptParamInput
     from .script import (
         PathItem as PathItem,
-        ScriptHeader as ScriptHeader,
-        ScriptParamInput as ScriptParamInput,
         ScriptRunner as ScriptRunner,
         iter_runnable_scripts as iter_runnable_scripts,
     )
@@ -28,7 +27,8 @@ __getattr__, __dir__, __all__ = lazy_exports(
         '.autorun': ('AutoRunTask',),
         '.command': ('ScriptCmd',),
         '.script_tool': ('ScriptTool',),
-        '.script': ('PathItem', 'ScriptHeader', 'ScriptParamInput', 'ScriptRunner', 'iter_runnable_scripts'),
+        '.script_header': ('ScriptHeader', 'ScriptParamInput'),
+        '.script': ('PathItem', 'ScriptRunner', 'iter_runnable_scripts'),
         '.database': ('TaskDatabase', 'TaskSubmissionConflict'),
         '.identity': ('runs_page_url',),
         '.item': ('TaskItem',),

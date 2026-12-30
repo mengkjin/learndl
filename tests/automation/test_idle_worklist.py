@@ -25,7 +25,7 @@ import portalocker
 
 from src.ops.scheduling.worklists import version
 from src.ops.scheduling.worklist_state import WorklistState
-from src.ops.scheduling import idle_worklist as idle
+from src.ops.scheduling import idle_queue, idle_worklist as idle
 from src.ops.scheduling import process_scope, run_notifications, run_store, runtime
 from src.ops.scheduling.config import load_config
 from src.ops.scheduling.installer import build_plan, validate_unit
@@ -48,6 +48,7 @@ class IdleTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.enterContext(patch.object(PATH, 'lc_machine', self.root))
+        self.enterContext(patch.object(idle_queue, 'runtime_dir', return_value=self.root))
         self.enterContext(patch.object(idle, 'runtime_dir', return_value=self.root))
         self.enterContext(patch.object(idle.patch_admission, 'admission_reason', return_value=None))
         self.enterContext(patch.object(run_store, 'runtime_dir', return_value=self.root))
@@ -81,7 +82,7 @@ class IdleTest(unittest.TestCase):
     def test_discover_upgrade_while_worklist_runs_and_deduct_only_its_gpu_memory(self):
         from src.ops.scheduling import model_lifecycle, training_scheduler
 
-        self.store.put({'id': 'busy', 'owner': idle.OWNER, 'phase': 'running'})
+        self.store.put({'id': 'busy', 'owner': idle_queue.OWNER, 'phase': 'running'})
         promotion = {'task': 'promotion:research', 'version': 'new'}
         with (patch.object(training_scheduler, 'policy', return_value=('unified', False)),
               patch.object(training_scheduler, 'active_idle_runs', return_value=('busy',)),
@@ -110,7 +111,7 @@ class IdleTest(unittest.TestCase):
               patch.object(lifecycle_promotion, 'plan', return_value=plan) as inspect,
               patch.object(lifecycle_promotion, 'execute', return_value='gru@research@2')):
             self.assertEqual(idle.dispatch(self.options, self.store)['queued'], f'promotion:{name}')
-            request, = self.store.owned(idle.OWNER)
+            request, = self.store.owned(idle_queue.OWNER)
             self.assertEqual(request['task_kind'], model_lifecycle.TASK)
             inspect.assert_called_once_with(name, {'stage': 'production'})
             self.assertEqual(model_lifecycle.execute(request, self.store), 0)
@@ -119,7 +120,7 @@ class IdleTest(unittest.TestCase):
             runtime.finish_idle_event(self.store, request, 'Process finished.')
             runtime.finish_idle_event(self.store, request, 'Duplicate finish.')
             sender = Mock(return_value=True)
-            with patch('src.ops.tasks.task.TaskDatabase'), patch.object(idle, 'settings', return_value={}):
+            with patch('src.ops.tasks.task.TaskDatabase'), patch.object(idle_queue, 'settings', return_value={}):
                 self.assertTrue(run_notifications.deliver_timeout_events(sender, self.store))
             sender.assert_called_once()
             self.assertIn('Model Lifecycle', sender.call_args.args[0])
@@ -135,7 +136,7 @@ class IdleTest(unittest.TestCase):
             result = idle.dispatch(self.options, self.store)
         self.assertEqual(result['queued'], 'first')
         self.assertEqual(result['missing_schedules'], ['mincr', 'missing'])
-        self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
+        self.assertEqual(len(self.store.owned(idle_queue.OWNER)), 1)
         sender = Mock(return_value=True)
         with patch('src.ops.tasks.task.TaskDatabase') as database:
             self.assertTrue(run_notifications.deliver_timeout_events(sender, self.store))
@@ -216,7 +217,7 @@ class IdleTest(unittest.TestCase):
         for active in (False, True):
             with self.subTest(active=active):
                 if active:
-                    self.store.put(dict(id='existing', owner=idle.OWNER, task='old', phase='running'))
+                    self.store.put(dict(id='existing', owner=idle_queue.OWNER, task='old', phase='running'))
                 with patch.object(ScheduleConfig, 'find_path', return_value=None), \
                      patch.object(idle, 'idle_reason', return_value='GPU memory busy: 30.0%'):
                     result = idle.dispatch(self.options, self.store)
@@ -238,7 +239,7 @@ class IdleTest(unittest.TestCase):
             idle.dispatch(self.options, restarted)
             self.assertTrue(run_notifications.deliver_timeout_events(sender, restarted))
             self.assertEqual(sender.call_count, 3)
-            self.assertEqual(restarted.owned(idle.OWNER), [])
+            self.assertEqual(restarted.owned(idle_queue.OWNER), [])
             # A new worklist revision can notify again if it is still invalid.
             self.worklist.write_text(self.worklist.read_text() + '# new revision\n')
             idle.dispatch(self.options, restarted)
@@ -269,8 +270,8 @@ class IdleTest(unittest.TestCase):
         self.assertGreaterEqual(later['gpu_waiting']['checked_at'], first['gpu_waiting']['checked_at'])
         with patch.object(idle, 'idle_reason', return_value='production demand'):
             self.assertNotIn('gpu_waiting', idle.dispatch(self.options, self.store))
-        self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
-        request = self.store.owned(idle.OWNER)[0]
+        self.assertEqual(len(self.store.owned(idle_queue.OWNER)), 1)
+        request = self.store.owned(idle_queue.OWNER)[0]
         self.assertEqual(request['rerun_mark'], 'none')
         request.update(phase='complete')
         self.store.put(request)
@@ -280,7 +281,7 @@ class IdleTest(unittest.TestCase):
     def test_rerun_mark_change_retrains_and_appears_in_mail(self):
         self.worklist.write_text('fit: [first]\nresume: false\nforce: false\nrerun_mark: 0\n')
         self.assertEqual(idle.dispatch(self.options, self.store)['queued'], 'first')
-        request = self.store.owned(idle.OWNER)[0]
+        request = self.store.owned(idle_queue.OWNER)[0]
         self.assertEqual(request['rerun_mark'], '0')
         request.update(phase='complete')
         self.store.put(request)
@@ -288,7 +289,7 @@ class IdleTest(unittest.TestCase):
         self.assertIn('idle_worklist', idle.dispatch(self.options, self.store))
         self.worklist.write_text('fit: [first]\nresume: false\nforce: false\nrerun_mark: 1\n')
         self.assertEqual(idle.dispatch(self.options, self.store)['queued'], 'first')
-        request = [run for run in self.store.owned(idle.OWNER) if run['phase'] == 'queued'][0]
+        request = [run for run in self.store.owned(idle_queue.OWNER) if run['phase'] == 'queued'][0]
         self.assertEqual(request['rerun_mark'], '1')
         request.update(started_at=10, timeout_seconds=None)
         self.store.put(request)
@@ -302,7 +303,7 @@ class IdleTest(unittest.TestCase):
         self.worklist.write_text('fit: [first, second]\nresume: false\nforce: false\n')
         original = self.worklist.read_bytes()
         self.save_success('first')
-        self.store.put(dict(id='failed', owner=idle.OWNER, task='second', phase='error',
+        self.store.put(dict(id='failed', owner=idle_queue.OWNER, task='second', phase='error',
                             version=version(WorklistState.revisions('second')), returncode=1))
         self.assertIsNone(idle.candidate(self.store))
         generation = idle.reset_worklist(self.store)
@@ -326,7 +327,7 @@ class IdleTest(unittest.TestCase):
         idle.dispatch(self.options, self.store)
         with self.assertRaisesRegex(RuntimeError, 'active'):
             idle.reset_worklist(self.store)
-        run = self.store.owned(idle.OWNER)[0]
+        run = self.store.owned(idle_queue.OWNER)[0]
         run['phase'] = 'complete'
         self.store.put(run)
         with WorklistState('first').lock():
@@ -361,7 +362,7 @@ class IdleTest(unittest.TestCase):
         original_first = WorklistState.revisions('first')
         self.save_success('second')
         # A failure under the old data/config revision must not suppress repair training.
-        self.store.put(dict(id='old-failure', owner=idle.OWNER, task='second', phase='error',
+        self.store.put(dict(id='old-failure', owner=idle_queue.OWNER, task='second', phase='error',
                             version=version(WorklistState.revisions('second')), returncode=1))
         state = WorklistState('second')
         state.request_training('repair-001')
@@ -372,7 +373,7 @@ class IdleTest(unittest.TestCase):
         self.assertEqual(self.worklist.read_bytes(), original_worklist)
         self.assertEqual(idle.dispatch(self.options, self.store)['queued'], 'second')
         self.assertIn('idle_worklist', idle.dispatch(self.options, self.store))
-        run = next(run for run in self.store.owned(idle.OWNER) if run['phase'] == 'queued')
+        run = next(run for run in self.store.owned(idle_queue.OWNER) if run['phase'] == 'queued')
         run['phase'] = 'complete'
         self.store.put(run)
         self.save_success('second')
@@ -385,12 +386,12 @@ class IdleTest(unittest.TestCase):
         WorklistState('second').request_training('repair-001')
         with patch.object(idle, 'idle_reason', return_value='autofix maintenance pending'):
             self.assertEqual(idle.dispatch(self.options, self.store)['idle_worklist'], 'autofix maintenance pending')
-        self.assertEqual(self.store.owned(idle.OWNER), [])
+        self.assertEqual(self.store.owned(idle_queue.OWNER), [])
         self.assertEqual(idle.dispatch(self.options, self.store)['queued'], 'second')
 
     def test_failure_suppression_reset_and_configuration_change(self):
         idle.dispatch(self.options, self.store)
-        request = self.store.owned(idle.OWNER)[0]
+        request = self.store.owned(idle_queue.OWNER)[0]
         with self.assertRaisesRegex(RuntimeError, 'active'):
             idle.reset('first', self.store)
         request['phase'] = 'error'
@@ -420,31 +421,31 @@ class IdleTest(unittest.TestCase):
                 options = dict(self.options, enabled=not disabled)
                 if not disabled:
                     self.schedule.write_text(self.schedule.read_text() + '# edit\n')
-                with patch.object(idle, 'settings', return_value=options), patch.object(idle, '_launch') as launch:
+                with patch.object(idle_queue, 'settings', return_value=options), patch.object(idle, '_launch') as launch:
                     self.assertEqual(idle.worker(), 0)
                     launch.assert_not_called()
-                self.assertTrue(all(run['phase'] == 'deferred' for run in self.store.owned(idle.OWNER)))
+                self.assertTrue(all(run['phase'] == 'deferred' for run in self.store.owned(idle_queue.OWNER)))
 
     def test_worker_launches_exactly_one_and_does_not_chain(self):
         idle.dispatch(self.options, self.store)
-        with patch.object(idle, 'settings', return_value=self.options), patch.object(idle, '_launch', return_value=0) as launch:
+        with patch.object(idle_queue, 'settings', return_value=self.options), patch.object(idle, '_launch', return_value=0) as launch:
             self.assertEqual(idle.worker(), 0)
             launch.assert_called_once()
             self.assertEqual(launch.call_args.args[0]['task'], 'first')
-            self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
+            self.assertEqual(len(self.store.owned(idle_queue.OWNER)), 1)
 
     def test_model_discovery_leaves_queue_free_for_new_idle_work(self):
         from src.ops.scheduling import model_update_work, training_maintenance, training_scheduler
 
         def discover(store, mode):
-            with idle.queue_lock():
+            with idle_queue.queue_lock():
                 idle._queue({'task': 'first', 'version': 'superseded'}, store, self.options)
             return {'task': 'slow-model', 'task_kind': model_update_work.TASK,
                     'version': 'model-gap', 'training_priority': 'non_production'}
 
         with (patch.object(training_scheduler, 'policy', return_value=('unified', False)),
               patch.object(training_maintenance, 'maintenance_request', return_value=None),
-              patch.object(idle, 'settings', return_value=self.options),
+              patch.object(idle_queue, 'settings', return_value=self.options),
               patch.object(idle, 'worklist_schedules', return_value=({}, {}, [])),
               patch.object(model_update_work, 'enabled', return_value=True),
               patch.object(model_update_work, 'candidate', side_effect=discover) as scan,
@@ -454,23 +455,23 @@ class IdleTest(unittest.TestCase):
             idle.worker()
             scan.assert_called_once()
             launch.assert_not_called()
-        self.assertEqual([run['task'] for run in self.store.owned(idle.OWNER)], ['first'])
+        self.assertEqual([run['task'] for run in self.store.owned(idle_queue.OWNER)], ['first'])
 
     def test_worker_priority_refusal_does_not_claim_starting(self):
         from src.ops.scheduling.maintenance_gate import MaintenanceBusy
         idle.dispatch(self.options, self.store)
-        with patch.object(idle, 'settings', return_value=self.options), patch.object(idle, '_launch') as launch, \
+        with patch.object(idle_queue, 'settings', return_value=self.options), patch.object(idle, '_launch') as launch, \
              patch('src.ops.scheduling.maintenance_gate.permit', side_effect=MaintenanceBusy('autofix waiting: repair')):
             self.assertEqual(idle.worker(), 0)
             launch.assert_not_called()
-        request = self.store.owned(idle.OWNER)[0]
+        request = self.store.owned(idle_queue.OWNER)[0]
         self.assertEqual(request['phase'], 'queued')
         self.assertIn('repair', request['blocked_by'])
         self.assertEqual(self.store.active(), [])
 
     def test_launch_registration_gate_and_start_mail_retry(self):
         idle.dispatch(self.options, self.store)
-        request = self.store.owned(idle.OWNER)[0]
+        request = self.store.owned(idle_queue.OWNER)[0]
         popen = subprocess.Popen
         def probe(command, **kwargs):
             if command[0] == 'git':
@@ -497,7 +498,7 @@ class IdleTest(unittest.TestCase):
 
     def test_training_child_keeps_patch_out_after_worker_exits(self):
         idle.dispatch(self.options, self.store)
-        request = self.store.owned(idle.OWNER)[0]
+        request = self.store.owned(idle_queue.OWNER)[0]
         popen = subprocess.Popen
         children = []
 
@@ -514,7 +515,7 @@ class IdleTest(unittest.TestCase):
 
         try:
             with (patch.object(idle, 'candidate', return_value=request),
-                  patch.object(idle, 'settings', return_value=self.options),
+                  patch.object(idle_queue, 'settings', return_value=self.options),
                   patch('src.ops.scheduling.maintenance_gate.permit', return_value=nullcontext()),
                   patch.object(idle.subprocess, 'Popen', side_effect=start_child),
                   self.assertRaises(SystemExit)):
@@ -544,7 +545,7 @@ class IdleTest(unittest.TestCase):
             ('Success', True, 1, True), ('Error', True, -9, True),
         ]:
             with self.subTest(status=status, delivered=delivered, code=code):
-                run = dict(id=f'{status}-{delivered}-{code}', owner=idle.OWNER, task='first',
+                run = dict(id=f'{status}-{delivered}-{code}', owner=idle_queue.OWNER, task='first',
                            phase='complete' if code == 0 else 'error', pid=os.getpid(), script_email_enabled=True,
                            returncode=code, started_at=10, timeout_seconds=None)
                 self.store.put(run)
@@ -568,7 +569,7 @@ class IdleTest(unittest.TestCase):
         from src.ops.tasks.autorun import AutoRunTask
         from src.proj.util.web.emailer import Email
         from datetime import datetime
-        run = dict(id='mail-failed', owner=idle.OWNER, task='first', phase='error', pid=os.getpid(),
+        run = dict(id='mail-failed', owner=idle_queue.OWNER, task='first', phase='error', pid=os.getpid(),
                    returncode=1, started_at=10, timeout_seconds=None)
         self.store.put(run)
         task = SimpleNamespace(email=True, kwargs={}, execution_status='Error', task_name='schedule',
@@ -590,7 +591,7 @@ class IdleTest(unittest.TestCase):
 
     def test_pending_new_success_and_reported_error_mails_are_suppressed(self):
         for phase, code in [('complete', 0), ('deferred', 75), ('error', 1)]:
-            run = dict(id=phase, owner=idle.OWNER, task='first', phase=phase, pid=os.getpid(), script_email_enabled=True,
+            run = dict(id=phase, owner=idle_queue.OWNER, task='first', phase=phase, pid=os.getpid(), script_email_enabled=True,
                        returncode=code, started_at=10, timeout_seconds=None)
             self.store.put(run)
             self.store.event(run, 'finished', 'old pending event')
@@ -605,7 +606,7 @@ class IdleTest(unittest.TestCase):
             self.assertEqual(connection.execute('SELECT count(*) FROM events WHERE sent=-1').fetchone()[0], 3)
 
     def test_legacy_running_task_keeps_result_mail_and_delivery_retry(self):
-        run = dict(id='legacy', owner=idle.OWNER, task='first', phase='running', pid=100,
+        run = dict(id='legacy', owner=idle_queue.OWNER, task='first', phase='running', pid=100,
                    returncode=0, started_at=10, timeout_seconds=None)
         self.store.put(run)
         with patch.object(process_scope, 'members', return_value=[]), patch('src.ops.tasks.task.TaskDatabase'):
@@ -622,7 +623,7 @@ class IdleTest(unittest.TestCase):
                              send.call_args_list[2].kwargs['delivery_id'])
 
     def test_legacy_result_mail_suppressed_only_when_script_already_sent(self):
-        run = dict(id='legacy-receipt', owner=idle.OWNER, task='first', phase='complete',
+        run = dict(id='legacy-receipt', owner=idle_queue.OWNER, task='first', phase='complete',
                    pid=os.getpid(), returncode=0, started_at=10, timeout_seconds=None)
         self.store.put(run)
         self.assertTrue(runtime.idle_exit_needs_email(self.store, run))
@@ -631,7 +632,7 @@ class IdleTest(unittest.TestCase):
         self.assertFalse(runtime.idle_exit_needs_email(self.store, run))
 
     def test_legacy_previously_suppressed_result_is_recovered_once(self):
-        run = dict(id='legacy-suppressed', owner=idle.OWNER, task='first', phase='complete',
+        run = dict(id='legacy-suppressed', owner=idle_queue.OWNER, task='first', phase='complete',
                    returncode=0, started_at=10, timeout_seconds=None)
         self.store.put(run)
         self.store.event(run, 'finished', 'legacy result')
@@ -648,7 +649,7 @@ class IdleTest(unittest.TestCase):
         output = self.root / 'output.log'
         output.write_text('progress\n')
         os.utime(output, (1000, 1000))
-        run = dict(id='run', owner=idle.OWNER, task='first', phase='running', started_at=10,
+        run = dict(id='run', owner=idle_queue.OWNER, task='first', phase='running', started_at=10,
                    pid=100, uid=os.getuid(), process_created=10, timeout_seconds=None,
                    progress_timeout_seconds=43200, log_path=str(output), revisions={}, version='v')
         self.store.put(run)
@@ -666,7 +667,7 @@ class IdleTest(unittest.TestCase):
         self.assertEqual(self.store.get('run')['phase'], 'killed')
 
     def test_reboot_ignores_reused_pid_and_reports_abnormal_exit(self):
-        run = dict(id='run', owner=idle.OWNER, task='first', phase='running', started_at=10,
+        run = dict(id='run', owner=idle_queue.OWNER, task='first', phase='running', started_at=10,
                    pid=os.getpid(), runner_pid=os.getpid(), boot_id='old-boot', timeout_seconds=None,
                    revisions={}, version='v')
         self.store.put(run)

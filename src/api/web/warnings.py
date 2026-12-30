@@ -11,7 +11,7 @@ import time
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from .warning import MonitorWarning, WarningField, WarningSolution
 
-__all__ = ['common_warnings', 'warning_response']
+__all__ = ['installation_status', 'common_warnings', 'warning_response']
 
 _REFRESH_SECONDS = 12
 _PATCH_TITLES = {
@@ -107,6 +107,39 @@ def _upgrade(identity, host, progress, *, remote, now):
     )
 
 
+_INSTALLATION_PHASES = {
+    'registering': ('正在登记安装', 'Registering installation'),
+    'waiting': ('等待空闲', 'Waiting for an idle window'),
+    'draining': ('正在排空任务', 'Draining tasks'),
+    'installing': ('正在安装', 'Installing'),
+    'repair_required': ('需要修复安装', 'Installation repair required'),
+    'success': ('安装已完成', 'Installation completed'),
+    'cancelled': ('安装已取消或过期', 'Installation cancelled or expired'),
+    'failed': ('安装失败', 'Installation failed'),
+}
+
+
+def installation_status(directory):
+    from src.ops import upgrade_requests
+    from src.ops.scheduling import install_request
+
+    check = upgrade_requests.read(directory, 'installation-check.json')
+    row = install_request.current()
+    event = check.get('event')
+    phase = row.get('phase')
+    if event in (None, 'current', 'retiming completed') and phase not in install_request.ACTIVE:
+        return None
+    latest_request = phase in install_request.ACTIVE or row.get('updated_at', 0) >= check.get('checked_at', 0)
+    if (phase == 'success' and row.get('verification', {}).get('result') == 'verified'
+            and event in {'authorization required', 'blocked by installation transaction'}
+            and check.get('checked_at') and latest_request):
+        return None
+    label = _INSTALLATION_PHASES.get(phase) if latest_request and phase is not None else None
+    return {'label': label or ('安装差异待核对', 'Installation changes to review'),
+            'phase': phase if latest_request else None, 'reason': row.get('reason') if latest_request else event,
+            'expires_at': row.get('expires_at') if latest_request else None}
+
+
 def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
     from src.ops.tasks import patch_progress
     from src.ops.tasks.log_handoff import task_key
@@ -148,8 +181,6 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
     if git_warning := _git_warning(root, now):
         result.append(git_warning.payload())
     if (directory / 'installed.json').is_file() or (directory / 'installation-check.json').is_file():
-        from .upgrades import installation_status
-
         try:
             installation = installation_status(directory)
         except (OSError, ValueError):
@@ -184,7 +215,7 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
 def _read():
     from src.shared.artifact_config import Config
     from src.ops.scheduling.config import runtime_dir
-    from .services import ROOT
+    from src.ops.paths import ROOT
 
     try:
         config = Config.load()

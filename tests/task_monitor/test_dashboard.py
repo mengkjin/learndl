@@ -734,11 +734,11 @@ class DashboardTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_displays_patch_failure_reason_until_retry_succeeds(self):
-        from src.api.learndl_monitor.warnings import _collect
+        from src.api.web.warnings import _collect
 
         progress = {'status': 'running', 'attempt': 1}
         with (patch('src.ops.tasks.patch_progress.snapshot', return_value=progress),
-              patch('src.api.learndl_monitor.warnings.common_warnings',
+              patch('src.api.web.warnings.common_warnings',
                     side_effect=lambda **_: _collect(self.root, self.root)),
               sync_playwright() as playwright):
             browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])

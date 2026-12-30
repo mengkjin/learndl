@@ -16,13 +16,13 @@ from src.ops.console import logger
 from src.ops.scheduling.host_status import FILENAME, host_directory, read_host_status
 from src.shared.file_ops import atomic_bytes, atomic_json, real_tree
 
+from .paths import mailbox, receipt_database, state_root
 from .protocol import (OPERATIONS, Pairing, ProtocolError, Receipt, Request, canonical, channel_key,
                        identifier, load_json, new_request, publisher_pairings, read_message, request_actor, request_digest,
                        verify_receipt, verify_request, within_receipt_window)
 
-__all__ = ['Delivery', 'InvalidSubmission', 'OperationsClient', 'accept', 'mailbox_tick', 'receipt_database']
+__all__ = ['Delivery', 'InvalidSubmission', 'OperationsClient', 'accept', 'mailbox_tick']
 
-_WIRE = 'remote_operations'
 _TRANSPORT_TIMEOUT = 8
 
 
@@ -40,19 +40,6 @@ class Delivery(TypedDict):
     reason: NotRequired[str]
     local_report: NotRequired[dict | None]
     training_deliveries: NotRequired[list[dict[str, object]]]
-
-
-def _root(config: Config) -> Path:
-    return real_tree(config.state / _WIRE)
-
-
-def _mailbox(config: Config, peer: Pairing) -> Path:
-    return real_tree(config.shared_root / _WIRE / channel_key(peer))
-
-
-def receipt_database(config: Config) -> Path:
-    """Expose the private database location for the backup owner."""
-    return real_tree(_root(config) / 'receipts.sqlite')
 
 
 def _inspect(config: Config, now: float) -> tuple[Literal['succeeded', 'unavailable'], dict[str, object]]:
@@ -206,11 +193,11 @@ def mailbox_tick(config: Config) -> int:
 
 
 def _mailbox_peer(config: Config, peer: Pairing) -> int:
-    shares = _mailbox(config, peer)
+    shares = mailbox(config, peer)
     incoming = shares / 'requests'
     receipts = shares / 'receipts'
     handled = 0
-    cursor = _root(config) / channel_key(peer) / 'inbox_cursor.json'
+    cursor = state_root(config) / channel_key(peer) / 'inbox_cursor.json'
     try:
         after = json.loads(cursor.read_text())['after']
     except (OSError, ValueError, KeyError, TypeError):
@@ -256,7 +243,7 @@ class OperationsClient:
         self.peer = Pairing.load(config)
 
     def _local(self, group: str, request_id: str) -> Path:
-        return real_tree(_root(self.config) / channel_key(self.peer) / group / (identifier(request_id) + '.json'))
+        return real_tree(state_root(self.config) / channel_key(self.peer) / group / (identifier(request_id) + '.json'))
 
     def _saved(self, request_id: str) -> tuple[Request, dict[str, object]]:
         original = read_message(self._local('outbox', request_id))
@@ -360,7 +347,7 @@ class OperationsClient:
             return verify_receipt(self.peer, read_message(self._local('receipts', request_id)), request)
         except FileNotFoundError:
             pass
-        remote = _mailbox(self.config, self.peer) / 'receipts' / (request_id + '.json')
+        remote = mailbox(self.config, self.peer) / 'receipts' / (request_id + '.json')
         try:
             return self._receipt(request, read_message(remote))
         except FileNotFoundError:
@@ -472,7 +459,7 @@ class OperationsClient:
             return self._delivery(request_id, 'ticket', 'denied')
         try:
             RUNTIME_STATE.require_share(self.config.shared_root)
-            target = _mailbox(self.config, self.peer) / 'requests' / (request_id + '.json')
+            target = mailbox(self.config, self.peer) / 'requests' / (request_id + '.json')
             RUNTIME_STATE.publish_bytes(target, canonical(envelope))
         except (OSError, ValueError):
             delivery = self._delivery(request_id, 'ticket', 'uncertain')

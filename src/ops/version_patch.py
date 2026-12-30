@@ -57,7 +57,6 @@ __all__ = [
     'code_lease',
     'initialize',
     'has_code_lease',
-    'queue_completed_batches',
     'load_patch_support',
     'main',
     'needs_migration',
@@ -104,22 +103,6 @@ def initialize(runtime: Path, *, required: bool = False) -> None:
             raise MigrationError('Version migration ledger is corrupt; restore from backup')
         read_state(db)
         db.execute('SELECT id, patch, path, digest, commit_hash, host, attempt, started, finished, status, error, log_path FROM attempts LIMIT 0')
-
-
-def queue_completed_batches(runtime: Path, enqueue: Callable[[str, str], None]) -> None:
-    """Transfer committed batch notices to the mail outbox before acknowledging them."""
-    if not ledger_path(runtime).is_file():
-        return
-    with closing(connect(runtime, readonly=True)) as db:
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='completed_batches'").fetchone() is None:
-            return
-        pending = db.execute('SELECT id, data FROM completed_batches WHERE queued=0 ORDER BY rowid').fetchall()
-    if not pending:
-        return
-    for notice in pending:
-        enqueue(notice['id'], notice['data'])
-    with closing(connect(runtime)) as db, db:
-        db.executemany('UPDATE completed_batches SET queued=1 WHERE id=?', [(row['id'],) for row in pending])
 
 
 def advance_empty_ledger(root: Path, runtime: Path, *, expected_head: str | None = None,
@@ -494,7 +477,8 @@ def main() -> int:
     args = parser.parse_args()
     from src.ops.scheduling.config import installed_config, runtime_dir
     from src.ops.scheduling.maintenance_activity import training_blocker
-    from src.ops.scheduling.git_update import queue_version_failure, version_failure_mail_status
+    from src.ops.scheduling.upgrade_mail_store import version_failure_mail_status
+    from src.ops.scheduling.upgrade_notifications import queue_version_failure
     from src.ops.scheduling.maintenance_gate import MaintenanceBusy, pass_fds, permit
 
     directory = runtime_dir()
@@ -550,8 +534,7 @@ def verify_manual_checkout(root: Path, runtime: Path, *, retry: str | None) -> N
     """Allow an explicit patch retry to adopt a verified checkout's descendant."""
     from src.ops.scheduling import priority
     from src.ops.scheduling.autofix_store import Store, state_dir
-    from src.ops.scheduling.checkout import run_git
-    from src.ops.scheduling.git_update import repository_blocker
+    from src.ops.scheduling.checkout import repository_blocker, run_git
 
     store = Store(state_dir(root))
     state = priority.read(store)

@@ -11,6 +11,9 @@ Keep execution and ledger updates in `src.ops.version_patch`. Existing patch imp
 The 0.8.20 recovery entry imports `training_blocker` through `git_update`.
 New callers import it from `src.ops.scheduling.maintenance_activity`.
 The monitor reads progress without starting the patch runner.
+`src.ops.scheduling.upgrade_mail_store` hands completed batches to the existing
+outbox before marking them queued. `upgrade_notifications` handles failure notices
+and delivery. Keep the original batch and attempt IDs on retry.
 
 Every release starting with v0.7.11 requires an entry in the root
 [CHANGELOG.md](../../CHANGELOG.md). Record the effects of each migration and

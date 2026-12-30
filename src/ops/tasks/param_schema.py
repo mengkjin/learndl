@@ -10,7 +10,7 @@ from typing import Any
 
 from src.proj.util.script.param_codec import default_value
 
-from .script import ScriptHeader, ScriptParamInput
+from .script_header import ScriptHeader, ScriptParamInput
 
 __all__ = ['ScriptParamSchema']
 
