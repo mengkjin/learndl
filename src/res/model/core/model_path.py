@@ -13,6 +13,7 @@ from typing import Any
 
 from src.shared.class_property import class_property
 from src.res.model.bindings import factories
+from .build_state import BuildState
 from src.shared.file_ops import real_tree
 from src.proj import PATH , DB , CALENDAR , Const , Logger , Base , Save , Load , Dates
 from src.proj.core import as_int_array
@@ -157,11 +158,10 @@ class ModelPath(ModelDirectory):
             return new_model_path
 
     def rename(self , new_clean_name : str , new_index : int = 1):
-        from src.res.model.lifecycle.state import LifecycleState
 
         if not self.base.is_dir():
             return self._rename(new_clean_name, new_index)
-        with LifecycleState(self.base).lock(existing_only=True):
+        with BuildState(self.base).lock(existing_only=True):
             return self._rename(new_clean_name, new_index)
 
     def _rename(self, new_clean_name: str, new_index: int):
@@ -195,9 +195,8 @@ class ModelPath(ModelDirectory):
     def clear_model_path(self):
         """Preserve published results and start a new build on the next fit."""
         from src.res.model.identity.model_identity import preserve_build
-        from src.res.model.lifecycle.state import LifecycleState
 
-        with LifecycleState(self.base).lock(), factories.services().dependency_change(self.base):
+        with BuildState(self.base).lock(), factories.services().dependency_change(self.base):
             if self.is_resumable and not self.is_short_test:
                 Logger.error(f'{self} is resumable and not a short test model, cannot clear , you have to delete it manually')
                 return
@@ -277,9 +276,8 @@ class ModelPath(ModelDirectory):
         return CALENDAR.td(self.model_dates[-1] , config.interval).as_int()
     def collect_model_archives(self , start_model_date : int = -1 , end_model_date : int = 99991231) -> list[Path]:
         """collect model archive paths"""
-        from src.res.model.lifecycle.state import LifecycleState
         return ([p for _,_,_,p in self.iter_model_archives(start_model_date , end_model_date)]
-                + LifecycleState(self.base).portable_files())
+                + BuildState(self.base).portable_files())
 
     def log_operation(self , operation : str | None = None):
         if operation is None or not self:
@@ -491,10 +489,9 @@ class PredictorPath(ModelPath , Base.BoundLogger):
                 name     = reg_dict['name']
                 num      = reg_dict['num']
                 submodel = reg_dict['submodel']
-                from src.res.model.lifecycle.state import LifecycleState
                 selected = cls(name, num, submodel, pred_name=key)
                 try:
-                    paths.append(LifecycleState.approved_path(selected, registered=True))
+                    paths.append(BuildState.approved_path(selected, registered=True))
                 except ValueError as exc:
                     Logger.warning(str(exc))
         return paths

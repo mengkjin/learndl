@@ -3,19 +3,14 @@
 ``AVAILABLE_NNS`` maps config string keys to model constructors.  Use
 ``get_nn_module(name)`` to retrieve a constructor and instantiate it.
 
-Special class attributes read by the training loop:
-    _default_category:  ``'tra'`` signals TRA training loop (requires
-                        ``hist_loss`` and ``y`` as extra forward args);
-                        ``'vae'`` signals VAE training loop (requires ``y``).
-    _default_data_type: ``'day+style+indus'`` signals that the model expects
-                        a 3-tuple input (trade, style, indus) instead of a
-                        plain daily feature tensor.
+Read training categories and input order from the registry so that building
+an update plan does not import network implementations.
 """
 from __future__ import annotations
 from importlib import import_module
 from typing import TYPE_CHECKING, cast
 
-from src.res.algo.registry import AVAILABLE_NNS
+from src.res.algo.registry import AVAILABLE_NNS, NN_CATEGORIES, NN_DATA_TYPES
 
 if TYPE_CHECKING:
     from torch import nn
@@ -47,44 +42,12 @@ def get_nn_module(module_name: str) -> type[nn.Module]:
     """
     return cast('type[nn.Module]', AVAILABLE_NNS[module_name])
 
-def get_nn_category(module_name : str) -> str | None:
-    """Return the special training-loop category for a model, or ``None``.
 
-    Reads ``_default_category`` from the model class.  Falls back to hard-coded
-    exceptions for models registered before the class attribute was introduced.
+def get_nn_category(module_name: str) -> str | None:
+    """Select the TRA, VAE or ordinary training loop without loading a constructor."""
+    return NN_CATEGORIES.get(module_name)
 
-    Returns:
-        ``'tra'``  — TRA training loop required
-        ``'vae'``  — VAE training loop required
-        ``None``   — standard training loop
-    """
-    default_category = getattr(AVAILABLE_NNS.get(module_name , None) , '_default_category' , None)
-    if default_category:
-        return default_category
-    elif module_name == 'factor_vae':
-        return 'vae'
-    elif module_name == 'tra':
-        return 'tra'
-    else:
-        return None
 
-def get_nn_datatype(module_name : str) -> str | None:
-    """Return the required data variant for a model, or ``None``.
-
-    Reads ``_default_data_type`` from the model class.  Falls back to hard-coded
-    exceptions.
-
-    Returns:
-        ``'day+style+indus'`` — training data must include style and industry
-                                risk factors alongside the daily features
-        ``None``              — standard daily features only
-    """
-    default_data_type = getattr(AVAILABLE_NNS.get(module_name , None) , '_default_data_type' , None)
-    if default_data_type:
-        return default_data_type
-    elif module_name == 'risk_att_gru':
-        return 'day+style+indus'
-    else:
-        return None
-    
-
+def get_nn_datatype(module_name: str) -> str | None:
+    """Return the ordered input overrides declared by a registered network."""
+    return NN_DATA_TYPES.get(module_name)

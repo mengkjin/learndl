@@ -12,7 +12,7 @@ from tests.factors.test_t50_array import Market, assert_groups
 from src.res.portfolio.construction.builder import PortfolioGroupBuilder
 from src.res.portfolio.construction.generator_array import run_generator
 from src.res.portfolio.construction.prepared_market import prepare_market, PreparedMarket
-from src.res.factor.core.classes.alpha_source import AlphaComponent
+from src.res.factor.alpha_source import AlphaComponent
 
 
 class GeneratorArrayTest(TestCase):

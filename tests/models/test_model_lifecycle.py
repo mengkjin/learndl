@@ -19,7 +19,8 @@ from src.res.model.config.training_options import TrainingOptions
 from src.res.model.core.model_path import ModelPath
 from src.shared.model_manifest import ModelManifest, json_digest as _digest
 from src.res.model.lifecycle.manager import ModelLifecycle
-from src.res.model.lifecycle.state import LifecycleState, _read, _write, _target_digest
+from src.res.model.core.build_state import read_state
+from src.res.model.lifecycle.state import LifecycleState, _write, _target_digest
 
 
 class ModelUpdateOutcomeTest(unittest.TestCase):
@@ -213,8 +214,8 @@ class ModelLifecycleTest(unittest.TestCase):
         manager = ModelLifecycle(config.base_path.base)
         self.assertEqual(config.max_epoch, 20)
         self.assertEqual(config.window, 1200)
-        self.assertEqual(_read(manager.target_file)['model']['train.max_epoch'], 200)
-        self.assertEqual(_read(config.base_path.conf_file('model'))['train.max_epoch'], 200)
+        self.assertEqual(read_state(manager.target_file)['model']['train.max_epoch'], 200)
+        self.assertEqual(read_state(config.base_path.conf_file('model'))['train.max_epoch'], 200)
         resumed = start_model(ModelConfig(config.base_path, stage=2, resume=1, selection=0, vb_level='never'))
         self.assertEqual(resumed.max_epoch, 20)
         self.assertEqual(resumed.window, 1200)
@@ -553,7 +554,7 @@ class ModelLifecycleTest(unittest.TestCase):
         config = self.config()
         manager = ModelLifecycle(config.base_path.base)
         manager.save(accepted_request='old')
-        target = _read(manager.target_file)
+        target = read_state(manager.target_file)
         target['model']['train.max_epoch'] = 300
         manager.update_target(target)
         self.assertIsNone(manager.state['accepted_request'])
@@ -568,7 +569,7 @@ class ModelLifecycleTest(unittest.TestCase):
         with patch('src.res.model.lifecycle.state.os.replace', side_effect=OSError('disk')):
             with self.assertRaises(OSError):
                 manager.save(stage='production')
-        self.assertEqual(_read(manager.file)['stage'], 'exploration')
+        self.assertEqual(read_state(manager.file)['stage'], 'exploration')
         self.assertFalse(list(manager.file.parent.glob('*.tmp')))
 
     def test_daily_update_accepts_exact_directory_and_retries_after_failure(self):
@@ -618,7 +619,7 @@ class ModelLifecycleTest(unittest.TestCase):
         config = self.config()
         manager = ModelLifecycle(config.base_path.base)
         manager.save(legacy=True, stage='production')
-        target = _read(manager.target_file)
+        target = read_state(manager.target_file)
         target['model']['model.beg_date'] = 20200102
         target['model']['model.end_date'] = 20200102
         _write(manager.target_file, target)
@@ -633,7 +634,7 @@ class ModelLifecycleTest(unittest.TestCase):
 
         config = self.config()
         manager = ModelLifecycle(config.base_path.base)
-        target = _read(manager.target_file)
+        target = read_state(manager.target_file)
         target['model'].update({'model.beg_date': 20261201, 'model.end_date': 20261203, 'model.interval': 1})
         _write(manager.target_file, target)
         registration = {'start': 20261202, 'end': 20261208}
@@ -646,7 +647,7 @@ class ModelLifecycleTest(unittest.TestCase):
         self.assertEqual(explicit['end'], 20261208)
 
         saved_path = config.base_path.conf_file('model')
-        saved = _read(saved_path)
+        saved = read_state(saved_path)
         saved['model.end_date'] = 20261202
         _write(saved_path, saved)
         with (patch.object(CALENDAR, 'today', return_value=20261209),

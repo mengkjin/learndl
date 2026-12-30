@@ -18,7 +18,7 @@ from src.ops.scheduling.data_maintenance import TASK
 from src.ops.scheduling.worklist_state import AutomaticDeferred, WorklistState
 from src.ops.scheduling.worklists import load
 from src.ops.scheduling import idle_worklist as idle
-from src.res.model.config.config import ScheduleConfig
+from src.res.model.config.schedule import ScheduleConfig
 
 __all__ = []
 

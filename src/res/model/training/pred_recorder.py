@@ -15,8 +15,8 @@ from functools import cached_property
 from pathlib import Path
 
 from src.proj import PATH , Const , CALENDAR , Save , Load , Base , Dates
-from src.res.model.prediction.prediction_scores import evaluation_score_names
-from .pipeline import TrainerPipeline
+from src.res.model.config.score_names import evaluation_score_names
+from src.res.model.execution.pipeline import TrainerPipeline
 
 __all__ = ['PredRecorder']
 class PredRecorder(TrainerPipeline):

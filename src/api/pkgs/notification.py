@@ -157,7 +157,7 @@ class NotificationAPI:
         with TempFile(attachments) as temp_file:
             df1 = DB.load('pred' , 'gru_day_V1' , use_date)
 
-            from src.res.factor.core import AlphaComponent
+            from src.res.factor import AlphaComponent
             from src.res.portfolio.construction.signals import AlphaComposite
             df2 = AlphaComposite('use_daily' , [
                 'factor@ht_master_combined' ,

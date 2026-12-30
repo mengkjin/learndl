@@ -2,7 +2,7 @@
 from __future__ import annotations
 from pathlib import Path
 
-__all__ = ['COMPONENTS', 'component_paths']
+__all__ = ['COMPONENTS', 'component_paths', 'TRAINING_PLAN_SOURCES', 'training_data_sources']
 
 COMPONENTS = {
     '__init__.py': 'src/data/preprocess/factor_sequence/__init__.py',
@@ -26,7 +26,7 @@ COMPONENTS = {
     'sources.py': 'src/res/model/experiment/factor_sequence/sources.py',
     'training_mail.py': 'src/res/model/experiment/factor_sequence/training_mail.py',
     'parameters.py': 'src/res/model/config/factor_sequence/parameters.py',
-    'label_snapshot.py': 'src/res/model/data/label_snapshot.py',
+    'label_snapshot.py': 'src/data/preprocess/factor_sequence/label_snapshot.py',
     'worklist.py': 'src/res/model/config/factor_sequence/worklist.py',
 }
 
@@ -34,3 +34,19 @@ COMPONENTS = {
 def component_paths() -> dict[str, Path]:
     root = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
     return {name: root / path for name, path in COMPONENTS.items()}
+
+
+# Training receipts also cover the planning code extracted from model/data.
+TRAINING_PLAN_SOURCES = (
+    'src/res/model/lifecycle/data_plan.py',
+    'src/res/model/lifecycle/hidden_plan.py',
+    'src/res/model/lifecycle/factor_sequence_plan.py',
+    'src/data/preprocess/factor_sequence/label_snapshot.py',
+    'src/res/model/lifecycle/final_source.py',
+    'src/res/model/config/final_source.py',
+)
+
+
+def training_data_sources(root: Path) -> list[Path]:
+    return [*sorted((root / 'src/res/model/data').glob('*.py')),
+            *(root / path for path in TRAINING_PLAN_SOURCES)]

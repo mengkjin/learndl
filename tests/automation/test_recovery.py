@@ -27,7 +27,7 @@ from src.ops.scheduling.config import load_config
 from src.ops.scheduling.installer import build_plan, validate_unit
 from src.proj import PATH
 from src.res.model.lifecycle import training_history
-from src.res.model.config.config import ScheduleConfig
+from src.res.model.config.schedule import ScheduleConfig
 
 
 def require_candidate(store):

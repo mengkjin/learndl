@@ -371,7 +371,7 @@ class ModelTests(unittest.TestCase):
             config.Param["train.factor_sequence.train_dates"], split["train"]
         )
         self.assertEqual(config.Param["train.criterion.loss"], {"mse": {}})
-        from src.res.model.training.optimizer import Optimizer
+        from src.res.model.execution.optimizer import Optimizer
 
         self.assertEqual(
             config.trainer_scheduler,

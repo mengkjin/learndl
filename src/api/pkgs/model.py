@@ -234,7 +234,7 @@ class ModelAPI:
           execution_time: immediate
           memory_usage: low
         """
-        from src.res.model.evaluation.testor import ModelTestor
+        from src.res.model.prediction.testor import ModelTestor
 
         return ModelTestor(module , data_types).try_forward()
     

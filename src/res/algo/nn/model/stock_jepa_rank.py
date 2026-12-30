@@ -11,6 +11,8 @@ from src.data.preprocess.jepa import RANK_FUTURE_DAYS, RANK_HISTORY_DAYS
 from .base import BaseNNModel
 from .stock_jepa import _spread_loss
 
+from src.res.algo.registry import NN_DATA_TYPES
+
 __all__ = ['StockJEPARank']
 
 
@@ -62,7 +64,7 @@ def _residual_target(state: Tensor, history: Tensor, valid: Tensor) -> Tensor:
 class StockJEPARank(BaseNNModel):
     """Use only the predicted embedding for return regression and top-stock selection."""
 
-    _default_data_type = 'day'
+    _default_data_type = NN_DATA_TYPES['stock_jepa_rank']
 
     def __init__(
         self, input_dim: int, seq_len: int = RANK_HISTORY_DAYS, inday_dim: int = 1,

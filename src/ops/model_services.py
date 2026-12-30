@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from concurrent.futures import Future
 import json
 from pathlib import Path
+
+from .research_services import TrainingServices
 
 __all__ = ['ManagedModelServices', 'ManagedExperiments']
 
 
-class ManagedModelServices:
+class ManagedModelServices(TrainingServices):
     """Stateless. Resolve each service inside the caller's current operation."""
 
     def dependency_change(self, *bases: Path):
@@ -24,10 +25,6 @@ class ManagedModelServices:
         from .scheduling.training_maintenance import allows_empty_fit_resume
         return allows_empty_fit_resume()
 
-    def require_training_cuda(self) -> None:
-        from .scheduling.cuda_health import require_training_cuda
-        require_training_cuda()
-
     def final_model_delivery(self):
         from .artifact_exchange.research import final_model_delivery
         return final_model_delivery()
@@ -35,14 +32,6 @@ class ManagedModelServices:
     def publish_approved_model(self, base: Path) -> None:
         from .artifact_exchange.production import publish_approved_model_safe
         publish_approved_model_safe(base)
-
-    def batch_outputs(self):
-        from .artifact_exchange.production import batch_outputs
-        return batch_outputs()
-
-    def saved(self, path: Path, result: bool | Future[bool] = True) -> None:
-        from .artifact_exchange.production import saved
-        saved(path, result)
 
 
 class ManagedExperiments:

@@ -10,6 +10,7 @@ from typing import Any
 
 from src.proj import Logger , Base
 from src.res.algo.nn.loss import Accuracy , Loss , MultiHeadLosses
+from src.res.model.config.criteria import ACCURACY_HOOKS, LOSS_HOOKS
 from src.res.model.core.batch import BatchData
 from .components import MetricComponent , LossComponent , AccuracyComponent
 
@@ -62,7 +63,7 @@ class MetricFunction:
         return results
 
 class LossFunction(MetricFunction):
-    SearchList : list[str] = ['loss' , 'Loss' , 'LossFunction' , 'loss_function' , 'losses' , 'Losses']
+    SearchList : list[str] = LOSS_HOOKS
     ExcludeNan : bool = False
     def __init__(
         self ,
@@ -116,7 +117,7 @@ class NonFiniteAccuracyError(ValueError):
 
 
 class AccuracyFunction(MetricFunction):
-    SearchList : list[str] = ['accuracy' , 'Accuracy' , 'AccuracyFunction' , 'accuracy_function' , 'accuracies' , 'Accuracies']
+    SearchList : list[str] = ACCURACY_HOOKS
     ExcludeNan : bool = True
 
     @staticmethod

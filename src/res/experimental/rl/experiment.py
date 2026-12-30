@@ -31,7 +31,8 @@ from .report import generate_report
 from .reward import RewardConfig
 from .training import ExperimentConfig, train_experiment
 from .progress import progress
-from .handoff import RLPause, check_priority
+from src.res.services import services
+from src.shared.training_pause import RLPause
 
 
 DEFAULT_RUN_CONFIG: dict[str, Any] = {
@@ -176,7 +177,7 @@ def run_experiment(
             try:
                 progress('run', f'Start {run_id}; output={run}')
                 current_phase = "snapshot"
-                check_priority()
+                services().check_rl_priority()
                 prior_manifest = run / 'data_manifest.json'
                 snapshot_config = config | {'rebuild_snapshot': False} if managed_id and prior_manifest.exists() else config
                 panel, snapshot = _snapshot(snapshot_config)

@@ -13,7 +13,7 @@ from src.proj import Save , Load
 
 from src.res.model.evaluation import coverage
 from src.res.model.training.base_callback import BaseCallBack
-from src.res.model.prediction.prediction_scores import evaluation_score_names
+from src.res.model.config.score_names import evaluation_score_names
 from src.res.model.evaluation.report_saving import save_report, save_report_snapshot
 
 __all__ = ['BasicTestResult', 'basic_group_stats']

@@ -14,6 +14,7 @@ from unittest.mock import patch
 import torch
 import yaml
 
+from src.res.model.training import recording
 from src.api.cli import resume as cli_resume
 from src.proj import PATH
 from src.res.model.lifecycle import schedule_resume as recovery
@@ -37,7 +38,7 @@ class LegacyTrainer:
         self._resume_selector = cli_resume.select_resume_directory
         self.input_model_kwargs = self._kwargs
 
-    @history.record_training
+    @recording.record_training
     def execute(self):
         BaseTrainer.init_config(cast(BaseTrainer, self))
         self.training_run.configured(self._config)
@@ -60,7 +61,7 @@ class LegacyScheduleTest(unittest.TestCase):
         self.source.write_text(source)
         self.enterContext(patch.object(ModelPath, 'log_operation'))
         self.enterContext(patch.object(history, 'git', return_value=None))
-        self.enterContext(patch.object(history.Save, 'async_wait_all'))
+        self.enterContext(patch.object(recording.Save, 'async_wait_all'))
         config = start_model(ModelConfig(schedule_name='gru_day_new_rtn', stage=1, resume=0, selection=0,
                                          short_test=False, vb_level='never'))
         self.original = config.base_path.base

@@ -14,29 +14,26 @@ from src.proj import CALENDAR, Const, Load, Save
 from src.shared.file_ops import atomic_json
 from src.res.portfolio.construction.builder import FMP_RESUME_VERSION, PortfolioBuilder
 from src.shared.numeric.factor_groups import GROUPING_VERSION
+from src.res.model.bindings import factories
 from src.res.model.evaluation import coverage
 from src.res.model.evaluation.coverage import (
     RECEIPT_PATH as _RECEIPT_PATH, file_stamp as _stamp, receipt_digest as _digest, evaluation_label_state,
 )
 from src.res.model.data.module_data import ModuleData
-from src.res.model.prediction.prediction_scores import evaluation_score_names
+from src.res.model.config.score_names import evaluation_score_names
 
 __all__ = ['EvaluationResume', 'evaluation_label_state']
 
 class EvaluationResume:
     """A missing or stale receipt always selects the ordinary test pipeline."""
     def __init__(self, trainer):
-        from src.res.model.callback.test.basic import BasicTestResult
-        from src.res.model.callback.test.detail import DetailedAlphaAnalysis
-
         self.trainer = trainer
         self.use_data = trainer.use_data
         self.config = trainer.config
         self.base = trainer.base_path.base
         self.path = self.base / _RECEIPT_PATH
         callbacks = trainer.callback.callbacks
-        self.basic = next((cb for cb in callbacks if isinstance(cb, BasicTestResult)), None)
-        self.detail = next((cb for cb in callbacks if isinstance(cb, DetailedAlphaAnalysis)), None)
+        self.basic, self.detail = factories.components.evaluation_callbacks(callbacks)
         self.can_record = self.basic is not None and 'test' in trainer.queue_of_stages
         self.enabled = (self.can_record
                         and not self.config.Param.get('input.factor_sequence.dataset')

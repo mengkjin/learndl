@@ -11,9 +11,9 @@ from typing import Any
 from src.res.algo import AlgoModule
 from src.res.model.prediction.predictor_model import PredictorModel
 from src.res.model.core.batch import BatchInput, BatchOutput
-from src.res.model.training.optimizer import Optimizer
+from src.res.model.execution.optimizer import Optimizer
 from src.res.model.core.transform import batch_data_to_boost_input, batch_loader_concat
-from src.res.model.prediction.swa import choose_swa_method
+from src.res.model.training.swa import choose_swa_method
 
 
 __all__ = ['NNBoost']

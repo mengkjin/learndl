@@ -3,10 +3,13 @@ ModelFile / ModelDict: The all-in-one model file/dict class for model training a
 """
 
 from __future__ import annotations
-import torch
 
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import torch
+
 from src.proj import Base , Load
 
 __all__ = ['ModelDict' , 'ModelFile']
@@ -40,6 +43,7 @@ class ModelDict:
         path.mkdir(parents=True,exist_ok=True)
         for key in self.__slots__:
             if (value := getattr(self , key)) is not None:
+                import torch
                 torch.save(value , path.joinpath(f'{key}.pt'))
 
     @property

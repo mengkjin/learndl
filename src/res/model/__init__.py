@@ -11,7 +11,6 @@ _bindings.factories = _defaults
 
 if TYPE_CHECKING:
     from src.res.model.core.basic import (
-        TensorReturnType as TensorReturnType,
         epoch_key as epoch_key,
         attempt_key as attempt_key,
         parse_model_input as parse_model_input,
@@ -29,6 +28,7 @@ if TYPE_CHECKING:
         search_existing_models as search_existing_models,
     )
     from src.res.model.core.batch import (
+        TensorReturnType as TensorReturnType,
         BatchInput as BatchInput,
         BatchOutput as BatchOutput,
         BatchData as BatchData,
@@ -96,11 +96,11 @@ if TYPE_CHECKING:
         TrainerMetrics as TrainerMetrics,
         copy_metric_function as copy_metric_function,
     )
-    from src.res.model.training.pipeline import (
+    from src.res.model.execution.pipeline import (
         BasePipeline as BasePipeline,
         TrainerPipeline as TrainerPipeline,
     )
-    from src.res.model.training.optimizer import (
+    from src.res.model.execution.optimizer import (
         Optimizer as Optimizer,
     )
     from src.res.model.training.status import (
@@ -143,10 +143,10 @@ if TYPE_CHECKING:
     )
 
 __getattr__, __dir__, __all__ = lazy_exports(globals(), {
-    'src.res.model.core.basic': ('TensorReturnType', 'epoch_key', 'attempt_key', 'parse_model_input', 'combine_full_name'),
+    'src.res.model.core.basic': ('epoch_key', 'attempt_key', 'parse_model_input', 'combine_full_name'),
     'src.proj.bases': ('ModuleType',),
     'src.res.model.identity.names': ('split_full_name', 'split_digits_suffix', 'split_st_prefix', 'split_module_type_prefix', 'model_module_type', 'check_null_module_type', 'is_null_module_type', 'search_existing_models'),
-    'src.res.model.core.batch': ('BatchInput', 'BatchOutput', 'BatchData'),
+    'src.res.model.core.batch': ('BatchInput', 'BatchOutput', 'BatchData', 'TensorReturnType'),
     'src.res.model.core.model_path': ('ModelPath', 'PredictorPath', 'source_models'),
     'src.res.model.core.model_file': ('ModelDict', 'ModelFile'),
     'src.res.model.core.transform': ('batch_data_flatten_x', 'batch_data_to_boost_input', 'batch_loader_concat', 'batch_loader_to_boost_input'),
@@ -161,8 +161,8 @@ __getattr__, __dir__, __all__ = lazy_exports(globals(), {
     'src.res.model.evaluation.metric.aggregator': ('AggregatorType', 'AccuracyAggregator', 'LossAggregator', 'MetricAggregator'),
     'src.res.model.evaluation.metric.stage_metrics': ('BatchMetrics', 'EpochMetrics', 'AttemptMetrics', 'ModelMetrics'),
     'src.res.model.evaluation.metric.trainer_metrics': ('TrainerMetrics', 'copy_metric_function'),
-    'src.res.model.training.pipeline': ('BasePipeline', 'TrainerPipeline'),
-    'src.res.model.training.optimizer': ('Optimizer',),
+    'src.res.model.execution.pipeline': ('BasePipeline', 'TrainerPipeline'),
+    'src.res.model.execution.optimizer': ('Optimizer',),
     'src.res.model.training.status': ('EpochEvent', 'EpochRecord', 'FittingEpochs', 'TrainerStatus'),
     'src.res.model.training.base_trainer': ('BaseTrainer',),
     'src.res.model.training.base_callback': ('BaseCallBack',),

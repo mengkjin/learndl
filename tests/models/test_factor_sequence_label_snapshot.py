@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from src.res.model.data import label_snapshot as labels
+from src.data.preprocess.factor_sequence import label_snapshot as labels
 from src.res.model.data.module_data import ModuleData
 from tests.models.test_factor_sequence_repaired_schedule import fixture
 

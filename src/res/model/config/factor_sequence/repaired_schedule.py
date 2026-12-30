@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
-from src.res.model.data.label_snapshot import current_label_snapshot, label_digest, read_live_labels
+from src.data.preprocess.factor_sequence.label_snapshot import current_label_snapshot, label_digest, read_live_labels
 
 import numpy as np
 

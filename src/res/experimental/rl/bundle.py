@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-from src.shared.file_ops import atomic_json
+from src.res.services import services
 
 
 def _sha256(path: Path) -> str:
@@ -169,15 +169,14 @@ def analyze_bundle(source: str | Path, output_dir: str | Path) -> Path:
     return extract_root
 
 
+def _verified_parts(metadata: Path) -> tuple[str, list[Path]]:
+    definition, parts = _parts(metadata)
+    return definition["run_id"], parts
+
+
 def bundle_attachments(metadata_path: str | Path) -> list[Path]:
-    """Verified archive parts and their manifest for a host task's email."""
-    metadata = Path(metadata_path).resolve()
-    from src.ops.artifact_exchange.research import bundle_delivery
-    transfer = bundle_delivery(metadata)
-    if transfer:
-        return [Path(p) for p in transfer['logs'] if Path(p).is_file()] + [metadata.with_suffix('.artifacts.json')]
-    _, parts = _parts(metadata)
-    return [*parts, metadata]
+    """Verified archive parts or the published receipt for a host task's email."""
+    return services().rl_bundle(Path(metadata_path), _verified_parts).attachments()
 
 
 def send_bundle(
@@ -187,90 +186,11 @@ def send_bundle(
     only_failed: bool = False,
     transport: Callable[[str, str, str | None, list[Path]], bool] | None = None,
 ) -> dict[str, Any]:
-    from src.ops.artifact_exchange.research import defer_mail
-    queued = defer_mail(lambda: send_bundle(metadata_path, recipient, only_failed=only_failed, transport=transport))
-    if queued is not None:
-        return queued
-    metadata = Path(metadata_path).resolve()
-    definition, parts = _parts(metadata)
-    delivery_path = metadata.with_name(f"{definition['run_id']}.delivery.json")
-    previous = json.loads(delivery_path.read_text(encoding="utf-8")) if delivery_path.is_file() else {"parts": {}}
-
-    from src.proj.env import MACHINE
-
-    archive = transport is None
-    if transport is None:
-        def default_transport(title: str, body: str, address: str | None, attachments: list[Path]) -> bool:
-            from src.proj.util.web.emailer import Email
-
-            if not MACHINE.emailable:
-                return False
-            message = Email.message(title, body, address, attachments=attachments)
-            return Email.send_with_smtplib(message, address, confirmation_message="RL experiment bundle",
-                                           delivery_id=f"rl-bundle:{metadata}:{attachments[0].name}", archive=False)
-
-        transport = default_transport
-
-    from src.ops.artifact_exchange.research import bundle_delivery, notice
-    transfer = bundle_delivery(metadata)
-    directory = metadata.parent / (metadata.stem + '.analysis_mail')
-    if transfer and not delivery_path.exists():
-        from src.proj.util.web.task_mail import TaskResultMail, retry_delivery
-        if (directory / 'delivery.json').exists():
-            ok = retry_delivery(directory)
-        else:
-            ok = TaskResultMail(directory)(f"RL experiment {definition['run_id']}",
-                notice(transfer['records']), recipient=recipient, attachments=bundle_attachments(metadata))
-        return {'status': 'sent' if ok else 'failed', 'artifact_delivery': transfer['records']}
-
-    notification_id = previous.get('notification_id')
-    if archive:
-        from src.proj.util.web.emailer import Email
-        from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
-
-        if MACHINE.emailable or publisher_wants_mail():
-            # Use the ordered package definition as the identity even when a
-            # subsequent retry sends only a subset of its volumes.
-            group_id = 'rl-bundle:' + hashlib.sha256(str(metadata).encode()).hexdigest()
-            if not notification_id:
-                message = Email.message(f"RL experiment {definition['run_id']}",
-                                        f"Run: {definition['run_id']}\nKeep the manifest beside all volumes.",
-                                        recipient, attachments=[metadata], local_only=not MACHINE.emailable)
-                notification_id = Email.retain_notification(message, notification_id=group_id,
-                                                            volumes=parts, smtp=MACHINE.emailable)
-                if notification_id:
-                    previous['notification_id'] = notification_id
-                    atomic_json(delivery_path, previous)
-    states = dict(previous.get("parts", {}))
-    total = len(parts)
-    for index, part in enumerate(parts, 1):
-        if only_failed and states.get(part.name, {}).get("sent") is True:
-            continue
-        title = f"RL experiment {definition['run_id']} ({index}/{total})"
-        body = (
-            f"Run: {definition['run_id']}\nAttachment: {part.name}\n"
-            "Keep the .parts.json file beside all parts, then run analyze-bundle locally."
-        )
-        # Preserve legacy message content: its durable delivery ID also fixes the payload.
-        if ".zip." in part.name and part.suffix[1:].isdigit():
-            body += "\nOr open .zip.001 with Keka / 7-Zip after downloading all parts into one folder."
-        sent = bool(transport(title, body, recipient, [part, metadata]))
-        states[part.name] = {"sent": sent, "attempted_at": datetime.now(timezone.utc).isoformat()}
-        delivery = {"run_id": definition["run_id"], "recipient": recipient, "parts": states}
-        if notification_id:
-            delivery["notification_id"] = notification_id
-        atomic_json(delivery_path, delivery)
-    if archive and notification_id and MACHINE.emailable:
-        from src.proj.util.web.emailer import Email
-
-        complete = all(states.get(part.name, {}).get('sent') for part in parts)
-        Email.record_notification_smtp(notification_id, 'sent' if complete else 'pending')
-    return json.loads(delivery_path.read_text(encoding="utf-8"))
+    """Deliver only verified parts and preserve per-volume retry identities."""
+    delivery = services().rl_bundle(Path(metadata_path), _verified_parts)
+    return delivery.send(recipient, only_failed=only_failed, transport=transport)
 
 
-def handoff_result(metadata, folder, category, status='success'):
-    """Describe RL attachments to the generic delivery service."""
-    from src.ops.artifact_exchange.research import handoff_bundle
-    return handoff_bundle(metadata, folder, category, status,
-                          attachment_paths=lambda: [Path(metadata), *_parts(Path(metadata))[1]],
-                          replacement_attachments=lambda: bundle_attachments(metadata))
+def handoff_result(metadata: str | Path, folder: Path, category: str, status: str = 'success') -> list[dict]:
+    """Hand off a result without opening bundle parts before publication succeeds."""
+    return services().rl_bundle(Path(metadata), _verified_parts).handoff(folder, category, status)

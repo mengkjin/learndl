@@ -4,7 +4,7 @@ Texts for trainer
 from __future__ import annotations
 
 from datetime import datetime
-from .pipeline import TrainerPipeline
+from src.res.model.execution.pipeline import TrainerPipeline
 
 __all__ = ['TrainerTexts']
 

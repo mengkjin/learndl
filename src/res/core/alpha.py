@@ -11,8 +11,6 @@ from typing import Literal , TypeAlias  , cast
 from collections.abc import Mapping
 
 from src.proj import Base , Dates
-from src.shared.numeric.transform import fill_na_as_const , winsorize_by_dist , standard_normal
-from src.shared.numeric.linear import weighted_components
 
 from .dated import DatedModel
 
@@ -85,10 +83,14 @@ class Amodel:
             self.name = name
         return self
     def zscore(self , inplace = False) -> Amodel:
+        from src.shared.numeric.transform import standard_normal
+
         new = self if inplace else self.copy()
         new.alpha = standard_normal(new.alpha)
         return new
     def pre_process(self , pre_fill = None , after_fill = 0 , inplace = False) -> Amodel:
+        from src.shared.numeric.transform import fill_na_as_const, winsorize_by_dist, standard_normal
+
         # nan_as_num for pre_fill , winsor , normal , nan_as_num for after_fill
         new = self if inplace else self.copy()
         alpha = new.alpha
@@ -178,6 +180,8 @@ class Amodel:
             f'alphas must have at least one non-empty alpha: {alphas}'
         if len(alphas) == 1:
             return alphas[0].zscore(inplace=False) if normalize else alphas[0]
+
+        from src.shared.numeric.linear import weighted_components
 
         weights = Base.ensure_npvalue(weights , none_as = np.ones(len(alphas) , dtype=float))
         assert len(alphas) == len(weights) , f'alphas and weights must have the same length, but got {len(alphas)} and {len(weights)}'

@@ -16,6 +16,8 @@ from src.shared.numeric.metric import mse, spearman
 
 from .base import BaseNNModel
 
+from src.res.algo.registry import NN_DATA_TYPES
+
 __all__ = ['StockJEPAV3']
 
 _HORIZONS = (5, 10, 20)
@@ -92,7 +94,7 @@ class _Peers(nn.Module):
 class StockJEPAV3(ActivationCheckpointMixin, TrainingPhaseMixin, BaseNNModel):
     """Compare history, financial priors and state revisions under the same ranking protocol."""
 
-    _default_data_type = 'day'
+    _default_data_type = NN_DATA_TYPES['stock_jepa_v3']
     activation_checkpoint_regions = ('encode',)
     reference: Tensor
     has_reference: Tensor

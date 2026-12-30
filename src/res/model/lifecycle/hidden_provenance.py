@@ -13,7 +13,7 @@ from src.shared.model_manifest import ModelManifest, json_digest
 from src.shared.model_provenance import metadata_path, read_properties
 
 from src.res.model.core.model_path import ModelPath
-from src.res.model.prediction.final_source import FinalSource
+from src.res.model.lifecycle.final_source import FinalSource
 from .model_source import model_source_path
 from .hidden_source import HiddenSource, HiddenSourceError, HiddenSourceIssue, hold_hidden_sources, resolve_hidden_sources
 

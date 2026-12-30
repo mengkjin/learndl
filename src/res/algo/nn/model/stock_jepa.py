@@ -11,6 +11,8 @@ from torch.nn import functional as F
 from src.data.preprocess.jepa import FUTURE_DAYS, HISTORY_DAYS, PRIOR_DIM
 from .base import BaseNNModel
 
+from src.res.algo.registry import NN_DATA_TYPES
+
 __all__ = ['StockJEPA']
 
 
@@ -62,7 +64,7 @@ class StockJEPA(BaseNNModel):
     'supervised' fits the same temporal backbone directly to returns.
     """
 
-    _default_data_type = 'day'
+    _default_data_type = NN_DATA_TYPES['stock_jepa']
 
     def __init__(
         self, input_dim: int, seq_len: int = HISTORY_DAYS, inday_dim: int = 1,

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import yaml
 from src.res.model.experiment.factor_sequence import schedule_training as schedule
-from src.res.model.data.factor_sequence_plan import validate_folds, select_fold
+from src.res.model.lifecycle.factor_sequence_plan import validate_folds, select_fold
 
 
 class ScheduleTests(unittest.TestCase):

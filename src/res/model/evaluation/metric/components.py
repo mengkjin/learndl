@@ -8,7 +8,7 @@ from typing import Callable
 
 from src.proj import Base
 from src.proj.core import as_int_array
-from src.res.model.core.basic import TensorReturnType
+from src.res.model.core.batch import TensorReturnType
 from src.res.algo.nn.loss import MultiHeadLosses
 
 __all__ = ['MetricComponent' , 'LossComponent' , 'AccuracyComponent', 'align_shape']

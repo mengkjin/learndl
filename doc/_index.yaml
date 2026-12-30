@@ -73,10 +73,18 @@
     - doc/references/architecture_inventory.tsv
     - src/ops/model_management/
     - src/ops/model_services.py
+    - src/ops/research_services.py
+    - src/res/services/
+    - src/res/trading/
+    - src/res/factor/alpha_source.py
+    - tests/infra/test_research_cold_start.py
+    - tests/automation/test_research_services.py
     - src/ops/artifact_exchange/factor_sequence.py
     - src/ops/tasks/
     - src/ops/rollback/
     - src/res/model/
+    - src/res/algo/registry.py
+    - tests/models/test_model_registry.py
     - src/res/factor/core/
     - src/res/portfolio/
     - src/res/risk/
@@ -173,6 +181,7 @@
     - src/data/loader/financial_reconciliation.py
     - src/shared/numeric/ratios.py
     - src/res/factor/
+    - src/res/factor/alpha_source.py
     - src/res/core/
     - src/res/portfolio/
     - src/res/universe/
@@ -306,6 +315,8 @@
     - src/res/algo/registry.py
     - src/res/algo/nn/
     - src/res/model/training/
+    - src/res/model/execution/
+    - src/res/model/composition.py
     - src/res/model/prediction/
     - src/res/model/config/
     - src/res/model/core/
@@ -367,7 +378,7 @@
     - src/res/model/config/config.py
     - src/res/model/config/validation.py
     - src/res/model/data/data_module.py
-    - src/res/model/training/optimizer.py
+    - src/res/model/execution/optimizer.py
     - configs/algo/nn/stock_jepa.yaml
     - configs/algo/nn/stock_jepa_rank.yaml
     - configs/schedule/worklists/jepa_rank.yaml
@@ -447,12 +458,16 @@
 - doc: doc/modules/gp_strategy.md
   sources:
     - src/res/experimental/gp/
+    - src/res/services/
     - tests/experimental/gp/
     - configs/algo/gp/
 
 - doc: src/res/experimental/rl/README.md
   sources:
     - src/res/experimental/rl/
+    - src/shared/training_pause.py
+    - src/ops/artifact_exchange/rl.py
+    - src/ops/research_services.py
     - tests/experimental/rl/
     - tests/automation/test_rl_scheduling.py
     - tests/models/test_rl_top50_supervised.py
@@ -629,6 +644,9 @@
 - doc: doc/workflows/training_run.md
   sources:
     - src/res/model/training/context.py
+    - src/res/model/training/recording.py
+    - src/res/model/lifecycle/data_plan.py
+    - src/res/model/lifecycle/hidden_plan.py
     - src/res/model/lifecycle/preparation.py
     - src/res/model/config/training_options.py
     - src/res/model/core/model_path.py

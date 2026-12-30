@@ -6,7 +6,7 @@ from __future__ import annotations
 from functools import cached_property
 from inspect import currentframe
 
-from .pipeline import TrainerPipeline
+from src.res.model.execution.pipeline import TrainerPipeline
 
 __all__ = ['BaseCallBack']
 

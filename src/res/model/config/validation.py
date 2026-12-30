@@ -9,11 +9,12 @@ from .parameter_input import get_config_dict
 from .phases import limit_phase_budget, uses_global2top, validate_phase_plan
 
 if TYPE_CHECKING:
-    from .config import BaseModelConfig
+    from .base import BaseModelConfig
+    from .config import ModelConfig
 
 __all__ = [
     'check_astgnn_config', 'check_astgnn_base_config', 'check_master_config', 'check_ht_master_config',
-    'check_phase_config', 'check_stock_jepa_config',
+    'check_algorithm_inputs', 'check_phase_config', 'check_stock_jepa_config',
 ]
 
 
@@ -155,3 +156,23 @@ def check_stock_jepa_config(config: BaseModelConfig) -> None:
         raise ValueError('stock_jepa requires the entire future path to precede validation and testing')
     if config.transfer_training:
         raise ValueError('stock_jepa requires fresh fits to keep the EMA teacher paired with the encoder')
+
+
+def check_algorithm_inputs(config: ModelConfig) -> None:
+    """Validate the expanded parameters of every model variant before allocating a device."""
+    if config.model_module == 'master':
+        from src.res.algo.nn.master_input import history_length
+        for param in config.model_param:
+            lens = config.seq_lens | param.get('seqlens', {})
+            features = param.get('feature_set', 'daily')
+            persisted = features == 'alpha158' and 'alpha158' in config.seq_lens
+            history = history_length(param['tokens'], param['weekly_tokens'], features, persisted=persisted)
+            key = 'day' if features == 'daily' else 'dayohlcv'
+            if persisted:
+                key = 'alpha158'
+            if key not in config.seq_lens:
+                raise ValueError(f'MASTER {features} requires {key} + market63')
+            if lens[key] != history or lens['market63'] != 1:
+                raise ValueError(f'MASTER requires {history} daily rows and one market63 row')
+    if 'swa' in config.submodels and config.algo_config.max_num_output > 1:
+        raise ValueError('swa continuation supports single-output objectives')

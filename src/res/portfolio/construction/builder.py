@@ -15,7 +15,7 @@ from src.proj import Proj , Base , Dates
 
 from src.res.portfolio import Portfolio, Benchmark, PortfolioAccount
 from src.res.core.alpha import AlphaModel
-from .port_creator import PortCreateResult
+from src.res.portfolio.port_creator import PortCreateResult
 from .factory import select_creator
 from src.res.portfolio.construction.fmp_basic import (
     get_prefix , get_port_index , get_strategy_name , get_suffix , get_factor_name ,

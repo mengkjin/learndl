@@ -9,7 +9,7 @@ from copy import deepcopy
 from typing import Literal , cast , TypeAlias
 
 from src.proj import Const , Base
-from src.data import DATAVENDOR
+import src.data as data
 
 __all__ = ['Port', 'PortSortKey']
 
@@ -82,29 +82,29 @@ class Port:
             return self if inplace else self.copy()
         assert self.date >= 0 , f'Must assign date first! (now date={self.date})'
         assert n > 0 , f'n must be non-negative! ({n})'
-        return self.evolve_to_date(DATAVENDOR.td(self.date , n) , inplace)
+        return self.evolve_to_date(data.DATAVENDOR.td(self.date , n) , inplace)
 
     def backward(self , n : int = -1 , inplace = True):
         if n == 0:
             return self if inplace else self.copy()
         assert self.date >= 0 , f'Must assign date first! (now date={self.date})'
         assert n < 0 , f'n must be non-positive! ({n})'
-        return self.evolve_to_date(DATAVENDOR.td(self.date , n) , inplace)
+        return self.evolve_to_date(data.DATAVENDOR.td(self.date , n) , inplace)
 
     def evolve_to_date(self , date : Base.intDate , inplace = False , rebalance = False):
         rslt = self if inplace else self.copy()
         if date == rslt.date:
             return rslt
 
-        old_date = DATAVENDOR.td(self.date)
-        new_date = DATAVENDOR.td(date)
+        old_date = data.DATAVENDOR.td(self.date)
+        new_date = data.DATAVENDOR.td(date)
         if old_date == new_date:
             rslt.date = date
             return rslt
 
         long , short , value = rslt.long_position , rslt.short_position , rslt.value
 
-        q = DATAVENDOR.get_quote_ret(old_date , new_date, secid=rslt.port.secid.to_numpy())
+        q = data.DATAVENDOR.get_quote_ret(old_date , new_date, secid=rslt.port.secid.to_numpy())
         assert q is not None, f'Ret Quote (at {new_date}) is does not exists'
 
         # port = rslt.port.assign(ret = q['ret'].values)
@@ -124,10 +124,10 @@ class Port:
                 price1 : Base.lit.TradePrice = 'close') -> float:
         if not self:
             return 0.
-        old_date = DATAVENDOR.td(self.date)
+        old_date = data.DATAVENDOR.td(self.date)
         if new_date is None:
-            new_date = DATAVENDOR.td(old_date , 1)
-        q = DATAVENDOR.get_quote_ret(old_date , new_date , price0 , price1, secid=self.port.secid.to_numpy())
+            new_date = data.DATAVENDOR.td(old_date , 1)
+        q = data.DATAVENDOR.get_quote_ret(old_date , new_date , price0 , price1, secid=self.port.secid.to_numpy())
         assert q is not None, f'Ret Quote (at {new_date}) is does not exists'
         # return (self.port['weight'] * q['ret'].values).sum()
         port = self.port.merge(q , on = 'secid').fillna(0)
@@ -161,7 +161,7 @@ class Port:
     @classmethod
     def rand_port(cls , date : int | None = None , name : str = 'rand_port' , size : int = 30):
         date = np.random.randint(20200101 , 20231231) if date is None else date
-        secid = np.random.choice(DATAVENDOR.secid(date) , size)
+        secid = np.random.choice(data.DATAVENDOR.secid(date) , size)
         port = pd.DataFrame({'secid' : secid , 'weight' : np.random.rand(size)})
         return cls(port , date , name).rescale()
 

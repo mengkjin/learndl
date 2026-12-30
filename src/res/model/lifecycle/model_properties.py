@@ -3,17 +3,13 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
-import os
 import re
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from src.res.model.bindings import factories
-from src.shared.file_ops import fsync_dir, real_tree
-from src.shared.model_provenance import KINDS, metadata_path, read_properties
+from src.shared.model_provenance import metadata_path, read_properties, write_properties
 from .records import now
 
-__all__ = ['write_properties', 'coverage', 'Phase', 'track_phase', 'has_completed_fit']
+__all__ = ['coverage', 'Phase', 'track_phase', 'has_completed_fit']
 
 _FIT_OPERATIONS = ('schedule', 'train', 'resume_train', 'hidden_source_replacement')
 _SCOPE_OPTIONS = ('start', 'end', 'override', 'training_mode', 'lifecycle_options')
@@ -90,24 +86,6 @@ def _confirmed(initial: dict) -> bool:
 def has_completed_fit(records: dict) -> bool:
     """A successful fit is a build prerequisite even after later update failures."""
     return _confirmed(records.get('initial_training', {})) or bool(_legacy_schedule_resume(records))
-
-
-def write_properties(path, records):
-    path = real_tree(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    stream = NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False)
-    temp = Path(stream.name)
-    try:
-        with stream:
-            for kind in KINDS:
-                if kind in records:
-                    stream.write(json.dumps(records[kind], ensure_ascii=False) + '\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        temp.replace(path)
-        fsync_dir(path.parent)
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 def coverage(*ranges):

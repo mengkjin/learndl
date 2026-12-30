@@ -80,7 +80,8 @@ class IntradayTests(unittest.TestCase):
             torch.testing.assert_close(later.std, norm.std)
 
     def test_schedule_expansion(self):
-        from src.res.model.config.config import AlgoConfig, ScheduleConfig
+        from src.res.model.config.algorithm import AlgoConfig
+        from src.res.model.config.schedule import ScheduleConfig
         modes = ['flatten', 'mean', 'linear', 'attention', 'conv']
         pools = []
         with TemporaryDirectory() as folder, patch.object(PATH, 'sched', Path(folder)):

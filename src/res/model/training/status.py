@@ -10,7 +10,7 @@ from typing import Any
 
 from src.proj import Base
 from src.res.model.core.basic import epoch_key, attempt_key
-from .pipeline import BasePipeline
+from src.res.model.execution.pipeline import BasePipeline
 
 __all__ = ['EpochEvent' , 'EpochRecord' , 'FittingEpochs' , 'TrainerStatus']
 

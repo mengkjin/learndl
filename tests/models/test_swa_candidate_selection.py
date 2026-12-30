@@ -15,7 +15,7 @@ from torch import nn
 from src.proj.util.functional.device import Device
 from src.res.algo.nn.model.resnet_gru import resnet_gru_simp
 from src.res.model.prediction.module.nn import NNPredictor
-from src.res.model.prediction.swa import EnsembleSWA, EnsembleSWABest, EnsembleSWALast, SWAModel, update_swa_bn
+from src.res.model.training.swa import EnsembleSWA, EnsembleSWABest, EnsembleSWALast, SWAModel, update_swa_bn
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
 from src.res.model.core.model_file import ModelDict
@@ -24,7 +24,7 @@ from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
 from src.res.model.storage.checkpoint import Checkpoint
 from src.res.model.storage.deposition import Deposition
 from src.res.model.training.base_trainer import BaseTrainer
-from src.res.model.training.optimizer import Optimizer
+from src.res.model.execution.optimizer import Optimizer
 
 
 class SWASelectionTests(TestCase):

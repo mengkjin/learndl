@@ -523,7 +523,7 @@ class ModuleData(Base.BoundLogger):
         from src.data.preprocess import PrePros
         evaluation = kwargs.pop("evaluation", False)
         if key == "y" and self.config.factor_sequence_label_snapshot:
-            from src.res.model.data.label_snapshot import load_label_snapshot, load_evaluation_snapshot
+            from src.data.preprocess.factor_sequence.label_snapshot import load_label_snapshot, load_evaluation_snapshot
             loader = load_evaluation_snapshot if evaluation else load_label_snapshot
             block = loader(self.config.factor_sequence_label_snapshot)
             return block.align_date(dates, inplace=True).align_secid(secid, inplace=True)

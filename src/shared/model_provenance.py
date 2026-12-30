@@ -5,11 +5,14 @@ from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
 import json
+import os
+from tempfile import NamedTemporaryFile
 import re
 
-from .file_ops import real_tree
+from .file_ops import fsync_dir, real_tree
 
-__all__ = ['KINDS', 'PROPERTY_FILE', 'METADATA_PATHS', 'metadata_path', 'LOG_PHASES', 'model_id', 'read_properties', 'validate_build']
+__all__ = ['KINDS', 'PROPERTY_FILE', 'METADATA_PATHS', 'metadata_path', 'LOG_PHASES', 'model_id', 'read_properties', 'validate_build',
+           'BUILD_NAME', 'write_properties']
 
 
 KINDS = ('build', 'initial_training', 'resume_training', 'last_test')
@@ -51,3 +54,21 @@ def validate_build(value):
             or not re.fullmatch(r'[0-9a-f]{32}', value.get('fingerprint', ''))):
         raise ValueError('Invalid model build identity')
     return value
+
+
+def write_properties(path, records):
+    path = real_tree(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            for kind in KINDS:
+                if kind in records:
+                    stream.write(json.dumps(records[kind], ensure_ascii=False) + '\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        temp.replace(path)
+        fsync_dir(path.parent)
+    finally:
+        temp.unlink(missing_ok=True)

@@ -12,6 +12,8 @@ from src.res.algo.nn.phase import PhaseSpec, TrainingPhaseMixin
 
 from .RNN import mod_gru
 
+from src.res.algo.registry import NN_DATA_TYPES
+
 __all__ = ['AstgnnBase']
 
 
@@ -51,7 +53,7 @@ class AstgnnBase(TrainingPhaseMixin):
     Only the decomposed variant adds the common prediction to the stock score.
     """
 
-    _default_data_type = 'day+indus+style'
+    _default_data_type = NN_DATA_TYPES['astgnn_base']
 
     def __init__(
         self, input_dim: list[int] | tuple[int, ...], hidden_dim: int = 64,

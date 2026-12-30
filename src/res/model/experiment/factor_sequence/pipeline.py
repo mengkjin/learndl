@@ -26,6 +26,7 @@ import sys
 import numpy as np
 import pandas as pd
 from src.data.preprocess.factor_sequence.bundle import build, load, audit, write_json, file_digest
+from src.data.preprocess.factor_sequence.provenance import training_data_sources
 from src.data.preprocess.factor_sequence.schema import BuildConfig
 from src.res.model.config.factor_sequence.parameters import train_overrides, variants
 
@@ -183,7 +184,7 @@ def smoke(dataset, folder, research=False, ablations=False, test_start=None, tes
                   'manifest_sha256':file_digest(Path(dataset)/'manifest.json')}
     from src.proj import PATH
     provenance['training_data_code']={str(path.relative_to(PATH.main)):file_digest(path)
-        for path in (PATH.main/'src/res/model/data').glob('*.py')}
+        for path in training_data_sources(PATH.main)}
     for model, extra in candidates:
         for seed in ((17,29,43) if research else (17,)):
             suffix='_'.join(extra) if extra else 'full'

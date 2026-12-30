@@ -160,6 +160,35 @@ class RecoveryTests(unittest.TestCase):
             moved.write_bytes((ROOT / target).read_bytes() + b"\n# changed")
             self.assertFalse(resume._training_data_source_matches(root, old, before))
 
+    def test_training_receipts_track_extracted_plans_and_moved_sources(self):
+        from src.data.preprocess.factor_sequence.bundle import file_digest
+        from src.data.preprocess.factor_sequence.provenance import training_data_sources
+
+        receipt = {str(path.relative_to(ROOT)): file_digest(path) for path in training_data_sources(ROOT)}
+        self.assertTrue(set(resume._PLAN_DEPENDENCIES) <= receipt.keys())
+        for path, digest in receipt.items():
+            with self.subTest(path=path):
+                self.assertTrue(resume._training_data_source_matches(ROOT, path, digest))
+        for name, destination in resume._MOVED_SOURCES.items():
+            old_path = f"src/res/model/data/{name}"
+            self.assertFalse((ROOT / old_path).exists())
+            self.assertTrue(resume._training_data_source_matches(ROOT, old_path, receipt[destination]))
+            self.assertFalse(resume._training_data_source_matches(ROOT, old_path, "0" * 64))
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module = "src/res/model/data/data_module.py"
+            before, _ = resume._PLAN_DATA_DIGESTS["data_module.py"]
+            for relative in [module, *resume._PLAN_DEPENDENCIES]:
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT / relative).read_bytes())
+            self.assertTrue(resume._training_data_source_matches(root, module, before))
+            plan = "src/res/model/lifecycle/data_plan.py"
+            (root / plan).write_text("# changed")
+            self.assertFalse(resume._training_data_source_matches(root, module, before))
+            self.assertFalse(resume._training_data_source_matches(root, plan, receipt[plan]))
+
     def test_incomplete_fold_not_reused_complete_fold_verified(self):
         from src.res.algo.nn.model.factor_sequence import MODELS
 

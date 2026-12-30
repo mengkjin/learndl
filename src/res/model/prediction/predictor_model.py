@@ -14,11 +14,11 @@ from typing import Any, Self, TYPE_CHECKING
 from src.proj import Base
 from src.proj.util.functional.device import Device
 from src.res.algo.nn.loss import MultiHeadLosses
-from src.res.model.prediction.torch_compile import TorchCompiler
+from src.res.model.execution.torch_compile import TorchCompiler
 from src.res.model.core.model_file import ModelDict, ModelFile
 from src.res.model.core.batch import BatchInput, BatchOutput, BatchData
 from src.res.model.config.config import ModelConfig
-from src.res.model.training.pipeline import TrainerPipeline
+from src.res.model.execution.pipeline import TrainerPipeline
 from src.res.model.bindings import factories
 if TYPE_CHECKING:
     from src.res.model.training.base_trainer import BaseTrainer
@@ -95,7 +95,7 @@ class PredictorModel(TrainerPipeline):
 
     @classmethod
     def initialize(cls , trainer_or_config : BaseTrainer | ModelConfig , **kwargs):
-        return factories.build_predictor(trainer_or_config, kwargs)
+        return factories.components.model(trainer_or_config, kwargs)
 
     def print_out(self , vb_level : Base.lit.VerbosityLevel = 2 , min_key_len = 30):
         infos = {'Module Type' : self.__class__.__name__}
@@ -194,7 +194,7 @@ class PredictorModel(TrainerPipeline):
     @abstractmethod
     def reload_model(self , *args , **kwargs):
         """call when fitting new model or having new attempt, reload model parameters and initialize weights and optimizer"""
-        from src.res.model.training.optimizer import Optimizer
+        from src.res.model.execution.optimizer import Optimizer
         self.optimizer : Optimizer
         return self
 
@@ -246,7 +246,7 @@ class PredictorModel(TrainerPipeline):
 
     def stack_model(self):
         """Evaluate and stack a candidate for each submodel of this attempt."""
-        from src.res.model.training.phase_transition import preserve_rng
+        from src.res.model.execution.phase_transition import preserve_rng
 
         self.metrics.collect_attempt()
         if self.metrics.epoch_train_metrics.nanloss:

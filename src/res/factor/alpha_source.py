@@ -104,7 +104,7 @@ class AlphaComponent:
         cls , alpha : tuple[str,str,str | None] , name : str = 'alpha0' ,
         normalize : bool = True , closest = True , direction : int = 1
     ) -> Callable[[Base.intDates], AlphaModel]:
-        from .stock_factor import StockFactor
+        from .core.classes.stock_factor import StockFactor
         src , key , col = alpha
         col = col or key
 
@@ -136,7 +136,7 @@ class AlphaComponent:
         normalize : bool = True , closest = True , direction : int = 1
     ) -> Callable[[Base.intDates], AlphaModel]:
         from src.res.factor.calculator import SellsideFactor , StockFactorHierarchy
-        from .stock_factor import StockFactor
+        from .core.classes.stock_factor import StockFactor
         def wrapper(dates : Base.intDates) -> AlphaModel:
             factor = StockFactorHierarchy.get_factor(factor_name)
             if issubclass(factor , SellsideFactor):

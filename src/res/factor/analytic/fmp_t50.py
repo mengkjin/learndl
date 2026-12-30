@@ -6,7 +6,7 @@ import pandas as pd
 
 from src.proj import Base
 from src.res.factor.core.classes.stock_factor import StockFactor
-from src.res.factor.core.classes.alpha_source import AlphaComponent
+from src.res.factor.alpha_source import AlphaComponent
 from src.res.portfolio.construction import PortfolioGroupBuilder
 from src.res.portfolio.analytics.plot.top_pf import Plotter
 from src.res.portfolio.analytics import top_pf as Stat

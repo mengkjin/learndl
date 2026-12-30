@@ -17,7 +17,7 @@ import numpy as np
 from src.proj import CALENDAR, PATH, DB
 
 from .data import PanelData, chronological_split
-from .handoff import check_priority
+from src.res.services import services
 from .portfolio import PortfolioConstraints
 from .progress import progress
 from .real_data import RealDataConfig, _alpha_source, prepare_real_data
@@ -50,7 +50,7 @@ def _snapshot(config: dict, name: str, folder: Path, start: int, end: int) -> tu
             raise FileNotFoundError(source)
         # The generated panel needs a valid default split before any snapshot is written.
         chronological_split(len(expected))
-        check_priority()
+        services().check_rl_priority()
         prepare_real_data(RealDataConfig(config['alpha'], start, end, source.parent))
     manifest = json.loads(source.with_name('manifest.json').read_text())
     digest = _digest(source)
@@ -105,13 +105,13 @@ def _replay(m: DayMarket, directory: Path, identity: str, name: str, stop: int, 
     rows = ledger.get('rows', [])
     account = _array_account(ledger['account']) if 'account' in ledger else initial
     for start in range(len(rows), stop, CHUNK):
-        check_priority()
+        services().check_rl_priority()
         new, account = replay(m, start, min(start + CHUNK, stop), kind=kind, model=model, horizon=horizon,
                               threshold=threshold, amplitude=amplitude, fixed_action=fixed_action,
                               base=base, account=account)
         rows.extend(new)
         write_json(path, dict(fingerprint=identity, rows=rows, account=asdict(account)))
-        check_priority()
+        services().check_rl_priority()
     if account is None:
         raise ValueError(f'Empty account replay for {name}')
     return rows, account
@@ -126,7 +126,7 @@ def _labels(m: DayMarket, directory: Path, identity: str, stop: int) -> dict:
     account = _array_account(ledger['account']) if 'account' in ledger else Account.empty(m.panel.n_stocks)
     base, _ = _replay(m, directory, identity, 'training-robust', stop)
     for start in range(start_at, stop, CHUNK):
-        check_priority()
+        services().check_rl_priority()
         end = min(start + CHUNK, stop)
         for i in range(start, end):
             goal = tape_target(base[i], m.panel.n_stocks)
@@ -143,7 +143,7 @@ def _labels(m: DayMarket, directory: Path, identity: str, stop: int) -> dict:
         write_json(path, ledger)
         if start % (4 * CHUNK) == 0:
             progress('top50', f'{directory.name}: counterfactuals {end}/{stop} dates')
-        check_priority()
+        services().check_rl_priority()
     return ledger
 
 
@@ -328,7 +328,7 @@ def run_top50(config: dict) -> dict:
         raise ValueError('Training, validation and development decisions must be disjoint')
     panels, audits = {}, {}
     for name, (start, end) in spans.items():
-        check_priority()
+        services().check_rl_priority()
         panels[name], audits[name] = _snapshot(config, name, folder, start, end)
     lifetime_stop = int(config.get('development_settlement_cutoff', 20260101))
     stop = {name: int(np.searchsorted(p.return_end_dates, cutoff)) for (name, cutoff), p in
@@ -353,7 +353,7 @@ def run_top50(config: dict) -> dict:
     for dst in POOLS:
         p = groups[dst]['development']
         for cost in COSTS:
-            check_priority()
+            services().check_rl_priority()
             eval_folder = folder / dst / f'cost-{cost}'
             m = DayMarket(p, _cost(cost))
             control = _controls(m, eval_folder, ids[dst], n)

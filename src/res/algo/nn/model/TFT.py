@@ -12,6 +12,8 @@ import math
 
 from src.proj import Logger , Const
 
+from src.res.algo.registry import NN_DATA_TYPES
+
 __all__ = ['TemporalFusionTransformer', 'GatedResidualNetwork', 'VariableSelectionNetwork', 'MultiHeadAttentionNew']
 
 class GatedResidualNetwork(nn.Module):
@@ -209,7 +211,7 @@ class TemporalFusionTransformer(nn.Module):
     Returns:
         Quantile predictions ``[bs, 1, len(quantiles)]`` or plain tensor.
     """
-    _default_data_type = 'day+style+indus'
+    _default_data_type = NN_DATA_TYPES['tft']
     
     def __init__(
         self,

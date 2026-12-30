@@ -8,13 +8,16 @@ import pandas as pd
 import torch.nn as nn
 from dataclasses import dataclass , field
 from functools import cached_property
-from typing import Any
+from typing import Any, Mapping, TypeAlias
 
 from src.proj import Logger , Base
 from src.res.model.bindings import factories
 from src.proj.util.functional.device import Device
 
-__all__ = ['BatchInput' , 'BatchOutput' , 'BatchData']
+__all__ = ['BatchInput' , 'BatchOutput' , 'BatchData', 'TensorReturnType']
+
+TensorReturnType: TypeAlias = torch.Tensor | Mapping[str, torch.Tensor]
+
 
 def _object_shape(obj : Any) -> Any:
     if obj is None:

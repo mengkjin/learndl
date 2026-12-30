@@ -1,8 +1,6 @@
 """main function for the gp module"""
 
 from __future__ import annotations
-from src.proj import Logger
-from src.res.experimental.gp.util import GeneticProgramming
 
 __all__ = ['main']
 
@@ -16,6 +14,9 @@ def main(job_id = None , start_iter = 0 , start_gen = 0 , test_code = False , ti
     output:
         pfr:       profiler to record time cost of each function (only available in test_code model)
     """
+    from src.proj import Logger
+    from src.res.experimental.gp.util.gp import GeneticProgramming
+
     with Logger.Profiler(title = 'test_gp' if test_code else None , builtins = False , display = True) as pfr:
         gp = GeneticProgramming.main(job_id , start_iter = start_iter , start_gen = start_gen , test_code = test_code , timer = timer , **kwargs)
     return gp , pfr

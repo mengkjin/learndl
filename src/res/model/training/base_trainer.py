@@ -20,10 +20,11 @@ from src.proj.bases import FittingEventType
 from src.res.model.core.batch import BatchOutput, BatchData
 from src.res.model.core.basic import epoch_key
 from src.res.model.config.config import ModelConfig
-from .pipeline import BasePipeline, TrainerBinding
+from src.res.model.execution.pipeline import BasePipeline, TrainerBinding
 from src.res.model.training.context import current_context
-from .future_utils import FutureUtils
-from src.res.model.lifecycle.training_history import TrainingRun, record_training
+from src.res.model.bindings import factories
+from src.res.model.lifecycle.training_history import TrainingRun
+from .recording import record_training
 
 if TYPE_CHECKING:
     from concurrent.futures import Future
@@ -185,21 +186,21 @@ class BaseTrainer(BasePipeline, TrainerBinding):
         """
         init core components of the trainer: config, data, model, callbacks
         """
-        self._model    = FutureUtils.model(self)
-        self._callback = FutureUtils.callback(self)
-        self._data     = FutureUtils.data(self)
+        self._model    = factories.components.model(self)
+        self._callback = factories.components.callback(self)
+        self._data     = factories.components.data(self)
 
     def init_utils(self):
         """
         init utils of the trainer: status, record, texts, container, metrics, checkpoint, deposition
         """
-        self._status     = FutureUtils.status(self)
-        self._checkpoint = FutureUtils.checkpoint(self)
-        self._container  = FutureUtils.container(self)
-        self._texts      = FutureUtils.texts(self)
-        self._record     = FutureUtils.record(self)
-        self._metrics    = FutureUtils.metrics(self)
-        self._deposition = FutureUtils.deposition(self)
+        self._status     = factories.components.status(self)
+        self._checkpoint = factories.components.checkpoint(self)
+        self._container  = factories.components.container(self)
+        self._texts      = factories.components.texts(self)
+        self._record     = factories.components.record(self)
+        self._metrics    = factories.components.metrics(self)
+        self._deposition = factories.components.deposition(self)
 
     @property
     def base_path(self):
@@ -580,8 +581,8 @@ class BaseTrainer(BasePipeline, TrainerBinding):
             self.deposition.clear_stacked_models(self.model_num, self.model_date, submodel)
         # Replacing these also drops loss modules, partial gradients, SWA and
         # TorchCompiler's raw/active refs. They are initialized by model_start.
-        self._model = FutureUtils.model(self)
-        self._metrics = FutureUtils.metrics(self)
+        self._model = factories.components.model(self)
+        self._metrics = factories.components.metrics(self)
         self.status.fitting_epochs.clear()
         self.status.milestone_epochs.clear()
         # model_start resets epoch/phase/attempt state and increments this count.

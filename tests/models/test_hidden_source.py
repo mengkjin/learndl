@@ -167,12 +167,14 @@ class HiddenSourceTest(unittest.TestCase):
         key = 'gru@gru_day_new_rtn@1@0@best'
         loader = SimpleNamespace(
             input_type='combo', input_keys_hidden=[key],
-            stage='test', hidden_predictors=lambda _: nullcontext([(key, source)]),
+            stage='test', predictor_type=ArchivedPredictorModel,
             y_date=np.array([20240102]), step_idx=np.array([0]), model_date=20240102,
-            config=SimpleNamespace(input_hidden_include_pred=False, update_data_param=Mock()),
+            config=SimpleNamespace(input_hidden_include_pred=False, update_data_param=Mock(),
+                                   base_path=source.path, value_dict={'hidden_sources': [source.bound_hidden_source]}),
             datas=SimpleNamespace(secid=np.array([10, 20]), date=np.array([20240102]), x={}))
-        loader.hidden_checkpoint = DataModule.hidden_checkpoint.__get__(loader)
-        with patch.object(ArchivedPredictorModel, 'from_model_str', side_effect=AssertionError('Name resolution')):
+        with (patch('src.res.model.lifecycle.hidden_plan.hold_hidden_sources', return_value=nullcontext()),
+              patch.object(ArchivedPredictorModel, 'from_hidden_source', return_value=source),
+              patch.object(ArchivedPredictorModel, 'from_model_str', side_effect=AssertionError('Name resolution'))):
             DataModule.setup_loader_inputs_hidden(cast(DataModule, loader))
             self.assertEqual(len(loader.datas.x[key].feature), 1)
             loader.config.input_hidden_include_pred = True
@@ -398,7 +400,7 @@ class HiddenSourceTest(unittest.TestCase):
         self.assertEqual(actual.path.base, moved)
 
     def test_final_prediction_checks_retirement_before_full_cache_hit(self):
-        from src.res.model.prediction.final_source import FinalSource
+        from src.res.model.lifecycle.final_source import FinalSource
 
         path = start_model(self.downstream_config('gru@gru_day_new_rtn')).base_path
         archive = path.archive(0, 20240101, 'best')

@@ -56,7 +56,7 @@ Use [portfolio](../../src/res/portfolio/) for holdings, benchmarks and accountin
 [universe](../../src/res/universe/) for eligibility and prepared snapshots,
 and [risk](../../src/res/risk/) for CNE5 and attribution. Use [daily alphas](../../src/res/core/alpha.py) for in-memory signals. Named
 factors, predictions and sellside inputs are resolved by `AlphaComponent` in
-`factor/core/classes/alpha_source.py`. Factor analyses bind the resolver when they need named signals.
+`factor/alpha_source.py`. Factor analyses bind the resolver when they need named signals.
 For direct construction pass `alpha_source=AlphaComponent` to `PortfolioBuilder`. Use
 `src.res.factor.loader` for named or category-based factor blocks. See the
 [domain boundaries](../architecture.md#研究模块与中间数据) for legacy paths.

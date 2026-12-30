@@ -47,9 +47,10 @@ without a source chat. Never copy a marker or store chat IDs in Git. Existing
 worklists use [automatic history lookup](../../../doc/workflows/training_run.md#整组完成分析).
 Do not modify a worklist just to backfill metadata or ask users to register it.
 
-- Implement new architectures in `src/res/algo/nn/model/` using `BaseNNModel.forward_tensor(x, **kwargs)`. Declare the public name and constructor path in `src/res/algo/registry.py`. Keep catalog listing free of training imports.
+- Implement new architectures in `src/res/algo/nn/model/` using `BaseNNModel.forward_tensor(x, **kwargs)`. Declare the public name and constructor path in `src/res/algo/registry.py`. Register special training loops and ordered inputs in `NN_CATEGORIES` and `NN_DATA_TYPES`. Reference those entries from the corresponding class defaults. Keep catalog listing free of training imports.
 - For FactorSeq use [standard tracking schedules](../../../configs/experience/model/factor_sequence/STANDARD_MIGRATION.md). Keep the template outside active worklists until approved. Require the stock maintenance receipt for Graph and the joint receipt for Events. Historical bundles and fixed splits belong to the archived experiments. Resume a retired worklist fit only through its matching maintenance ticket. Keep archive paths outside schedule discovery.
-- Parameters: `configs/algo/nn/`; schedules: `configs/schedule/`; effective configuration merging: `src/res/model/config/config.py`.
+- Parameters: `configs/algo/nn/`; schedules: `configs/schedule/`; parameter resolution in `src/res/model/config/base.py`, stage and resume selection in `src/res/model/config/config.py`.
+- Use `ModelComponents` in `src/res/model/composition.py` for lazy component creation. Put shared pipeline, optimizer and compilation code in `src/res/model/execution/`. Date and hidden-source plans live in `src/res/model/lifecycle/`.
 - Training entry: `src/res/model/training/trainer.py`; NN training: `src/res/model/prediction/module/nn.py`.
 - Use [model packages](../../../doc/architecture.md#模型分包) for new imports. Register general callbacks in the lazy exports of their fit, monitor or test package. Keep catalog and update scans independent of trainer initialization. Bind operational hooks through the [training context](../../../doc/workflows/training_run.md#training-context). Keep scheduled training and resumes on the managed context. Use `lifecycle.preparation.start_model(config)` for build preparation. Only `composition.py` binds model operations. Keep prediction reads free of writes and publication, including date fallbacks. See [explicit repairs](../../../doc/workflows/training_run.md#prediction-reads-and-repairs).
 - For multi-phase NN fits, use `TrainingPhaseMixin` in `src/res/algo/nn/phase.py`. Implement `phase_specs()`, idempotent `set_phase(name)` and optional `phase_ready(context)` in the model. The schedule's `train.phases` selects order and budgets. The shared `PhaseController` handles switching and excludes Global2Top. Check the effective plan, freezing after `train()`, retry reset and final-phase selection. See `doc/workflows/training_run.md#training-phase-schedules`.
@@ -77,7 +78,7 @@ Read and reuse the existing implementation:
 - `src/res/model/callback/fit/activation_checkpointing.py`: switch, recovery semantics and integration example.
 - `src/res/model/callback/consolidate.py`: Callback registration.
 - `src/res/model/training/base_trainer.py`: `fit_current_model` and failed-state cleanup.
-- `src/res/model/prediction/torch_compile.py`: OOM propagation.
+- `src/res/model/execution/torch_compile.py`: OOM propagation.
 - `tests/models/test_activation_checkpointing.py`: regression coverage and optional CUDA tests.
 
 Inherit `ActivationCheckpointMixin`, declare nonempty callable `activation_checkpoint_regions`, and invoke them through `checkpoint_region` in forward. Exclude BatchNorm running-stat updates, cache writes, counters and other side effects. Reuse `use_reentrant=False` and `preserve_rng_state=True`; eval/no-grad bypass recomputation. Declaring regions without calling the helper is insufficient.

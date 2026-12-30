@@ -4,6 +4,8 @@
 
 ## Entry point
 
+Importing the package defers dataset and training imports. Operator discovery still initializes the primitive registry. The [research service](../architecture.md#研究服务) checks CUDA when a training run starts.
+
 Run from the repository root in the project environment. Importing the package does not start a job.
 
 ```python

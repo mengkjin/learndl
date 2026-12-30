@@ -12,7 +12,7 @@ from .provenance import ConfigOrigin, ConfigTrace
 from .schedule import ScheduleConfig
 
 if TYPE_CHECKING:
-    from .config import BaseModelConfig
+    from .base import BaseModelConfig
 
 __all__ = ['ConfigSourceOption', 'apply_model_overrides', 'load_model_params', 'select_model_params']
 

@@ -10,7 +10,9 @@ from torch import nn , Tensor
 from src.proj import Logger
 from .RNN import get_rnn_mod
 
-__all__ = ['block_tra' , 'tra']
+from src.res.algo.registry import NN_CATEGORIES
+
+__all__ = ['block_tra', 'tra', 'shoot_infs', 'sinkhorn']
 
 class block_tra(nn.Module):
     """Temporal Routing Adaptor (TRA) mapping head.
@@ -218,7 +220,7 @@ class tra(nn.Module):
         Input:  ``[bs, seq_len, input_dim]``
         Output: ``([bs, 1], {'loss_opt_transport': ..., 'hidden': ..., 'preds': ...})``
     """
-    _default_category = 'tra'
+    _default_category = NN_CATEGORIES['tra']
     def __init__(self , input_dim , hidden_dim , rnn_type = 'lstm' , rnn_layers = 2 ,
                  num_states=1, hist_loss_seq_len = 60 , hist_loss_horizon = 20 , **kwargs):
         super().__init__()

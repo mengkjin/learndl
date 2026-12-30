@@ -46,7 +46,7 @@ from .data import PanelData, Standardizer, date_split
 from .progress import progress
 from .diagnostics import compare_metrics, comparison_figure
 from .env import EpisodeRange, PortfolioEnv
-from .handoff import check_priority
+from src.res.services import services
 from .policy import MaskedStockActorCriticPolicy
 from .portfolio import PortfolioConstraints
 from .reward import RewardConfig
@@ -298,7 +298,7 @@ class ValidationCallback(BaseCallback):
     def _on_rollout_start(self) -> None:
         self._finish_update()
         if self.checkpoint is not None:
-            check_priority(self.checkpoint)
+            services().check_rl_priority(self.checkpoint)
         progress('train', f'Collecting rollout {self.update_index + 1}, steps={self.num_timesteps}')
         self._sums, self._counts = {}, {}
         self._rollout_started = time.perf_counter()
@@ -410,8 +410,7 @@ def _restore_fit(path: Path, identity: str, env: DummyVecEnv, callback: Validati
 def train_experiment(panel: PanelData, output_dir: str | Path, config: ExperimentConfig, *,
                      splits: dict | None = None, evaluate_test: bool = True, prepared: tuple | None = None,
                      baseline_cache: dict | None = None) -> dict[str, Any]:
-    from src.ops.scheduling.cuda_health import require_training_cuda
-    require_training_cuda()
+    services().require_training_cuda()
     if config.total_timesteps <= 0 or config.eval_freq < 0:
         raise ValueError("total_timesteps must be positive and eval_freq nonnegative")
     if config.selection_metric not in {"nav", "discounted_reward"}:
@@ -512,7 +511,7 @@ def train_experiment(panel: PanelData, output_dir: str | Path, config: Experimen
         log_interval=cast(int, None),
     )
     elapsed = time.perf_counter() - started
-    check_priority(callback.checkpoint)
+    services().check_rl_priority(callback.checkpoint)
     parameter_change_l2 = float(
         np.sqrt(
             sum(

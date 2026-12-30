@@ -46,7 +46,8 @@ from .bundle import create_bundle
 from .data import PanelData, Standardizer
 from .env import EpisodeRange, PortfolioEnv
 from .progress import progress, quiet_output
-from .handoff import RLPause, check_priority
+from src.res.services import services
+from src.shared.training_pause import RLPause
 from .training import ExperimentConfig, build_candidate_cache, load_ppo, history_metrics, train_experiment, write_history
 
 
@@ -170,7 +171,7 @@ def config_for(c, seed, penalty, bonus, steps):
 
 
 def train_task(panel, splits, directory, config, prepared, cache):
-    check_priority()
+    services().check_rl_priority()
     directory.mkdir(parents=True, exist_ok=True)
     identity = {'contract': prepared[3], 'splits': splits, 'config': asdict(config),
                 'implementation': code_fingerprint()}
@@ -505,7 +506,7 @@ def _run_walk_forward(config_path, *, dry_run=False, stage='all', bundle_ready=N
             for fold in plan['folds']:
                 if fold['name'] in completed:
                     continue
-                check_priority()
+                services().check_rl_priority()
                 # Evaluate only this decision segment; preserve positions at every boundary.
                 sub = slice_panel(panel, fold['test_start'], fold['end'])
                 if fold == plan['folds'][-1]:

@@ -19,7 +19,8 @@ from src.shared.model_manifest import ModelManifest
 from src.shared.model_provenance import metadata_path, read_properties, validate_build
 from src.res.model.core.model_path import ModelPath, PredictorPath
 from src.res.model.core.model_path import source_models
-from .model_source import model_source_path, parse_model_source, validate_model_source_path
+from src.res.model.config.final_source import parse_model_source
+from .model_source import model_source_path, validate_model_source_path
 
 __all__ = ['HiddenSource', 'HiddenSourceError', 'HiddenSourceIssue', 'hidden_source_path', 'check_retired',
            'resolve_hidden_sources', 'persist_hidden_sources',

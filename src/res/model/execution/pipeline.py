@@ -94,12 +94,13 @@ only initialize the core components: config , data , model , callbacks
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from abc import ABC , ABCMeta
 from functools import cached_property
 from typing import Any, TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from .base_trainer import BaseTrainer
+    from src.res.model.training.base_trainer import BaseTrainer
 
 from src.proj import Logger , Base
 from src.res.model.config.config import ModelConfig
@@ -290,39 +291,39 @@ class TrainerPipeline(BasePipeline):
         assert isinstance(config , ModelConfig) , f'config must be an instance of ModelConfig, but got {type(config)}'
         return config
 
-    def get_config_bound_util(self , name : str) -> Any:
-        return self.cached_properties.query('config_bound_utils' , name , lambda: factories.component(name, self.config))
+    def get_config_bound_util(self, name: str, create: Callable[[ModelConfig], object]) -> Any:
+        return self.cached_properties.query('config_bound_utils' , name , lambda: create(self.config))
 
     @property
     def model(self):
-        return self.trainer.model if self.bounded_with_trainer else self.get_config_bound_util('model')
+        return self.trainer.model if self.bounded_with_trainer else self.get_config_bound_util('model', factories.components.model)
     @property
     def data(self):
-        return self.trainer.data if self.bounded_with_trainer else self.get_config_bound_util('data')
+        return self.trainer.data if self.bounded_with_trainer else self.get_config_bound_util('data', factories.components.data)
     @property
     def status(self):
-        return self.trainer.status if self.bounded_with_trainer else self.get_config_bound_util('status')
+        return self.trainer.status if self.bounded_with_trainer else self.get_config_bound_util('status', factories.components.status)
     @property
     def callback(self):
-        return self.trainer.callback if self.bounded_with_trainer else self.get_config_bound_util('callback')
+        return self.trainer.callback if self.bounded_with_trainer else self.get_config_bound_util('callback', factories.components.callback)
     @property
     def container(self):
-        return self.trainer.container if self.bounded_with_trainer else self.get_config_bound_util('container')
+        return self.trainer.container if self.bounded_with_trainer else self.get_config_bound_util('container', factories.components.container)
     @property
     def metrics(self):
-        return self.trainer.metrics if self.bounded_with_trainer else self.get_config_bound_util('metrics')
+        return self.trainer.metrics if self.bounded_with_trainer else self.get_config_bound_util('metrics', factories.components.metrics)
     @property
     def checkpoint(self):
-        return self.trainer.checkpoint if self.bounded_with_trainer else self.get_config_bound_util('checkpoint')
+        return self.trainer.checkpoint if self.bounded_with_trainer else self.get_config_bound_util('checkpoint', factories.components.checkpoint)
     @property
     def deposition(self):
-        return self.trainer.deposition if self.bounded_with_trainer else self.get_config_bound_util('deposition')
+        return self.trainer.deposition if self.bounded_with_trainer else self.get_config_bound_util('deposition', factories.components.deposition)
     @property
     def texts(self):
-        return self.trainer.texts if self.bounded_with_trainer else self.get_config_bound_util('texts')
+        return self.trainer.texts if self.bounded_with_trainer else self.get_config_bound_util('texts', factories.components.texts)
     @property
     def record(self):
-        return self.trainer.record if self.bounded_with_trainer else self.get_config_bound_util('record')
+        return self.trainer.record if self.bounded_with_trainer else self.get_config_bound_util('record', factories.components.record)
     @property
     def device(self):
         return self.binder.device

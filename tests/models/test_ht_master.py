@@ -18,7 +18,7 @@ from src.res.algo.nn.model.ht_master import HuataiMaster
 from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
 from src.res.model.data.data_module import DataModule
 from src.res.model.config.config import ModelConfig
-from src.res.model.training.optimizer import Optimizer
+from src.res.model.execution.optimizer import Optimizer
 from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
 from src.res.model.core.model_path import ModelPath
 from src.res.model.data.module_data import ModuleData

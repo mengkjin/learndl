@@ -12,11 +12,12 @@ import optuna
 from pathlib import Path
 from typing import Any , Literal , TypeAlias
 
-from src.proj import PATH , MACHINE , Proj 
+from src.proj import PATH, Proj
+from ..defaults import DEFAULT_N_TRIALS as DEFAULT_TRIALS
 from src.proj.bases import BoostModuleType
 from .general import GeneralBoostModel
 
-__all__ = ['OptunaBoostModel']
+__all__ = ['OptunaBoostModel', 'OptunaPlotType', 'OptunaSilent']
 
 OptunaPlotType : TypeAlias = Literal['slice' , 'optimization_history' , 'param_importances' , 'contour']
 
@@ -45,7 +46,7 @@ class OptunaBoostModel(GeneralBoostModel):
 
     Per-booster search spaces are defined in :meth:`trial_suggest_params`.
     """
-    DEFAULT_N_TRIALS = 50 if MACHINE.platform_server else 20
+    DEFAULT_N_TRIALS = DEFAULT_TRIALS
     OPTUNA_SAVE_STUDIES = True
     
     def __init__(self, *args, study_directory: Path | None = None, **kwargs):
@@ -165,12 +166,9 @@ class OptunaBoostModel(GeneralBoostModel):
         with OptunaSilent(silent = not Proj.vb.is_max_level):
             self.study.optimize(self.study_objective, n_trials = n_trials , show_progress_bar = Proj.vb.is_max_level)
         if self.OPTUNA_SAVE_STUDIES and self.study_db_path.exists():
-            from src.ops.artifact_exchange import ArtifactSpec
-            from src.ops.artifact_exchange.research import register
-            register(ArtifactSpec(self.study_db_path, kind='optuna', category='model_training', name=self.given_name, experiment=self.given_name),
-                     'optuna', self.sub_name)
+            from src.res.services import services
+            services().register_study(self.study_db_path, self.given_name, self.sub_name)
 
-            
         return self
 
     def study_plot(

@@ -7,13 +7,6 @@ from src.shared.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
     from .context import TrainingContext as TrainingContext
-    from src.res.model.training.pipeline import (
-        BasePipeline as BasePipeline,
-        TrainerPipeline as TrainerPipeline,
-    )
-    from src.res.model.training.optimizer import (
-        Optimizer as Optimizer,
-    )
     from src.res.model.training.status import (
         EpochEvent as EpochEvent,
         EpochRecord as EpochRecord,
@@ -38,8 +31,6 @@ if TYPE_CHECKING:
 
 __getattr__, __dir__, __all__ = lazy_exports(globals(), {
     '.context': ('TrainingContext',),
-    'src.res.model.training.pipeline': ('BasePipeline', 'TrainerPipeline'),
-    'src.res.model.training.optimizer': ('Optimizer',),
     'src.res.model.training.status': ('EpochEvent', 'EpochRecord', 'FittingEpochs', 'TrainerStatus'),
     'src.res.model.training.base_trainer': ('BaseTrainer',),
     'src.res.model.training.base_callback': ('BaseCallBack',),

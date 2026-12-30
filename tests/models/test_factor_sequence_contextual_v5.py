@@ -186,7 +186,7 @@ class V5ScheduleTests(unittest.TestCase):
         loaded = np.array([dates[0], *[d + 1 for d in dates]])
         with (
             patch(
-                "src.res.model.data.factor_sequence_plan.validate_folds",
+                "src.res.model.lifecycle.factor_sequence_plan.validate_folds",
                 return_value=(dates, loaded[1:]),
             ),
             patch.object(ModelLifecycle, "selected_nodes", return_value=dates[::18]),

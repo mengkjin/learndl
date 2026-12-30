@@ -11,6 +11,8 @@ from src.proj import Const
 
 from .. import layer as Layer
 
+from src.res.algo.registry import NN_DATA_TYPES
+
 __all__ = ['risk_att_gru']
 
 class risk_att_gru(nn.Module):
@@ -51,7 +53,7 @@ class risk_att_gru(nn.Module):
     Returns:
         Scalar prediction ``[bs, 1]``.
     """
-    _default_data_type = 'day+style+indus'
+    _default_data_type = NN_DATA_TYPES['risk_att_gru']
 
     def __init__(
             self, 

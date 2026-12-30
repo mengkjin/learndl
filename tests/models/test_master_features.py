@@ -6,7 +6,8 @@ import unittest
 
 import torch
 
-from src.res.algo.nn.model.master_features import DAILY_FEATURES, WARMUP, daily_features
+from src.res.algo.nn.model.master_features import DAILY_FEATURES, daily_features
+from src.res.algo.nn.master_input import WARMUP
 
 __all__ = []
 

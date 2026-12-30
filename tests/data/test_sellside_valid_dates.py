@@ -48,7 +48,7 @@ class SellsideValidDatesTest(unittest.TestCase):
         available.get_last_port.return_value.to_dataframe.return_value = pd.DataFrame(dict(secid=[1]))
         ports = {'master_daily': missing, 'gru_daily': available}
         with (patch.object(tracking, 'TrackingPort') as factory, patch.object(CALENDAR, 'updated', return_value=date),
-              patch.object(tracking, 'Proj'), patch.object(tracking, 'Const'), patch.object(tracking, 'publish_saved'),
+              patch.object(tracking, 'Proj'), patch.object(tracking, 'Const'), patch('src.ops.artifact_exchange.production.saved'),
               patch.object(tracking.TrackingPortfolioManager, 'attachment_path'),
               patch.object(tracking, 'atomic_bytes') as save, patch.object(Logger, 'conclude') as warn):
             factory.candidate_ports = ports
@@ -376,7 +376,7 @@ class SellsideFactorAsofTest(unittest.TestCase):
 
 class SellsidePortfolioFreshnessTest(unittest.TestCase):
     def setUp(self):
-        from src.res.factor.core.classes.alpha_source import AlphaComponent
+        from src.res.factor.alpha_source import AlphaComponent
 
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(PATH, 'db', Path(directory)))
@@ -384,7 +384,7 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
         self.enterContext(patch.object(AlphaComponent, '_cache_unnormalized', {}))
 
     def test_signed_components_extend_independent_caches(self):
-        from src.res.factor.core.classes.alpha_source import AlphaComponent
+        from src.res.factor.alpha_source import AlphaComponent
 
         dates = [20240228, 20240229]
         for date in dates:
@@ -413,7 +413,7 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
     def test_factor_alias_masks_expired_dates_even_after_a_fresh_read(self):
         from src.res.factor.calculator import StockFactorHierarchy
         from src.res.factor.defs.affiliate.level0.external.sellside import df_scores_v3
-        from src.res.factor.core import AlphaComponent
+        from src.res.factor import AlphaComponent
         from src.res.portfolio.construction.signals import AlphaComposite
         from src.res.trading.trading_port import BacktestPort, TrackingPort
 
@@ -440,7 +440,7 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
                     patch.object(backtest, 'get_last_port'), \
                     patch.object(backtest.Universe, 'get'), \
                     patch.object(CALENDAR, 'range', return_value=np.array([20240329, 20240401, 20240402])), \
-                    patch('src.res.trading.trading_port.PortfolioBuilder') as builder:
+                    patch('src.res.portfolio.construction.PortfolioBuilder') as builder:
                 portfolio = pd.DataFrame({'date': [20240402], 'secid': [1], 'weight': [1.]})
                 builder.return_value.setup.return_value.port.to_dataframe.return_value = portfolio
                 pd.testing.assert_frame_equal(backtest.build_backward(20240402, export=False), portfolio)
@@ -464,7 +464,7 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
 
     def test_direct_alias_ignores_stale_or_all_null_columns_in_composites_and_screeners(self):
         from src.res.portfolio.construction.generator.basic import BasicCreatorConfig
-        from src.res.factor.core import AlphaComponent
+        from src.res.factor import AlphaComponent
         from src.res.portfolio.construction.signals import AlphaComposite, AlphaScreener
         from src.res.core.alpha import Amodel
 

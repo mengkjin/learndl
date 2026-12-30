@@ -4,7 +4,7 @@ Solver input class for Factor Model Portfolio
 from __future__ import annotations
 import numpy as np
 
-from src.res.portfolio.construction.port_creator import PortCreateAccuracy, PortCreateUtility
+from src.res.portfolio.port_creator import PortCreateAccuracy, PortCreateUtility
 
 from copy import deepcopy
 from dataclasses import dataclass

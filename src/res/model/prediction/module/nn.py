@@ -11,8 +11,8 @@ from typing import Any
 from src.res.algo import AlgoModule
 from src.res.model.prediction.predictor_model import PredictorModel
 from src.res.model.core.batch import BatchInput
-from src.res.model.training.optimizer import Optimizer
-from src.res.model.prediction.swa import choose_swa_method
+from src.res.model.execution.optimizer import Optimizer
+from src.res.model.training.swa import choose_swa_method
 
 __all__ = ['NNPredictor']
 class NNPredictor(PredictorModel):
@@ -123,7 +123,7 @@ class NNPredictor(PredictorModel):
     def load_state_dict(self , state_dict : dict):
         self.persist_net().load_state_dict(state_dict['net'])
         self.optimizer.optimizer.load_state_dict(state_dict['optimizer'])
-        from src.res.model.training.phase_transition import PhaseCyclicLR
+        from src.res.model.execution.phase_transition import PhaseCyclicLR
         saved = state_dict['scheduler']
         if 'floors' in saved:
             self.optimizer.scheduler = PhaseCyclicLR(self.optimizer.optimizer, saved['floors'],

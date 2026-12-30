@@ -18,6 +18,7 @@ import pandas as pd
 from src.res.model.bindings import factories
 from src.proj import PATH
 from src.data.preprocess.factor_sequence.bundle import file_digest, load, write_json
+from src.data.preprocess.factor_sequence.provenance import TRAINING_PLAN_SOURCES
 
 
 def inspect_resume(root, results_root, run_id):
@@ -170,7 +171,41 @@ _SPLIT_DATA_DIGESTS = {
 }
 
 
+# Older receipts only fingerprinted model/data. Pin the extracted implementation
+# too, so a subsequent change outside that directory invalidates the old receipt.
+_PLAN_DATA_DIGESTS = {
+    'data_module.py': (
+        '5dc08308bb2a9bbac3c98ad5f7582b35c2d993b7f8ca6984f0a7d857faabd02c',
+        '413fde4e2a4a985e15ec73401a2d0e1c705c9ad8782257ae91b34ccd5324c17b',
+    ),
+    'module_data.py': (
+        '6001d59637ed3b8b59d2a922075473818805910657b670417c9755a00424b2fb',
+        '6e24acc8480ac24c2870e1f51e41960645b69aae86e7f6cf504a275c885c5376',
+    ),
+}
+_PLAN_DEPENDENCIES = {
+    'src/res/model/lifecycle/data_plan.py': 'ac75dfb9535a5a7415390b53243f33b5cfbb3f2ed4b081eb8030bd23adf0f429',
+    'src/res/model/lifecycle/hidden_plan.py': '8ca5da637f7f56e88cca8c093d8754a0e1be9ddae6ee6cd9ca0dce26f5d0e227',
+    'src/res/model/lifecycle/factor_sequence_plan.py': '7b33de2d3ddbdd10f06abb65adf0dd4714eccf3cdda8084fe8705dd465e75388',
+    'src/data/preprocess/factor_sequence/label_snapshot.py': 'e3b0896fbe4a4999c85e82834e40fcd32fbf97efa7cf6d1adab5f5bf71ab8e2f',
+    'src/res/model/lifecycle/final_source.py': '93ff5d4402f776176a2c9061148f96003fc774a3fd0f73b6b242a821a45bf1ad',
+    'src/res/model/config/final_source.py': 'ef621fb53f02b79e1afae22ce59940016f06c0c545ff6cfa6e48e049d66e4037',
+    'src/res/model/data/final_input.py': '9e1e2d14fbe8bc680b0582ea1d64363e2f4c208022381242baa3534d2eecb4e9',
+}
+_MOVED_SOURCES = {
+    'factor_sequence_plan.py': 'src/res/model/lifecycle/factor_sequence_plan.py',
+    'label_snapshot.py': 'src/data/preprocess/factor_sequence/label_snapshot.py',
+}
+
+
+def _source_matches(root: Path, relative: str, digest: str) -> bool:
+    path = (root / relative).resolve()
+    return path.is_relative_to(root.resolve()) and path.is_file() and file_digest(path) == digest
+
+
 def _training_data_source_matches(root: Path, relative: str, digest: str) -> bool:
+    if relative in TRAINING_PLAN_SOURCES:
+        return _source_matches(root, relative, digest)
     path = Path(relative)
     if path.parent == Path('src/res/model/util/data'):
         legacy = _LEGACY_DATA_DIGESTS.get(path.name)
@@ -189,8 +224,12 @@ def _training_data_source_matches(root: Path, relative: str, digest: str) -> boo
     reviewed = _SPLIT_DATA_DIGESTS.get(path.name)
     if reviewed and digest == reviewed[0]:
         digest = reviewed[1]
-    path = (root / path).resolve()
-    return path.is_relative_to(root) and path.is_file() and file_digest(path) == digest
+    plan = _PLAN_DATA_DIGESTS.get(path.name)
+    if plan and digest == plan[0]:
+        if not all(_source_matches(root, source, expected) for source, expected in _PLAN_DEPENDENCIES.items()):
+            return False
+        digest = plan[1]
+    return _source_matches(root, _MOVED_SOURCES.get(path.name, str(path)), digest)
 
 
 def copy_completed_fold(root, source, destination, split, data_version, research, ablations):

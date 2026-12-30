@@ -16,7 +16,7 @@ from src.proj.util.catcher.html import HtmlCatcher
 
 from src.proj.bases import TestType
 from src.res.model.training.base_callback import BaseCallBack
-from src.res.model.prediction.prediction_scores import evaluation_score_names
+from src.res.model.config.score_names import evaluation_score_names
 from src.res.model.evaluation.report_saving import save_report
 
 if TYPE_CHECKING:

@@ -6,19 +6,20 @@ import pandas as pd
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any , Literal , TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
+
+import src.data as data
+from src.res import factor, portfolio
 
 from src.shared.class_property import class_property
-from src.ops.artifact_exchange.production import batched , saved as publish_saved
+from src.res.services import batch_outputs, services
 from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
-from src.data import DATAVENDOR
-from src.data.loader.trade_data import delisted_price_grace
-from src.res.factor.core.classes.alpha_source import AlphaComponent
-from src.res.portfolio.construction.signals import AlphaComposite
-from src.res.portfolio import Benchmark, Portfolio, Port, Universe
-from src.res.portfolio.portfolio_accountant import PortfolioAccount
-from src.res.portfolio.construction import PortfolioBuilder
-from src.res.portfolio.analytics.top import FrontFace , Perf_Curve , Perf_Excess , Drawdown , Perf_Year , TopCalc
+from src.shared.lazy_exports import lazy_exports
+
+if TYPE_CHECKING:
+    from .analysis import TASK_LIST as TASK_LIST
+
+__getattr__, __dir__, _ = lazy_exports(globals(), {'src.res.trading.analysis': ('TASK_LIST',)})
 
 __all__ = [
     'TradingPort', 'TrackingPort', 'BacktestPort', 'TradingPortCategory', 'WeightsType', 'TASK_LIST',
@@ -27,13 +28,6 @@ __all__ = [
 TradingPortCategory : TypeAlias = Literal['top' , 'screen' , 'reinforce']
 WeightsType : TypeAlias = list[float] | Base.EQUAL | None
 
-TASK_LIST : list[type[TopCalc]] = [
-    FrontFace , 
-    Perf_Curve ,
-    Perf_Excess ,
-    Drawdown , 
-    Perf_Year ,
-]
 
 @dataclass
 class TradingPort(Base.BoundLogger):
@@ -88,8 +82,10 @@ class TradingPort(Base.BoundLogger):
         self.test_start = max(self.test_start , 20170101) if self.test_start > 0 else -1
         self.test_end = 20991231 if self.test_end < 0 else self.test_end
 
-        self.Alpha = AlphaComposite(self.alpha, self.components, self.weights, alpha_source=AlphaComponent)
-        self.Universe = Universe(self.universe)
+        from src.res.portfolio.construction.signals import AlphaComposite
+
+        self.Alpha = AlphaComposite(self.alpha, self.components, self.weights, alpha_source=factor.AlphaComponent)
+        self.Universe = portfolio.Universe(self.universe)
 
         self.new_ports : dict[int , pd.DataFrame] = {}
         self.last_ports : dict[int , pd.DataFrame] = {}
@@ -231,7 +227,7 @@ class TradingPort(Base.BoundLogger):
         else:
             return pd.DataFrame()
 
-    def get_last_port(self , date : int , reset = False) -> Portfolio:
+    def get_last_port(self , date : int , reset = False) -> portfolio.Portfolio:
         """
         Get the last portfolio for the given date.
         """
@@ -240,22 +236,22 @@ class TradingPort(Base.BoundLogger):
             port = self.empty_pre_portfolio(date)
         else:
             if date in self.last_ports:
-                port = Portfolio.from_dataframe(self.last_ports[date])
+                port = portfolio.Portfolio.from_dataframe(self.last_ports[date])
             else:
                 if (last_date := self.last_date(date)) > 0:
                     df = self.load_port(last_date)
                     self.last_ports[last_date] = df
-                    port = Portfolio.from_dataframe(df)
+                    port = portfolio.Portfolio.from_dataframe(df)
                 else:
                     port = self.empty_pre_portfolio(date)
         assert port.empty or max(port.port_date) < date , f'last port date {max(port.port_date)} should be less than date {date}'
         return port
 
-    def empty_pre_portfolio(self , date : int) -> Portfolio:
+    def empty_pre_portfolio(self , date : int) -> portfolio.Portfolio:
         """
         Get an empty portfolio for the given date.
         """
-        return Portfolio.from_ports(Port.none_port(CALENDAR.td(date , -1).td , self.name , self.init_value))
+        return portfolio.Portfolio.from_ports(portfolio.Port.none_port(CALENDAR.td(date , -1).td , self.name , self.init_value))
  
     def save_port(self , pf : pd.DataFrame , date : int):
         """
@@ -266,7 +262,7 @@ class TradingPort(Base.BoundLogger):
         rows = pf.loc[:, ['secid', 'weight', 'value']].reset_index(drop=True)
         saved = Save.df(rows , path , prefix = 'Portfolio' ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 2)
-        publish_saved(path , saved)
+        services().saved(path , saved)
     
     def load_portfolio(self , start : int | None = None , end : int | None = None):
         """
@@ -274,31 +270,31 @@ class TradingPort(Base.BoundLogger):
         """
         dates = self.stored_dates(start , end)
         df = Load.df({date:self.export_path(date) for date in dates}).assign(name = self.name)
-        self.portfolio = Portfolio.from_dataframe(df , name = self.name)
+        self.portfolio = portfolio.Portfolio.from_dataframe(df , name = self.name)
     
     def portfolio_account(
         self , 
         start : int = -1 , end : int = 99991231 ,
         analytic = False , attribution = False , 
         trade_engine : Base.lit.TradeEngine = 'yale'
-    ) -> PortfolioAccount:
+    ) -> portfolio.PortfolioAccount:
         """
         Calculate the portfolio account for the given start and end dates.
         """
         self.load_portfolio(start , end)
-        benchmark = Benchmark(self.benchmark)
+        benchmark = portfolio.Benchmark(self.benchmark)
         index = {
             'factor_name' : self.portfolio.name ,
             'benchmark'   : benchmark.name ,
             'strategy'    : f'top{self.top_num}' ,
         }
-        with delisted_price_grace(7 if self.step == 5 else None):
+        with data.delisted_price_grace(7 if self.step == 5 else None):
             self.portfolio.accounting(benchmark , start , end , analytic , attribution , trade_engine = trade_engine ,
                                       with_index = index , resume_path = self.result_path_account , resume_drop_last = True ,
                                       save_after = True , indent = self.indent + 1 , vb_level = self.vb_level + 2)
         return self.portfolio.account
 
-    @batched
+    @batch_outputs()
     def analyze(
         self , start : int | None = None , end : int | None = None , 
         write_down = True , display_all = False , key_fig = 'perf_curve', 
@@ -321,6 +317,8 @@ class TradingPort(Base.BoundLogger):
                 self.logger.stdout(f'Portfolio [{self.name}] just start accounting and has no record' , vb = 1 , idt = 1)
                 return self
             
+            from .analysis import TASK_LIST
+
             candidates = {task.task_name():task for task in TASK_LIST}
             self.tasks = {k:v(indent = self.indent + 1, vb_level = self.vb_level + 2, **kwargs) for k,v in candidates.items()}
             for task in self.tasks.values():
@@ -339,8 +337,8 @@ class TradingPort(Base.BoundLogger):
                     figs   , self.result_path_plot , async_save = True ,
                     prefix=f'Portfolio Analysis of {self.name} Plots' , 
                     indent = self.indent + 1 , vb_level = self.vb_level + 2)
-                publish_saved(self.result_path_data , data_saved)
-                publish_saved(self.result_path_plot , plot_saved)
+                services().saved(self.result_path_data , data_saved)
+                services().saved(self.result_path_plot , plot_saved)
 
             for name , fig in figs.items():
                 if (key_fig and key_fig.lower() in name.lower()) or display_all:
@@ -397,14 +395,16 @@ class TrackingPort(TradingPort):
         alpha = self.Alpha.get(date)
         if alpha.empty:
             return pd.DataFrame()
-        with delisted_price_grace(7 if self.step == 5 else None):
+        with data.delisted_price_grace(7 if self.step == 5 else None):
             universe = self.Universe.get(date , self.exclusion)
             if last_port is None:
                 last_port = self.get_last_port(date , reset)
 
             self.logger.stdout(f'Perform portfolio building for {self.name} at {Dates(date)}')
+            from src.res.portfolio.construction import PortfolioBuilder
+
             builder = PortfolioBuilder(
-                self.category , alpha , universe , build_on = last_port , alpha_source=AlphaComponent,
+                self.category , alpha , universe , build_on = last_port , alpha_source=factor.AlphaComponent,
                 n_best = self.top_num , turn_control = self.turn_control ,
                 buffer_zone = self.buffer_zone , no_zone = self.no_zone ,
                 indus_control = self.indus_control , sorter = self.sorter , screener = self.screener ,
@@ -424,7 +424,7 @@ class TrackingPort(TradingPort):
             alpha_model = alpha.item()
             pf['alpha'] = alpha_model.alpha_of(pf['secid'].tolist())
             pf['alpha_rank'] = alpha_model.alpha_of(pf['secid'].tolist() , rank = True)
-            val_table = DATAVENDOR.TRADE.get_val(date).reset_index().set_index('secid')
+            val_table = data.DATAVENDOR.TRADE.get_val(date).reset_index().set_index('secid')
             val_table['mv_rank'] = val_table['circ_mv'].rank()
             val_table = val_table[['circ_mv' , 'mv_rank']].loc[pf['secid']]
             pf['mv'] = val_table['circ_mv'].values
@@ -472,7 +472,7 @@ class BacktestPort(TradingPort):
         self.new_ports[date] = df
         return self
     
-    @batched
+    @batch_outputs()
     def build_backward(self , date : int , reset = False , export = True) -> pd.DataFrame:
         """
         Build the backtest portfolio up to the given date from the start date.
@@ -501,11 +501,13 @@ class BacktestPort(TradingPort):
             return pd.DataFrame()
         alpha = alpha.subset(date_list)
         self.logger.stdout(f'Loading universe for {self.name} at {Dates(date_list)}')
-        with delisted_price_grace(7 if self.step == 5 else None):
+        with data.delisted_price_grace(7 if self.step == 5 else None):
             univ_port = self.Universe.get(date_list , self.exclusion)
             last_port = self.get_last_port(date_list[0])
             self.logger.stdout(f'Perform portfolio building for {self.name} at {Dates(date_list)}')
-            builder = PortfolioBuilder(self.category , alpha , univ_port , build_on = last_port , alpha_source=AlphaComponent,
+            from src.res.portfolio.construction import PortfolioBuilder
+
+            builder = PortfolioBuilder(self.category , alpha , univ_port , build_on = last_port , alpha_source=factor.AlphaComponent,
                                        n_best = self.top_num , turn_control = self.turn_control ,
                                        buffer_zone = self.buffer_zone , no_zone = self.no_zone ,
                                        indus_control = self.indus_control , sorter = self.sorter , screener = self.screener ,

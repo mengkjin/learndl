@@ -12,7 +12,8 @@ from src.shared.model_manifest import ModelManifest, json_digest as _digest
 
 from src.res.model.core.model_path import ModelPath
 from src.res.model.lifecycle.manager import ModelLifecycle
-from src.res.model.lifecycle.state import _read, _target_digest, _write
+from src.res.model.core.build_state import read_state
+from src.res.model.lifecycle.state import _target_digest, _write
 
 __all__ = ['registration', 'plan', 'execute', 'still_requested']
 
@@ -54,7 +55,7 @@ def plan(name, options, *, read_only=False):
                                 short_test=False, vb_level='never')
             manager.prepare(saved)
         state = manager.state
-        identity = _digest((declared, _target_digest(_read(manager.target_file)), state.get('repair_generation', 0)))
+        identity = _digest((declared, _target_digest(read_state(manager.target_file)), state.get('repair_generation', 0)))
         if state.get('upgrade_accepted') == identity:
             return None
         request, config, check_data_cutoff = manager.repair_plan(declared, state)
@@ -73,7 +74,7 @@ def _check_request(source, request):
     options = Const.Model.strategies.get('lifecycle', {}).get(name)
     if _digest(registration(name, options)) != request['registration_version']:
         raise ValueError(f'Lifecycle promotion declaration changed for {name}')
-    target = _read(source.target_file)
+    target = read_state(source.target_file)
     if (_target_digest(target) != request['target_version']
             or source.state.get('repair_generation', 0) != request['repair_generation']):
         raise ValueError(f'Lifecycle promotion target changed for {name}')

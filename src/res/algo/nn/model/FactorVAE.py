@@ -12,6 +12,8 @@ from torch.distributions import Normal , kl_divergence
 from src.proj import Logger
 from ..layer.MLP import MLP
 
+from src.res.algo.registry import NN_CATEGORIES
+
 __all__ = ['FactorVAE', 'FeatureExtractor', 'PortfolioLayer', 'VAESampling', 'DistributionLayer', 'FactorEncoder', 'BetaLayer', 'AlphaLayer', 'FactorDecoder', 'FactorPredictor']
 
 class FactorVAE(nn.Module):
@@ -44,7 +46,7 @@ class FactorVAE(nn.Module):
         monte_carlo:      MC samples for eval prediction (default ``1000``).
         gamma:            KL loss weight (default ``0.001``).
     """
-    _default_category = 'vae'
+    _default_category = NN_CATEGORIES['factor_vae']
 
     def __init__(
         self,

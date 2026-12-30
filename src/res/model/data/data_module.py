@@ -8,14 +8,12 @@ import pandas as pd
 import gc , torch
 
 from collections import defaultdict
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import replace
 from functools import cached_property
 from typing import Any , Callable, TYPE_CHECKING
 from pathlib import Path
 
-from src.proj import CALENDAR , DB , Const, MACHINE , Base , Proj , Dates
+from src.proj import CALENDAR , DB , Const, Base , Proj , Dates
 
 from src.shared.numeric.basic import match_values
 from src.res.model.bindings import factories
@@ -29,10 +27,10 @@ from .batch_input_loader import DataloaderParam , BatchInputLoader, BatchTransfe
 from .data_callback import DataCallbacks
 from .operations import DataOperator
 from .prenorm import PrenormOperator
-from src.res.model.lifecycle.hidden_provenance import checkpoint
-from src.res.model.lifecycle.hidden_source import (
-    hold_hidden_sources, resolve_hidden_sources,
+from src.res.model.lifecycle.data_plan import (
+    date_plan, evaluation_window, explicit_split, fit_window, previous_month_nodes,
 )
+from src.res.model.lifecycle.hidden_plan import locked_hidden_inputs
 
 if TYPE_CHECKING:
     from src.res.model.training.base_trainer import BaseTrainer
@@ -253,45 +251,15 @@ class DataModule(Base.BoundLogger, BatchTransfer):
         return self
 
     def set_critical_dates(self):
-        """set critical dates for model date list and test full dates"""
-        full_axis = self.datas.date if self.resume_input is None else self.resume_input[1]
-        dates = full_axis[(full_axis >= self.beg_date) & (full_axis <= self.end_date)]
-        folds = self.config.Param.get('train.factor_sequence.folds', [])
-        rolling = self.config.requires_fit and self.use_data != 'predict' and not folds
-        # check if dates is align with CALENDAR
-        if not len(dates) and not rolling:
-            raise ValueError(f'dates is empty: {self.beg_date} , {self.end_date}')
-        calendar_dates = CALENDAR.range(min(dates), max(dates), 'td') if len(dates) else dates
-        if not np.isin(dates , calendar_dates).all() or not np.isin(calendar_dates , dates).all():
-            self.logger.error(f'dates is not align with calendar dates!')
-            if len(np.setdiff1d(dates , calendar_dates)) > 0:
-                self.logger.alert1(f'dates not in calendar dates: {np.setdiff1d(dates , calendar_dates)}' , idt = 1 , vb = 1)
-            if len(np.setdiff1d(calendar_dates , dates)) > 0:
-                self.logger.alert1(f'calendar dates not in dates: {np.setdiff1d(calendar_dates , dates)}' , idt = 1 , vb = 1)
-            if not MACHINE.platform_coding:
-                raise ValueError(f'dates is not align with calendar dates!')
-        self.data_dates = dates
-
-        if not self.config.requires_fit:
-            # previos month end (use calendar date)
-            self.test_full_dates = dates
-            self.model_date_list = CALENDAR.tds(CALENDAR.offset(dates // 100 * 100 + 1 , offset = -1 , type = 'cd'))
-        else:
-            self.test_full_dates = dates[1:]
-            if self.use_data == 'predict':
-                self.model_date_list = dates[:1]
-            elif rolling:
-                from src.res.model.lifecycle.manager import ModelLifecycle
-                self.model_date_list = np.asarray(ModelLifecycle.training_nodes(self.config, full_axis), dtype=int)
-                if not len(self.model_date_list):
-                    raise ValueError(f'No model dates with available fit history in {self.beg_date}..{self.end_date}')
-                self.test_full_dates = dates[dates > self.model_date_list[0]]
-                if not len(self.test_full_dates) and 'test' in self.config.queue_of_stages:
-                    self.config.queue_of_stages.remove('test')
-
-        if folds and self.use_data != 'predict':
-            from src.res.model.lifecycle.manager import ModelLifecycle
-            self.model_date_list, self.test_full_dates = ModelLifecycle.fold_nodes(self.config, folds, dates)
+        """Use the frozen resume axis when selecting lifecycle nodes and test coverage."""
+        axis = self.datas.date if self.resume_input is None else self.resume_input[1]
+        plan = date_plan(self.config, axis, begin=self.beg_date, end=self.end_date,
+                         predict=self.use_data == 'predict', logger=self.logger)
+        self.data_dates = plan.data_dates
+        self.model_date_list = plan.model_dates
+        self.test_full_dates = plan.test_dates
+        if plan.skip_test and 'test' in self.config.queue_of_stages:
+            self.config.queue_of_stages.remove('test')
 
     def ensure_hidden_values(self):
         """
@@ -304,12 +272,14 @@ class DataModule(Base.BoundLogger, BatchTransfer):
         import gc
         self.logger.stdout(f'Ensuring hidden values for {self.input_keys_hidden}')
 
-        with Proj.vb.temporary_vb('max'), self.hidden_predictors('data') as predictors:
-            for hd_key, hd_model in predictors:
+        predictor = self.predictor_type or factories.predictor()
+        with Proj.vb.temporary_vb('max'), locked_hidden_inputs(self.config, self.input_keys_hidden, phase='data') as inputs:
+            for item in inputs:
+                hd_model = predictor.from_hidden_source(item.source)
                 hd_model_hd_dates : dict[int,list[int]] = defaultdict(list)
 
                 for model_date in self.model_date_list:
-                    hd_model_date = self.hidden_checkpoint(hd_key, hd_model, int(model_date))
+                    hd_model_date = item.select(hd_model, int(model_date), phase=self.stage)
 
                     # fit dates
                     if 'fit' in self.config.queue_of_stages:
@@ -334,7 +304,7 @@ class DataModule(Base.BoundLogger, BatchTransfer):
         """Read and prepare final sources once, before any fit/test batches."""
         if not self.config.input_final_types:
             return
-        from src.res.model.prediction.final_source import FinalInputLoader
+        from src.res.model.data.final_input import FinalInputLoader
         self._final_loader = FinalInputLoader(self.config, predictor_type=self.predictor_type)
         linear = self.config.module_type == 'linear'
         dates = self.linear_pending_dates if linear else self.datas.date
@@ -357,8 +327,7 @@ class DataModule(Base.BoundLogger, BatchTransfer):
                 self.logger.note('Final inputs: no new dates to evaluate', vb=1)
             self.linear_pending_dates = usable
             self.test_full_dates = np.union1d(self.linear_completed_dates, usable)
-            self.model_date_list = np.unique(CALENDAR.tds(CALENDAR.offset(
-                usable // 100 * 100 + 1, offset=-1, type='cd'))) if len(usable) else np.array([], dtype=int)
+            self.model_date_list = np.unique(previous_month_nodes(usable))
             if len(self.test_full_dates):
                 self.logger.note(f'Linear effective test period: {self.test_full_dates[0]}..{self.test_full_dates[-1]} '
                                  f'({len(self.test_full_dates)} dates)', vb=1)
@@ -413,24 +382,13 @@ class DataModule(Base.BoundLogger, BatchTransfer):
             return True
 
     def fit_history_end(self, model_date: int) -> int:
-        """Exclusive fit bound; frozen splits validate their exact sample dates separately."""
-        from src.res.model.lifecycle.manager import ModelLifecycle
-        cutoff = ModelLifecycle.fit_sample_cutoff(self.config, model_date)
-        end = int(np.searchsorted(self.datas.date, cutoff, side='right'))
-        if ('factorseq' in self.input_keys and (self.config.Param.get('train.factor_sequence.folds')
-                or self.config.Param.get('train.factor_sequence.train_dates'))):
-            return end
-        if end == 0 or self.datas.date[end - 1] != cutoff:
-            raise ValueError(f'Missing fit history through {cutoff} for model date {model_date}')
-        for label in self.config.labels:
-            horizon = DataOperator.parse_label_horizon(label)
-            if horizon and sum(horizon) > self.config.skip_horizon + 1:
-                raise ValueError(f'Label {label} crosses model date {model_date}; increase train.skip_horizon')
-        # A label dump can contain calendar padding beyond its mature observations.
-        last_labels = self.datas.y.values[:, end - 1]
-        if not torch.isfinite(last_labels).any(dim=(0, 1)).all():
-            raise ValueError(f'Missing fit labels on {cutoff} for model date {model_date}')
-        return end
+        """Check for calendar padding beyond the final mature observation."""
+        window = fit_window(self.config, self.datas.date, model_date, factor_sequence='factorseq' in self.input_keys)
+        if not window.frozen:
+            last_labels = self.datas.y.values[:, window.end - 1]
+            if not torch.isfinite(last_labels).any(dim=(0, 1)).all():
+                raise ValueError(f'Missing fit labels on {window.cutoff} for model date {model_date}')
+        return window.end
 
     def setup_loader_kwargs(self):
         assert all(k > 0 for k in self.seq_lens.values()) , self.seq_lens
@@ -448,30 +406,26 @@ class DataModule(Base.BoundLogger, BatchTransfer):
                 self.d1 = self.fit_history_end(self.model_date)
                 self.d0 = max(0, self.d1 - self.config.window - d_extend)
             case 'predict' | 'test' | 'retrospective':
+                resume_date = None
                 if self.stage == 'retrospective':
                     start_date = self.loader_param.retro_start_date
                     end_date = self.loader_param.retro_end_date
                     possible_dates = self.datas.date
                 else:
-                    start_date = max(CALENDAR.cd(self.model_date , 1) , CALENDAR.td(self.config.resumed_max_pred_date , -1).as_int())
+                    start_date = CALENDAR.cd(self.model_date, 1)
                     end_date = self.next_model_date(self.model_date)
-                    possible_dates = self.test_full_dates
                     if self.config.module_type == 'linear':
-                        start_date = CALENDAR.cd(self.model_date, 1)
                         possible_dates = self.linear_pending_dates
-
-                before_dates = self.datas.date[self.datas.date < min(possible_dates)][-y_extend:]
-                possible_dates = np.concatenate([before_dates , possible_dates])
-                self.early_test_dates = possible_dates[possible_dates < start_date][-(y_extend-1):] if y_extend > 1 else possible_dates[-1:-1]
-                self.model_test_dates = possible_dates[(possible_dates >= start_date) & (possible_dates <= end_date)]
-                test_dates = np.concatenate([self.early_test_dates , self.model_test_dates])
-
-                if test_dates.size == 0:
-                    self.d0 = len(self.datas.date) - x_extend
-                    self.d1 = len(self.datas.date) - 1
-                else:
-                    self.d0 = max(np.where(self.datas.date == test_dates[0])[0][0] - x_extend + 1 , 0)
-                    self.d1 = np.where(self.datas.date == test_dates[-1])[0][0] + 1
+                    else:
+                        possible_dates = self.test_full_dates
+                        resume_date = self.config.resumed_max_pred_date
+                window = evaluation_window(
+                    self.datas.date, possible_dates, start=start_date, end=end_date,
+                    feature_length=x_extend, label_length=y_extend, resume_date=resume_date,
+                )
+                self.early_test_dates = window.early_dates
+                self.model_test_dates = window.test_dates
+                self.d0, self.d1 = window.begin, window.end
                 test_dates = self.datas.date[self.d0 + x_extend - 1:self.d1]
             case _:
                 raise KeyError(self.stage)
@@ -507,33 +461,16 @@ class DataModule(Base.BoundLogger, BatchTransfer):
             return
         hd_dates = self.y_date[self.step_idx]
 
-        with self.hidden_predictors(self.stage) as predictors:
-            for hd_key, hd_model in predictors:
-                model_date = self.hidden_checkpoint(hd_key, hd_model, int(self.model_date))
+        predictor = self.predictor_type or factories.predictor()
+        with locked_hidden_inputs(self.config, self.input_keys_hidden, phase=self.stage) as inputs:
+            for item in inputs:
+                hd_model = predictor.from_hidden_source(item.source)
+                model_date = item.select(hd_model, int(self.model_date), phase=self.stage)
                 bd_block = hd_model.hidden_block(
                     hd_dates, model_date, align_secid=self.datas.secid, align_date=self.datas.date,
                     async_save=False, include_pred=self.config.input_hidden_include_pred)
-                self.datas.x[hd_key] = bd_block
+                self.datas.x[item.key] = bd_block
         self.config.update_data_param(self.datas.x)
-
-    @contextmanager
-    def hidden_predictors(self, phase: str) -> Iterator[list[tuple[str, ArchivedPredictorModel]]]:
-        predictor = self.predictor_type or factories.predictor()
-
-        config = self.config
-        sources = config.value_dict.get('hidden_sources')
-        if sources is None:
-            sources = resolve_hidden_sources(config.base_path, config.input_hidden_types, phase=phase)
-        with hold_hidden_sources(config.base_path, sources, phase=phase):
-            yield [(key, predictor.from_hidden_source(source))
-                   for key, source in zip(self.input_keys_hidden, sources, strict=True)]
-
-    def hidden_checkpoint(self, key: str, predictor: ArchivedPredictorModel, model_date: int) -> int:
-        source = predictor.bound_hidden_source
-        if source is None:  # Unbound representations have no provenance record.
-            return int(predictor.model_dates[predictor.model_dates <= model_date][-1])
-        return checkpoint(self.config.base_path, source, model_date, phase=self.stage,
-                          index=self.input_keys_hidden.index(key) + 1)
 
     @cached_property
     def jepa_panel(self) -> JEPAPanel:
@@ -835,34 +772,13 @@ class DataModule(Base.BoundLogger, BatchTransfer):
         if effective is None:
             effective = torch.ones(y.shape[:2] , dtype=torch.bool , device=y.device)
         index0, index1 = torch.arange(len(effective)) , self.step_idx
-        folds=self.config.Param.get('train.factor_sequence.folds',[])
-        explicit=None
+        explicit = None
         if 'factorseq' in x and self.stage == 'fit':
-            if folds:
-                from .factor_sequence_plan import select_fold
-                explicit=select_fold(folds,self.model_date)
-            elif self.config.Param.get('train.factor_sequence.train_dates'):
-                explicit={key:self.config.Param[f'train.factor_sequence.{key}_dates'] for key in ('train','valid')}
+            dates = (int(self.y_date[int(t)]) for t in index1)
+            explicit = explicit_split(self.config, self.model_date, dates)
         if explicit is not None:
-            from src.res.model.lifecycle.manager import ModelLifecycle
-            explicit = ModelLifecycle.compressed_split(self.config, explicit, {int(self.y_date[int(t)]) for t in index1})
-            tr = explicit['train']
-            va = explicit['valid']
-            horizon = self.config.Param.get('train.dataloader.purge_horizon', 0)
-            for label in self.config.labels:
-                label_horizon = DataOperator.parse_label_horizon(label)
-                if label_horizon:
-                    horizon = max(horizon, sum(label_horizon))
-            if not va or int(CALENDAR.td(max(tr), horizon)) >= min(va):
-                raise ValueError('Factor sequence train labels cross the validation boundary')
-            if int(CALENDAR.td(max(va), horizon)) > self.model_date:
-                raise ValueError('Factor sequence validation labels cross the test boundary')
             sample_index = {}
-            for group in ('train', 'valid'):
-                wanted = set(explicit[group])
-                available = {int(self.y_date[int(t)]) for t in index1}
-                if not wanted <= available:
-                    raise ValueError(f'Explicit {group} dates are absent from the loaded window')
+            for group, wanted in explicit.items():
                 sample_index[group] = [torch.stack((index0[effective[:,j]], torch.full_like(index0[effective[:,j]], int(t))),dim=1)
                                        for j,t in enumerate(index1) if int(self.y_date[int(t)]) in wanted]
                 if not sample_index[group]:

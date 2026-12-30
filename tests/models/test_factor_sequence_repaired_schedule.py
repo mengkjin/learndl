@@ -132,11 +132,9 @@ class RepairedScheduleTests(unittest.TestCase):
                 self.assertEqual(config["train.max_epoch"], 30)
                 self.assertEqual(config["callbacks.EarlyStoppage"]["peak_patience"], 5)
                 self.assertEqual(config["model.interval"], 63)
-                from src.res.model.config.config import (
-                    AlgoConfig,
-                    ModelConfig,
-                    ScheduleConfig,
-                )
+                from src.res.model.config.config import ModelConfig
+                from src.res.model.config.algorithm import AlgoConfig
+                from src.res.model.config.schedule import ScheduleConfig
 
                 archive = PATH.sched_archive / f"{name}.yaml"
                 self.assertIsNone(ScheduleConfig.find_path(name=name))

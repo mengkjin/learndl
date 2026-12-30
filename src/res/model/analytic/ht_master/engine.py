@@ -14,7 +14,7 @@ from src.data.util.prices.adjusted import cached_listing_description
 from src.proj import CALENDAR, DB, Logger, PATH
 from src.proj.db import Save
 from src.res.model.config.parameter_input import get_config_dict
-from src.res.model.prediction.final_source import FinalSource
+from src.res.model.lifecycle.final_source import FinalSource
 from src.shared.model_manifest import ModelManifest
 from src.shared.model_provenance import metadata_path, read_properties
 from .metrics import diagnose, segment, summarize

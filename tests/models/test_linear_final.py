@@ -11,12 +11,15 @@ import polars as pl
 import torch
 import yaml
 
+from src.res.model.training import recording
 from src.proj import DB, PATH
 from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
-from src.res.model.config.config import ScheduleConfig
+from src.res.model.config.schedule import ScheduleConfig
 from src.res.model.core.model_path import ModelPath
-from src.res.model.prediction.final_source import FinalSource, FinalInputLoader, final_weights, prepare_final_values
+from src.res.model.config.final_source import final_weights
+from src.res.model.data.final_input import FinalInputLoader, prepare_final_values
+from src.res.model.lifecycle.final_source import FinalSource
 from src.res.model.prediction.module.module_selector import get_predictor_module
 from src.res.model.prediction.predictor import ArchivedPredictorModel
 from src.res.model.training.base_trainer import BaseTrainer
@@ -339,7 +342,7 @@ class LinearScheduleTest(unittest.TestCase):
                  patch.object(PATH, 'lc_machine', self.root), \
                  patch.object(history, 'git', return_value='test-git'), \
                  patch('src.ops.scheduling.maintenance_gate.script_permit', return_value=nullcontext()), \
-                 patch.object(BaseTrainer, 'main_process', history.record_training(BaseTrainer.main_process)), \
+                 patch.object(BaseTrainer, 'main_process', recording.record_training(BaseTrainer.main_process)), \
                  history.collect_training_runs() as runs, \
                  patch.object(BaseTrainer, 'stage_summary') as summary, \
                  self.assertRaisesRegex(ValueError, 'no finite values'):

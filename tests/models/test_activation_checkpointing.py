@@ -27,13 +27,14 @@ from src.res.model.callback.fit.early_stop import EarlyStoppage
 from src.res.model.callback.fit.retrain import BadAttemptRetrain
 from src.res.model.callback.specific.global2top import SpecificCB_Global2Top
 from src.res.model.callback.monitor.summary import SummaryWriter
-from src.res.model.prediction.torch_compile import TorchCompiler
+from src.res.model.execution.torch_compile import TorchCompiler
 from src.res.model.storage.deposition import Deposition
 from src.res.model.training.base_trainer import BaseTrainer
-from src.res.model.training.future_utils import FutureUtils
+from src.res.model.bindings import factories
 from src.res.model.training.status import TrainerStatus
 from src.res.model.config.config import ModelConfig
-from src.res.model.config.config import BaseModelConfig, ScheduleConfig
+from src.res.model.config.base import BaseModelConfig
+from src.res.model.config.schedule import ScheduleConfig
 from src.res.model.core.model_path import ModelPath
 from src.res.model.training.base_callback import BaseCallBack
 from src.res.model.prediction.predictor_model import PredictorModel
@@ -386,8 +387,8 @@ class CallbackTests(unittest.TestCase):
         trainer._checkpoint = Mock(spec=Checkpoint, epoch_maps={})
         trainer._deposition = Mock(spec=Deposition)
         trainer.status.total_models = 1
-        with patch.object(FutureUtils, 'model', return_value=Mock(spec=PredictorModel)), \
-                patch.object(FutureUtils, 'metrics', return_value=Mock()):
+        with patch.object(factories.components, 'model', return_value=Mock(spec=PredictorModel)), \
+                patch.object(factories.components, 'metrics', return_value=Mock()):
             BaseTrainer.on_fit_model_restart(trainer)
         self.assertFalse(hasattr(trainer, 'batch_input'))
         self.assertFalse(hasattr(trainer, 'dataloader'))
@@ -529,7 +530,7 @@ class CallbackTests(unittest.TestCase):
 
         trainer.on_fit_model_start = start
         trainer.on_fit_model_restart = restart
-        with patch.object(FutureUtils, 'model', side_effect=factory), patch.object(FutureUtils, 'metrics', return_value=Mock()):
+        with patch.object(factories.components, 'model', side_effect=factory), patch.object(factories.components, 'metrics', return_value=Mock()):
             BaseTrainer.fit_current_model(trainer)
         self.assertEqual(starts, [(0, 0), (0, 0)])
         self.assertEqual(trainer.status.total_models, 1)

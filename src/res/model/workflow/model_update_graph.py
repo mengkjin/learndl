@@ -14,10 +14,10 @@ from src.shared.model_provenance import metadata_path, read_properties, validate
 
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
-from src.res.model.prediction.final_source import FinalSource
+from src.res.model.lifecycle.final_source import FinalSource
 from src.res.model.lifecycle.hidden_source import _document, _selector, check_retired, HiddenSourceError
 from src.res.model.lifecycle.manager import ModelLifecycle
-from src.res.model.lifecycle.state import _read
+from src.res.model.core.build_state import read_state
 
 __all__ = ['UpdateGraph', 'scan_graph', 'collect_dependencies', 'resolve_dependencies', 'dependency_roots']
 
@@ -68,7 +68,7 @@ class UpdateGraph:
 def _references(model: ModelPath, build: str, registered: bool, *, include_unbound: bool = False) -> Iterator[list[str]]:
     if not model.conf_file('model').is_file():
         return
-    target = _read(ModelLifecycle(model.base).target_file) if model.requires_fit and registered else {}
+    target = read_state(ModelLifecycle(model.base).target_file) if model.requires_fit and registered else {}
     config = ModelConfig(model, stage=2, resume=1, selection=0, short_test=model.is_short_test,
                          override=target.get('model'), vb_level='never')
     receipt = _document(model.base, 'hidden_sources.json')

@@ -39,7 +39,7 @@ import pandas as pd
 from src.data import DATAVENDOR
 from src.proj import CALENDAR, Const
 from src.res.portfolio import AccountConfig, Portfolio, Port, PortfolioAccount
-from src.res.portfolio.construction.port_creator import PortCreateResult
+from src.res.portfolio.port_creator import PortCreateResult
 from src.res.portfolio.construction.market_inputs import CURRENT, MarketInputs
 from .builder import PortfolioGroupBuilder
 from .generator.basic import BasicPortfolioCreator

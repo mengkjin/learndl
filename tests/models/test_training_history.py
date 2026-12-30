@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 import psutil
 import torch
 
+from src.res.model.training import recording
 from src.ops.scheduling.worklist_execution import ScheduleWorklist
 from src.ops.scheduling.worklist_state import WorklistState
 from src.proj import PATH
@@ -42,7 +43,7 @@ class FakeTrainer:
         self.input_model_kwargs = {'resume': 0}
         self.config: ModelConfig | SimpleNamespace = fake_config(folder)
 
-    @history.record_training
+    @recording.record_training
     def execute(self, error=None):
         assert self.training_run is not None
         self.training_run.configured(self.config)
@@ -58,7 +59,7 @@ class HistoryTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.enterContext(patch.object(PATH, 'lc_machine', self.root))
         self.enterContext(patch.object(history, 'git', return_value='test-git'))
-        self.wait = self.enterContext(patch.object(history.Save, 'async_wait_all'))
+        self.wait = self.enterContext(patch.object(recording.Save, 'async_wait_all'))
 
     def test_success_and_effective_config(self):
         with history.collect_training_runs() as runs:
@@ -107,11 +108,11 @@ class WorklistTest(unittest.TestCase):
         self.enterContext(patch.object(PATH, 'sched_worklists', self.worklist.parent))
         self.enterContext(patch('src.ops.scheduling.worklists.git_time', return_value=1))
         self.enterContext(patch.object(history, 'git', return_value=None))
-        self.enterContext(patch('src.res.model.config.config.ScheduleConfig.find_path', return_value=self.schedule))
-        self.enterContext(patch('src.res.model.config.config.ScheduleConfig.check_name_exist', return_value=True))
+        self.enterContext(patch('src.res.model.config.schedule.ScheduleConfig.find_path', return_value=self.schedule))
+        self.enterContext(patch('src.res.model.config.schedule.ScheduleConfig.check_name_exist', return_value=True))
         self.enterContext(patch('src.ops.scheduling.worklist_execution.MACHINE', SimpleNamespace(platform_server=True)))
         self.enterContext(patch('src.ops.scheduling.worklist_execution.as_script_main', side_effect=lambda *_: nullcontext()))
-        self.enterContext(patch.object(history.Save, 'async_wait_all'))
+        self.enterContext(patch.object(recording.Save, 'async_wait_all'))
         self.main = Mock(side_effect=self.train)
         self.enterContext(patch.object(ScheduleWorklist, '_load_schedule_main', return_value=self.main))
         self.enterContext(patch.object(ScheduleWorklist, '_train_one_schedule', side_effect=lambda main, **kw: main(**kw)))
@@ -247,7 +248,7 @@ class WorklistTest(unittest.TestCase):
         second = self.root / 'second.yaml'
         second.write_text('model.module: gru\n')
         self.worklist.write_text('fit: [example, second]\nresume: false\n')
-        with patch('src.res.model.config.config.ScheduleConfig.find_path',
+        with patch('src.res.model.config.schedule.ScheduleConfig.find_path',
                    side_effect=lambda name: self.schedule if name == 'example' else second):
             self.run_hub()
             self.main.reset_mock()
@@ -263,7 +264,7 @@ class WorklistTest(unittest.TestCase):
     def test_directory_and_run_id_are_persisted_before_completion(self):
         def train(**kwargs):
             class InspectTrainer(FakeTrainer):
-                @history.record_training
+                @recording.record_training
                 def execute(inner):
                     assert inner.training_run is not None
                     inner.training_run.configured(inner.config)
@@ -382,7 +383,7 @@ class ResumeValidationTest(unittest.TestCase):
                                               selection=0, short_test=False, vb_level='never'))
             self.assertEqual(resumed.base_path.base, original)
             with history.collect_training_runs() as runs, patch.object(PATH, 'lc_machine', self.root), \
-                 patch.object(history, 'git', return_value=None), patch.object(history.Save, 'async_wait_all'):
+                 patch.object(history, 'git', return_value=None), patch.object(recording.Save, 'async_wait_all'):
                 trainer = FakeTrainer(original)
                 trainer.config = resumed
                 trainer.execute()

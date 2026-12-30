@@ -1,5 +1,5 @@
 """
-Port creator Base class and related classes for Factor Model Portfolio
+Shared portfolio creation contract and results for generators and optimizers.
 """
 from __future__ import annotations
 

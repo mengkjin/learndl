@@ -2,16 +2,14 @@
 Basic functions for the project
 """
 from __future__ import annotations
-import torch
 from pathlib import Path
-from typing import Any , TypeAlias , Mapping
+from typing import Any
 
 from src.proj import PATH , Base
 from src.res.model.identity.names import is_null_module_type, split_full_name
 
-__all__ = ['TensorReturnType', 'epoch_key', 'attempt_key', 'parse_model_input', 'combine_full_name']
+__all__ = ['epoch_key', 'attempt_key', 'parse_model_input', 'combine_full_name']
 
-TensorReturnType : TypeAlias = torch.Tensor | Mapping[str, torch.Tensor]
 
 def epoch_key(epoch : int , phase : int = 0) -> str:
     return f'Ph{phase} Ep{epoch}'

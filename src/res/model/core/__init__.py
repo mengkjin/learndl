@@ -7,7 +7,6 @@ from src.shared.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
     from .basic import (
-        TensorReturnType as TensorReturnType,
         epoch_key as epoch_key,
         attempt_key as attempt_key,
         parse_model_input as parse_model_input,
@@ -25,6 +24,7 @@ if TYPE_CHECKING:
         search_existing_models as search_existing_models,
     )
     from .batch import (
+        TensorReturnType as TensorReturnType,
         BatchInput as BatchInput,
         BatchOutput as BatchOutput,
         BatchData as BatchData,
@@ -48,10 +48,10 @@ if TYPE_CHECKING:
 __getattr__, __dir__, __all__ = lazy_exports(
     globals(),
     {
-        '.basic': ('TensorReturnType', 'epoch_key', 'attempt_key', 'parse_model_input', 'combine_full_name'),
+        '.basic': ('epoch_key', 'attempt_key', 'parse_model_input', 'combine_full_name'),
         'src.proj.bases': ('ModuleType',),
         'src.res.model.identity.names': ('split_full_name', 'split_digits_suffix', 'split_st_prefix', 'split_module_type_prefix', 'model_module_type', 'check_null_module_type', 'is_null_module_type', 'search_existing_models'),
-        '.batch': ('BatchInput', 'BatchOutput', 'BatchData'),
+        '.batch': ('BatchInput', 'BatchOutput', 'BatchData', 'TensorReturnType'),
         '.model_path': ('ModelPath', 'PredictorPath', 'source_models'),
         '.model_file': ('ModelDict', 'ModelFile'),
         '.transform': ('batch_data_flatten_x', 'batch_data_to_boost_input', 'batch_loader_concat', 'batch_loader_to_boost_input'),

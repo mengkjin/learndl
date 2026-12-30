@@ -110,7 +110,7 @@ assert 'src.res.factor.analytic' not in sys.modules
                 BasicCreatorConfig(sorter='external', screener='self').get_sorting_alpha(date, main)
 
     def test_named_factor_source_is_explicit(self):
-        from src.res.factor.core import AlphaComponent
+        from src.res.factor import AlphaComponent
         from src.res.portfolio.construction.generator.basic import BasicCreatorConfig
         from src.res.portfolio.construction.signals import AlphaComposite
 

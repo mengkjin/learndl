@@ -19,9 +19,9 @@ from torch import nn
 from typing import Any
 
 from src.proj import Base
-from src.res.model.prediction.torch_compile import TorchCompiler
+from src.res.model.execution.torch_compile import TorchCompiler
 from src.res.model.core.batch import BatchData, BatchOutput
-from src.res.model.training.pipeline import TrainerPipeline
+from src.res.model.execution.pipeline import TrainerPipeline
 
 from .functions import LossFunction, AccuracyFunction, RankICFunction, NonFiniteAccuracyError
 from .aggregator import MetricAggregator , AggregatorType
@@ -256,7 +256,7 @@ class TrainerMetrics(TrainerPipeline):
 
     def evaluate_split(self, net, forward, dataset, *, loss_function, loss_weights):
         """Measure a candidate without changing live metrics, model modes, or RNG."""
-        from src.res.model.training.phase_transition import (
+        from src.res.model.execution.phase_transition import (
             auxiliary_batch, evaluate_batches, preserve_module_modes, preserve_rng,
         )
 

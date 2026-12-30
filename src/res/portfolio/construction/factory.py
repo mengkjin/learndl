@@ -1,7 +1,7 @@
 """Select a portfolio creator without importing an unused solver."""
 from __future__ import annotations
 
-from .port_creator import PortCreator
+from src.res.portfolio.port_creator import PortCreator
 from .generator import (
     TopStocksPortfolioCreator, ScreeningPortfolioCreator, RevScreeningPortfolioCreator,
     ReinforcePortfolioCreator,

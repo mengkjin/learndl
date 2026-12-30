@@ -279,7 +279,7 @@ def execute(request: dict, store) -> int:
     from src.shared.python_script import as_script_main
     from src.shared.dynamic_import import dynamic_modules
     from .recovery import evidence, record
-    from src.res.experimental.rl.handoff import RLPause
+    from src.shared.training_pause import RLPause
     with ExitStack() as guards:
         try:
             guards.enter_context(fit_guard())

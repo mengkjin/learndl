@@ -86,7 +86,8 @@ class AdjpriceCoverageTest(unittest.TestCase):
     def test_index_projection_persists_explicit_keys_after_weight_sorting(self):
         from src.proj import DB
         from src.proj.db.interface.db_path import DBPath
-        from src.res.portfolio import portfolio as benchmark, port
+        from src.data import DATAVENDOR
+        from src.res.portfolio import portfolio as benchmark
 
         source_date, target_date = 20260105, 20260106
         original = pd.DataFrame({'secid': [1, 2], 'weight': [.5, .5]})
@@ -96,8 +97,8 @@ class AdjpriceCoverageTest(unittest.TestCase):
         self.enterContext(patch.object(DBPath, 'Parent', return_value=Path(folder)))
         self.enterContext(patch.dict(benchmark.Benchmark._instance_dict, clear=True))
         self.enterContext(patch.object(benchmark, 'cached_listing_description', return_value=description))
-        self.enterContext(patch.object(port.DATAVENDOR, 'td', side_effect=lambda date: date))
-        quote = self.enterContext(patch.object(port.DATAVENDOR, 'get_quote_ret', return_value=returns))
+        self.enterContext(patch.object(DATAVENDOR, 'td', side_effect=lambda date: date))
+        quote = self.enterContext(patch.object(DATAVENDOR, 'get_quote_ret', return_value=returns))
         DB.save(original, 'benchmark', 'csi500', source_date)
 
         bench = benchmark.Benchmark('csi500')

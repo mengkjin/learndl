@@ -14,7 +14,7 @@ from torch.optim.swa_utils import AveragedModel
 from src.res.model.core.batch import BatchInput
 from src.res.model.storage.checkpoint import Checkpoint
 from src.res.model.evaluation.metric.metric_result import EpochMetricResult
-from src.res.model.training.phase_transition import auxiliary_batch, preserve_module_modes, preserve_rng
+from src.res.model.execution.phase_transition import auxiliary_batch, preserve_module_modes, preserve_rng
 from src.res.model.evaluation.metric.aggregator import MetricAggregator
 from src.res.model.core.batch import BatchData, BatchOutput
 

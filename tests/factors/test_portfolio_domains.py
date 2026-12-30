@@ -83,7 +83,7 @@ for name in ('src.res.factor', 'src.res.model', 'src.res.derived', 'src.data.upd
         weights = pd.DataFrame({'secid': [1, 2, 1, 3], 'weight': [.2, .4, .4, 0.]})
         port = Port(weights, date=20240103)
         quotes = pd.DataFrame({'secid': [2, 1], 'ret': [-.1, .2]})
-        with patch('src.res.portfolio.port.DATAVENDOR') as market:
+        with patch('src.data.DATAVENDOR') as market:
             market.td.side_effect = int
             market.get_quote_ret.return_value = quotes
             self.assertAlmostEqual(port.fut_ret(20240104), .08)

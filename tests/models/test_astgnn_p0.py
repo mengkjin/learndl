@@ -20,7 +20,7 @@ from src.res.model.callback.test.detail import DetailedAlphaAnalysis
 from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
-from src.res.model.lifecycle.model_source import parse_model_source
+from src.res.model.config.final_source import parse_model_source
 from src.ops.scheduling import worklists
 from src.ops.scheduling.worklist_state import WorklistState
 

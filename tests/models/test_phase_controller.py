@@ -23,7 +23,7 @@ from src.res.model.prediction.module.nn import NNPredictor
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.batch import BatchInput
 from src.res.model.training.base_trainer import BaseTrainer, TrainerHookWrapper
-from src.res.model.training.future_utils import FutureUtils
+from src.res.model.bindings import factories
 from src.res.model.storage.deposition import Deposition
 
 
@@ -61,18 +61,18 @@ class PhaseTrainingTest(unittest.TestCase):
         trainer = object.__new__(BaseTrainer)
         BaseTrainer.__init__(trainer, vb_level='never')
         trainer._config = config
-        trainer._status = FutureUtils.status(trainer)
+        trainer._status = factories.components.status(trainer)
         trainer.status.stage = 'fit'
         trainer.status.model_num = 0
         trainer.status.model_date = 20240101
         trainer._data = Mock(train_dataloader=lambda: [batch], val_dataloader=lambda: [batch])
         trainer._record = Mock()
-        trainer._texts = FutureUtils.texts(trainer)
-        trainer._checkpoint = FutureUtils.checkpoint(trainer)
+        trainer._texts = factories.components.texts(trainer)
+        trainer._checkpoint = factories.components.checkpoint(trainer)
         trainer.checkpoint.memory_buffer_epochs = 1
-        trainer._model = FutureUtils.model(trainer)
-        trainer._metrics = FutureUtils.metrics(trainer)
-        trainer._callback = FutureUtils.callback(trainer)
+        trainer._model = factories.components.model(trainer)
+        trainer._metrics = factories.components.metrics(trainer)
+        trainer._callback = factories.components.callback(trainer)
         trainer._paired_fit_stream = 0
         TrainerHookWrapper.wrap(trainer)
         self.addCleanup(TrainerHookWrapper.wrapped_records.pop, id(trainer))

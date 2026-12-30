@@ -13,7 +13,8 @@ from src.shared.numeric.metric import mse
 
 from .base import BaseNNModel
 from .master_alpha import ALPHA158, ALPHA360, alpha158, alpha360, scale_alpha
-from .master_features import DAILY_FEATURES, WARMUP, daily_features
+from ..master_input import history_length
+from .master_features import DAILY_FEATURES, daily_features
 
 __all__ = ['MASTER']
 
@@ -28,16 +29,7 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
     daily_context = ('market63',)
     activation_checkpoint_regions = ('intra', 'attend', 'spatial_ff')
 
-    @staticmethod
-    def history_length(
-        tokens: int, weekly_tokens: int, feature_set: str = 'daily', *, persisted: bool = False,
-    ) -> int:
-        if not 0 <= weekly_tokens < tokens:
-            raise ValueError('MASTER requires at least one daily token')
-        warmups = {'daily': WARMUP, 'alpha158': 0 if persisted else 60, 'alpha360': 59}
-        if feature_set not in warmups:
-            raise ValueError(f'Unknown MASTER feature set: {feature_set}')
-        return warmups[feature_set] + tokens + 4 * weekly_tokens
+    history_length = staticmethod(history_length)
 
     def __init__(
         self, input_dim: list[int] | tuple[int, ...], hidden_dim: int = 64,

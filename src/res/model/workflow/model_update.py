@@ -15,7 +15,7 @@ from src.res.model.identity.catalog import available_models
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
 from src.res.model.lifecycle.manager import ModelLifecycle
-from src.res.model.prediction.prediction_scores import evaluation_score_names
+from src.res.model.config.score_names import evaluation_score_names
 from src.res.model.lifecycle.hidden_provenance import checkpoint
 from src.res.model.lifecycle.hidden_source import HiddenSourceError, HiddenSourceIssue, resolve_hidden_sources
 from src.res.model.lifecycle.resume_validation import resume_weight_paths

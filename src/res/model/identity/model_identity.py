@@ -14,7 +14,7 @@ import portalocker
 from src.res.model.bindings import factories
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree
 from src.shared.model_provenance import metadata_path, read_properties, validate_build
-from src.res.model.lifecycle.model_properties import write_properties
+from src.shared.model_provenance import write_properties
 
 __all__ = ['build_identity', 'preserve_build']
 

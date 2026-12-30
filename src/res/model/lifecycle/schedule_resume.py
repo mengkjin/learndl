@@ -53,7 +53,7 @@ def select_schedule_run(schedule_name: str, *, short_test: bool | None = None,
 
 def training_definition(config) -> dict:
     """Canonical saved training definition, excluding operational settings."""
-    from src.res.model.config.config import BaseModelConfig
+    from src.res.model.config.base import BaseModelConfig
 
     # Old model.yaml files may predate optional fields. Use only the existing
     # project's compatibility defaults; never overlay today's schedule on them.

@@ -16,7 +16,8 @@
 | `src/res/factor/` | 因子定义、发现、计算、读取、评估和具名信号解析 |
 | `src/res/algo/`、`src/res/model/` | 算法注册与实现、模型配置、训练、预测、评估与工作流。见[模型分包](#模型分包) |
 | `src/res/experimental/` | [遗传规划](modules/gp_strategy.md)在 `gp`，[强化学习和 TOP50 实验](../src/res/experimental/rl/README.md)在 `rl`。两者各自加载依赖，父包不启动实验 |
-| `src/res/trading/` | 交易组合和跟踪 |
+| `src/res/trading/` | 交易组合和跟踪，分析任务由 `analysis.py` 按需加载 |
+| `src/res/services/` | 研究任务共用的算力准入、让行与交付接口，见[研究服务](#研究服务) |
 | `src/ops/model_management/` | 模型工单、清单盘点、归档、恢复和显式预测列修复 |
 | `src/ops/tasks/` | 脚本发现、任务提交、状态判定、执行记录与队列 |
 | `src/ops/rollback/` | 跨域数据回滚、重算和验证。调度层管理回滚期间的任务准入 |
@@ -78,7 +79,15 @@
 
 [UniverseMembers](../src/res/universe/universe.py) 提供原始排除标志和筛选后的 `date`、`secid` 成员表。[Universe](../src/res/portfolio/universe.py) 解析基准成分，并用 `get()` 转成等权组合。跨指数的重叠成分在持仓构造时合并。只读查询使用 `write_cache=False`，基准投影也遵循该开关。年度成员缓存只服务 `top-1000`。月度快照仍只支持 all 和 top 系列。
 
-通用构建器接受内存 Alpha，需要解析名称时传入 `alpha_source`。从 `src.res.portfolio.construction` 导入 `select_creator` 或 `PortfolioBuilder`。具名 Alpha 由 `src.res.factor.core.classes.alpha_source.AlphaComponent` 解析，因子分析和交易入口负责绑定。详见[组合生成](../src/res/portfolio/construction/generator_array.md)。原 `SomeFactor.FullTest(start, end)` 改为从 [src.api.pkgs.factor](../src/api/pkgs/factor.py) 导入 `test_stored_factor`，调用 `test_stored_factor(SomeFactor, start, end)`。
+通用构建器接受内存 Alpha，需要解析名称时传入 `alpha_source`。从 `src.res.portfolio.construction` 导入 `select_creator` 或 `PortfolioBuilder`。具名 Alpha 由 `src.res.factor.alpha_source.AlphaComponent` 解析，因子分析和交易入口负责绑定。详见[组合生成](../src/res/portfolio/construction/generator_array.md)。原 `SomeFactor.FullTest(start, end)` 改为从 [src.api.pkgs.factor](../src/api/pkgs/factor.py) 导入 `test_stored_factor`，调用 `test_stored_factor(SomeFactor, start, end)`。
+
+组合构建和优化共用 [port_creator](../src/res/portfolio/port_creator.py) 的 `PortCreator`、`PortCreateResult` 和约束检查结果。优化器无需导入构建器。持仓、股票池和交易入口在实际读取行情或生成分析时再启动相应依赖。
+
+### 研究服务
+
+GP、RL、Optuna、组合和交易从 [src.res.services](../src/res/services/composition.py) 取用 `services()`。只有该包的装配模块和下文的模型装配模块可以直接绑定运维实现。[研究适配器](../src/ops/research_services.py)与模型适配器共享 CUDA 准入和生产发布逻辑。只缓存无状态的适配器，每次操作都重新读取当前任务、让行请求或交付上下文。独立调用仍执行算力检查。
+
+RL 在安全边界保存检查点，受管任务通过 `src.shared.training_pause.RLPause` 传递暂停原因。实验包校验文件和摘要，[交付端](../src/ops/artifact_exchange/rl.py)负责发布、回执和邮件。恢复旧实验仍使用原提交的源码与指纹。
 
 ### 模型分包
 
@@ -86,19 +95,22 @@
 | --- | --- |
 | `identity`、`core` | 目录枚举、名称和构建身份，以及路径、批次和模型文件类型 |
 | `config`、`data`、`storage` | 配置解析和校验、数据装配、权重与检查点存取 |
-| `training`、`callback` | 训练循环、优化器和按名称装配的回调 |
-| `prediction`、`evaluation`、`analytic` | 预测器、指标与续测回执、报告和横向比较 |
+| `execution` | 训练、预测和评估共享的流水线、优化器、阶段切换与编译控制 |
+| `training`、`callback` | 训练循环、训练记录、SWA 和按名称装配的回调 |
+| `prediction`、`evaluation`、`analytic` | 预测器与独立测试入口、指标与续测回执、报告和横向比较 |
 | `lifecycle`、`workflow`、`experiment` | 构建、恢复与晋级，清单规则与更新计划，专项实验 |
 
-使用表中领域或公开接口，测试桩直接绑定实现对象。CLI 目录选择与训练候选枚举分别保留斜线和 `@` 格式。普通模型目录查询不加载训练库。更新扫描读取配置、清单和评估回执，执行阶段才按需加载训练器。裸名称仍支持按需解析因子。
+使用表中领域或公开接口，测试桩直接绑定实现对象。CLI 目录选择与训练候选枚举分别保留斜线和 `@` 格式。普通模型目录查询不加载训练库。更新扫描从[算法注册表](../src/res/algo/registry.py)读取训练类别和输入顺序，核对配置、清单和评估回执。读取 mmap 的 `index.pt` 时仍需 Torch，执行阶段才按需加载训练器。裸名称仍支持按需解析因子。
 
-模型包初始化时用 [composition](../src/res/model/composition.py) 绑定一组只读工厂。配置、预测器和训练组件按需创建，基础模块无需反向导入消费者。模型目录、生命周期状态、工单状态和配置凭据独立读取。训练器使用 [TrainingContext](../src/res/model/training/context.py)，默认由[运维适配器](../src/ops/scheduling/training_context.py)处理准入、暂停、恢复和交付。见[训练上下文](workflows/training_run.md#training-context)。
+模型包初始化时用 [composition](../src/res/model/composition.py) 绑定一组只读工厂。训练、显存不足后重试与独立预测按需调用同一个 `ModelComponents`。组件缓存仍归训练器或各自的配置实例。模型目录、生命周期状态、工单状态和配置凭据独立读取。训练器使用 [TrainingContext](../src/res/model/training/context.py)，默认由[运维适配器](../src/ops/scheduling/training_context.py)处理准入、暂停、恢复和交付。见[训练上下文](workflows/training_run.md#training-context)。
 
-只有模型包的 `composition.py` 直接绑定运维实现。[服务接口](../src/res/model/bindings.py)和[运维实现](../src/ops/model_services.py)分离。模型目录变更、训练准入和成果发布在调用现场获取当前进程的服务。模型构建与配置分开，清单执行、远程请求、回执与恢复归调度层。
+[BaseModelConfig](../src/res/model/config/base.py) 解析参数，[ModelConfig](../src/res/model/config/config.py) 选择执行阶段和恢复选项。`config.final_source` 解析来源和权重，`lifecycle.final_source` 校验构建和预测来源，`data.final_input` 对齐日期、证券和张量。日期计划与隐藏来源锁分别由 [data_plan](../src/res/model/lifecycle/data_plan.py) 和 [hidden_plan](../src/res/model/lifecycle/hidden_plan.py) 管理。续测依据 `evaluation.resume_evaluation` 检查回执，测试入口在 `prediction.testor`。构建目录锁、登记与可交付文件由 [BuildState](../src/res/model/core/build_state.py) 统一读取。
 
-[依赖测试](../tests/infra/test_research_split.py)验证 `res` 内文件和一级包的显式运行时导入均无环，包含函数内部导入，排除类型检查与示例。该检查不推断回调或跨包的运行时调用图。研究模块不反向导入应用接口。
+模型内只有 `composition.py` 直接绑定运维实现。[服务接口](../src/res/model/bindings.py)和[运维实现](../src/ops/model_services.py)分离。模型目录变更、训练准入和成果发布在调用现场获取当前进程的服务。模型构建与配置分开，清单执行、远程请求、回执与恢复归调度层。
 
-FactorSeq 冻结配置位于 `config/factor_sequence`，实验入口使用同一套参数。新训练回执记录 `model/data` 的实际源码。历史训练数据回执按[已核对的文件摘要对](../src/res/model/experiment/factor_sequence/resume.py)核验，不能用兼容文件替代实现。完整实验仍须通过原始计划、数据和其他科学源码校验。
+[依赖测试](../tests/infra/test_research_split.py)验证 `res` 内文件、一级包和二级包的显式运行时导入均无环，包含函数内部导入和显式引用的 `lazy_exports` 目标，排除类型检查与示例。该检查不推断回调或跨包的运行时调用图。研究模块不反向导入应用接口。
+
+FactorSeq 冻结配置位于 `config/factor_sequence`，实验入口使用同一套参数。标签快照由 `src.data.preprocess.factor_sequence.label_snapshot` 生成，冻结分组计划由 `model.lifecycle.factor_sequence_plan` 读取。新训练回执覆盖拆分后的数据和计划实现。历史训练数据回执按[已核对的文件摘要对](../src/res/model/experiment/factor_sequence/resume.py)核验，不能用兼容文件替代实现。完整实验仍须通过原始计划、数据和其他科学源码校验。
 
 ## 第七阶段路径对照
 

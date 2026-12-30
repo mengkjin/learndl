@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from src.proj import MACHINE , Logger , Base
-from src.res.portfolio.construction.port_creator import PortCreator, PortCreateResult
+from src.res.portfolio.port_creator import PortCreator, PortCreateResult
 from src.res.portfolio import Port
 
 from .interpreter import OptimizedPortfolioInput

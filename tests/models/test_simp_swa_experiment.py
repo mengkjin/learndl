@@ -10,7 +10,7 @@ import torch
 import yaml
 
 from src.res.algo.nn.model.resnet_gru import resnet_gru_simp
-from src.res.model.prediction.swa import EnsembleBestOne, EnsembleSWALast
+from src.res.model.training.swa import EnsembleBestOne, EnsembleSWALast
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.batch import BatchInput
 

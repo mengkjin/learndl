@@ -9,7 +9,7 @@ import torch
 from src.proj.bases import FittingEventType
 from src.res.model.callback.fit.retrain import BadAttemptRetrain
 from src.res.model.callback.specific.global2top import SpecificCB_Global2Top
-from src.res.model.prediction.swa import EnsembleBestOne, EnsembleSWA
+from src.res.model.training.swa import EnsembleBestOne, EnsembleSWA
 from src.res.model.training.base_trainer import BaseTrainer
 
 

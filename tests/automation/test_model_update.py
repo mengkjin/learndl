@@ -14,7 +14,8 @@ import pandas as pd
 
 from src.ops.scheduling import model_update_work
 from src.res.model.workflow import model_update
-from src.res.model.lifecycle.model_properties import Phase, has_completed_fit, write_properties
+from src.res.model.lifecycle.model_properties import Phase, has_completed_fit
+from src.shared.model_provenance import write_properties
 from src.shared.model_provenance import metadata_path, read_properties
 
 __all__ = ['ModelUpdateTest']

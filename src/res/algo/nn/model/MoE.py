@@ -9,7 +9,9 @@ from torch import Tensor
 from .. import layer as Layer
 from .RNN import uni_rnn_encoder, uni_rnn_decoder, uni_rnn_mapping
 
-__all__ = ['moe_gru', 'MoEGatingNetwork', 'load_balance_loss', 'diversity_loss']
+from src.res.algo.registry import NN_DATA_TYPES
+
+__all__ = ['moe_gru', 'MoEGatingNetwork', 'MarketAwareExpert', 'load_balance_loss', 'diversity_loss']
 
 
 def load_balance_loss(gate : Tensor) -> Tensor:
@@ -88,7 +90,7 @@ class moe_gru(nn.Module):
     ``(stock, market)`` from the training loop.
     """
 
-    _default_data_type = 'day+market'
+    _default_data_type = NN_DATA_TYPES['moe_gru']
 
     def __init__(
         self ,

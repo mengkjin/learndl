@@ -15,8 +15,7 @@ if TYPE_CHECKING:
     from .core.batch import BatchInput
     from .core.model_path import ModelPath
     from .prediction.predictor import ArchivedPredictorModel
-    from .prediction.predictor_model import PredictorModel
-    from .training.base_trainer import BaseTrainer
+    from .composition import ModelComponents
     from .training.context import TrainingOperations
 
 __all__ = ['ModelFactories', 'ModelServices', 'ExperimentServices', 'factories']
@@ -58,8 +57,7 @@ class ModelFactories(NamedTuple):
     restore: Callable[[type[ModelPath], str], ModelPath | None]
     sample_batch: Callable[[str, int], BatchInput]
     predictor: Callable[[], type[ArchivedPredictorModel]]
-    build_predictor: Callable[[BaseTrainer | ModelConfig, dict], PredictorModel]
-    component: Callable[[str, ModelConfig], object]
+    components: ModelComponents
     managed_training_context: Callable[[], TrainingOperations]
 
     def batch_outputs[**P, R](self, function: Callable[P, R]) -> Callable[P, R]:

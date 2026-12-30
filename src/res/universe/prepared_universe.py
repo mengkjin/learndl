@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import time
 
-from src.data import DATAVENDOR
 from src.proj import Save
 
 from .snapshots import UniverseSnapshots
@@ -30,6 +29,8 @@ class PreparedUniverse(UniverseSnapshots):
         if changed:
             if not verified_warning_history:
                 raise ValueError('warning-history coverage must be verified before regenerating daily universes')
+            from src.data import DATAVENDOR
+
             DATAVENDOR.INFO.clear_all()
             DATAVENDOR.TRADE.clear_all()
             for cache in UniverseExclusions._cache_exclusions.values():

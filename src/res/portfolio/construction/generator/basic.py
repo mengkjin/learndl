@@ -15,7 +15,7 @@ from src.data.util.prices.adjusted import rebalance_candidates
 from src.res.portfolio import Port
 from src.res.core.alpha import AlphaModel, Amodel
 from ..signals import AlphaComposite, AlphaScreener, AlphaSource
-from ..port_creator import PortCreator, PortCreateResult
+from src.res.portfolio.port_creator import PortCreator, PortCreateResult
 
 __all__ = ['BasicCreatorConfig' , 'BasicPortfolioCreator']
 

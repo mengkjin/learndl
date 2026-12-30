@@ -12,7 +12,7 @@ import numpy as np
 from src.proj import CALENDAR, DB
 from src.res.experimental.rl.baselines import replay_baseline
 from src.res.experimental.rl.data import make_synthetic_panel
-from src.res.experimental.rl.handoff import RLPause
+from src.shared.training_pause import RLPause
 from src.res.experimental.rl.portfolio import PortfolioConstraints
 from src.res.experimental.rl.top50 import DayMarket, Ridge, replay, swap_labels
 from src.res.experimental.rl.top50_study import (
@@ -74,7 +74,7 @@ class Top50SupervisedTest(TestCase):
                 raise RLPause({'kind': 'training_priority', 'priority': 'idle'})
 
         with TemporaryDirectory() as folder:
-            with patch('src.res.experimental.rl.top50_study.check_priority', side_effect=pause):
+            with patch('src.ops.research_services.ManagedResearchServices.check_rl_priority', side_effect=pause):
                 with self.assertRaises(RLPause):
                     _replay(m, Path(folder), 'same', 'multi', 48, kind='multi', model=model)
             rows, result = _replay(m, Path(folder), 'same', 'multi', 48, kind='multi', model=model)
@@ -123,7 +123,6 @@ class Top50SupervisedTest(TestCase):
 
     def test_ppo_pause_restores_rollout_account_and_optimizer(self):
         from src.res.experimental.rl import training
-        from src.res.experimental.rl.handoff import RLPause
 
         panel = make_synthetic_panel(n_steps=60, n_stocks=55, n_features=6, seed=13)
         config = training.ExperimentConfig(total_timesteps=24, n_envs=1, rollout_steps=8,
@@ -143,7 +142,7 @@ class Top50SupervisedTest(TestCase):
 
         with TemporaryDirectory() as folder:
             expected = training.train_experiment(panel, Path(folder) / 'continuous', config, splits=split)
-            with patch.object(training, 'check_priority', side_effect=pause):
+            with patch('src.ops.research_services.ManagedResearchServices.check_rl_priority', side_effect=pause):
                 with self.assertRaises(RLPause):
                     training.train_experiment(panel, Path(folder) / 'paused', config, splits=split)
             self.assertTrue((Path(folder) / 'paused' / 'paused_fit.zip').is_file())

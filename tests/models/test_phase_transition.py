@@ -10,7 +10,7 @@ from src.res.algo.nn.loss.loss import CappedSoftTopKLoss
 from src.res.model.callback.monitor.summary import SummaryWriter
 from src.res.model.training.base_trainer import BaseTrainer
 from src.res.model.config.config import ModelConfig
-from src.res.model.training.phase_transition import PhaseCyclicLR, capture_cycle
+from src.res.model.execution.phase_transition import PhaseCyclicLR, capture_cycle
 
 
 class SummaryLifecycleTest(TestCase):
@@ -179,7 +179,7 @@ class BaselineIsolationTest(TestCase):
     def test_baseline_preserves_rng_modes_and_history_on_success_and_failure(self):
         import random
         import numpy as np
-        from src.res.model.training.phase_transition import validate_recalled_model
+        from src.res.model.execution.phase_transition import validate_recalled_model
 
         class Metrics:
             def __init__(self):

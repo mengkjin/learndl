@@ -11,7 +11,7 @@ import pandas as pd
 import torch
 from torch import nn
 
-from src.res.model.prediction.swa import SWAEnsembler, choose_swa_method, update_swa_bn
+from src.res.model.training.swa import SWAEnsembler, choose_swa_method, update_swa_bn
 from src.res.model.config.config import ModelConfig
 from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
 from src.res.model.storage.checkpoint import Checkpoint

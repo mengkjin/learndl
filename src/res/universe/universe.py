@@ -7,7 +7,7 @@ from collections.abc import Callable
 import pandas as pd
 import numpy as np
 
-from src.data import DATAVENDOR , DataBlock
+import src.data as data
 from src.proj import DB , CALENDAR , Save , Load , Base , Dates
 from .snapshots import StaleUniverse, UniverseSnapshots
 
@@ -70,12 +70,12 @@ class UniverseMembers:
             df = Load.df(path)
         else:
             if self.name == 'all':
-                secid = DATAVENDOR.INFO.get_desc(date).index.unique()
+                secid = data.DATAVENDOR.INFO.get_desc(date).index.unique()
                 df = pd.DataFrame({'date' : date , 'secid' : secid})
             elif self.name.startswith('top'):
-                secid = DATAVENDOR.INFO.get_desc(date).index
+                secid = data.DATAVENDOR.INFO.get_desc(date).index
                 top_num = int(self.name.split('.')[0].removeprefix('top'))
-                df = DATAVENDOR.TRADE.get_val(DATAVENDOR.TRADE.closest_date('val' , date)).sort_values('circ_mv' , ascending=False)
+                df = data.DATAVENDOR.TRADE.get_val(data.DATAVENDOR.TRADE.closest_date('val' , date)).sort_values('circ_mv' , ascending=False)
                 df = df.query('secid in @secid').iloc[:top_num].loc[:,['secid']].\
                     reset_index().assign(date = date).loc[:,['date' , 'secid']]
             elif self._benchmark_members is not None:
@@ -128,7 +128,7 @@ class UniverseExclusions:
     """
     _possible_exclusions: tuple[str, ...] = ('bse' , 'st' , 'lowprice' , 'loser' , 'warnst')
     _cache_exclusions: dict[str , dict[int , np.ndarray]] = {}
-    _block_cache: dict[str , DataBlock] = {}
+    _block_cache: dict[str , data.DataBlock] = {}
     @classmethod
     def clear_date(cls, date: int) -> None:
         """Discard derived exclusion flags for a corrected session."""
@@ -210,7 +210,7 @@ class UniverseExclusions:
         """
         Beijing Stock Exchange
         """
-        desc = DATAVENDOR.INFO.get_desc(date)
+        desc = data.DATAVENDOR.INFO.get_desc(date)
         if desc.empty:
             return np.array([])
         return desc.reset_index().query('exchange_name == "BSE"')['secid'].to_numpy()
@@ -219,7 +219,7 @@ class UniverseExclusions:
         """
         Suspended or ST stocks
         """
-        st = DATAVENDOR.INFO.get_data_exclusions(date)
+        st = data.DATAVENDOR.INFO.get_data_exclusions(date)
         if st.empty:
             return np.array([])
         return st['secid'].to_numpy()
@@ -228,7 +228,7 @@ class UniverseExclusions:
         """
         Low price stocks (less than 2.0)
         """
-        val = DATAVENDOR.TRADE.get_val(date)
+        val = data.DATAVENDOR.TRADE.get_val(date)
         if val.empty:
             return np.array([])
         return val.query('close < 2.0')['secid'].to_numpy()

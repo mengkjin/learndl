@@ -12,7 +12,8 @@ import torch
 from src.proj import PATH
 from src.shared.numeric.linear import weighted_components
 from src.res.core.alpha import Amodel
-from src.res.model.prediction.final_source import FinalSource, FinalInputLoader, prepare_final_values
+from src.res.model.data.final_input import FinalInputLoader, prepare_final_values
+from src.res.model.lifecycle.final_source import FinalSource
 
 
 class SharedLinearTest(unittest.TestCase):

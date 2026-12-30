@@ -88,6 +88,8 @@ entrypoints in an idle maintenance window; historical installation snapshots
 remain readable for rollback together with their matching source revision. Shared mail, logging and script locks
 remain in `src/proj`; the database remains under `src/ops/tasks/database.py`.
 Use `src.ops.scheduling.worklist_execution` for worklists and `src.ops.scheduling.training_resume` for maintenance continuations. Keep remote request handling and durable worklist receipts in `src.ops`.
+Research tasks use `src.res.services` for CUDA checks and RL pause boundaries. Keep task decisions in `src.ops.research_services` and use `src.shared.training_pause.RLPause` for checkpoint handoff.
+
 Training worklists, model schedules and RL configurations are not automation
 configuration files and retain their existing locations.
 

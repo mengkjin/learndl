@@ -16,6 +16,8 @@ from src.shared.numeric.metric import mse
 
 from .base import BaseNNModel
 
+from src.res.algo.registry import NN_DATA_TYPES
+
 __all__ = ['StockJEPAFull']
 
 _PATCH = 7
@@ -72,7 +74,7 @@ class StockJEPAFull(TrainingPhaseMixin, BaseNNModel):
     Only the representation objective consumes the subsequent 21 observations.
     """
 
-    _default_data_type = 'day'
+    _default_data_type = NN_DATA_TYPES['stock_jepa_full']
     revision_mean: Tensor
     revision_var: Tensor
     updates: Tensor

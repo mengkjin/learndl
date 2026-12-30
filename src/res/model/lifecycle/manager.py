@@ -11,7 +11,8 @@ from src.shared.model_provenance import metadata_path
 from src.res.model.config.status_logger import rename_status_callback
 from src.res.model.config.training_options import training_options
 
-from .state import LifecycleState, _read, _write, _target_digest
+from src.res.model.core.build_state import read_state
+from .state import LifecycleState, _write, _target_digest
 
 __all__ = ['ModelLifecycle']
 
@@ -38,7 +39,7 @@ class ModelLifecycle(LifecycleState):
     @classmethod
     def dependencies(cls, config, *, production: bool, hidden=None) -> dict[str, str]:
         from .model_source import model_source_path
-        from src.res.model.prediction.final_source import FinalSource
+        from src.res.model.lifecycle.final_source import FinalSource
         from .hidden_source import resolve_hidden_sources
 
         if hidden is None:
@@ -155,13 +156,13 @@ class ModelLifecycle(LifecycleState):
         from src.res.model.config.config import ModelConfig
         from src.res.model.core.model_path import ModelPath
 
-        target = _read(self.target_file)
+        target = read_state(self.target_file)
         model = target['model']
         path = ModelPath(self.base)
         start = int(registration.get('start', model['model.beg_date']))
         previous = int(CALENDAR.td(CALENDAR.today(offset=-1)))
         if end_override is None:
-            saved_end = _read(path.conf_file('model')).get('model.end_date', model['model.end_date'])
+            saved_end = read_state(path.conf_file('model')).get('model.end_date', model['model.end_date'])
             end = min(int(saved_end), int(model['model.end_date']), int(registration.get('end', model['model.end_date'])),
                       int(CALENDAR.update_to()), previous)
         else:
@@ -193,7 +194,7 @@ class ModelLifecycle(LifecycleState):
 
     def _accepted_artifacts(self, config, grid: list[int]) -> bool:
         manifest = ModelManifest.read(self.manifest_file)
-        evaluation = _read(metadata_path(self.base, 'evaluation_manifest.json'))
+        evaluation = read_state(metadata_path(self.base, 'evaluation_manifest.json'))
         required = {f'{n}:{d}:{s}' for d in grid for n in config.model_num_list for s in config.submodels}
         return (required.issubset(manifest.nodes) and evaluation.get('status') == 'passed'
                 and evaluation.get('artifacts') == manifest.artifact_digest()
@@ -307,7 +308,7 @@ class ModelLifecycle(LifecycleState):
     def inspect(self) -> dict[str, Any]:
         """Return portable state, full target and available node provenance."""
         manifest = ModelManifest.read(self.manifest_file)
-        return {'state': self.state, 'production': _read(self.target_file),
+        return {'state': self.state, 'production': read_state(self.target_file),
                 'artifacts': {key: manifest.expanded_node(key) for key in manifest.nodes}}
 
     def configure_budget(self, *, enabled: bool = True, max_epoch: int = 20,
@@ -348,7 +349,7 @@ class ModelLifecycle(LifecycleState):
         from src.shared.model_update_activity import AutomaticUpdateWaiting
 
         with self.lock(), factories.services().final_model_delivery():
-            target = _read(self.target_file)
+            target = read_state(self.target_file)
             if _target_digest(target) != request['target_version']:
                 raise ValueError('Lifecycle target changed; repair request is stale')
             self.check_registration(request)
@@ -384,8 +385,8 @@ class ModelLifecycle(LifecycleState):
                         # The production snapshot is fully resolved. Keep the
                         # original schedule for provenance before removing its overrides.
                         schedule = model.conf_file('schedule')
-                        if schedule.is_file() and _read(schedule):
-                            _write(model.base / 'metadata' / 'schedules' / f'schedule_before_{request["target_version"]}.yaml', _read(schedule))
+                        if schedule.is_file() and read_state(schedule):
+                            _write(model.base / 'metadata' / 'schedules' / f'schedule_before_{request["target_version"]}.yaml', read_state(schedule))
                         _write(schedule, {})
                         _write(model.conf_file('model'), target['model'])
                         _write(model.conf_file(f'algo.{model.model_module}'), target['algo'])
@@ -395,7 +396,7 @@ class ModelLifecycle(LifecycleState):
                 self.save(legacy=False, force_retrain=False, target_changed=False)
                 trainer = self.fit_and_validate(
                     request, run, title=f'Updating {model.full_name}', log_operation='update_models')
-                if _target_digest(_read(self.target_file)) != request['target_version']:
+                if _target_digest(read_state(self.target_file)) != request['target_version']:
                     raise ValueError('Target changed during repair')
                 if self.dependencies(trainer.config, production=True) != request.get('dependencies', {}):
                     raise ValueError('Upstream dependencies changed during repair')

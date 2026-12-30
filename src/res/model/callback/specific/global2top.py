@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import numpy as np
 import torch
-from src.res.model.training.phase_transition import validate_recalled_model, capture_cycle, PhaseCyclicLR
+from src.res.model.execution.phase_transition import validate_recalled_model, capture_cycle, PhaseCyclicLR
 
 from typing import Literal , TypeAlias
 from collections.abc import Callable

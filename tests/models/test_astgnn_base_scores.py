@@ -15,7 +15,7 @@ from src.res.model.callback.test.basic import basic_group_stats
 from src.res.model.callback.test.detail import DetailedAlphaAnalysis
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.batch import BatchInput, BatchOutput, BatchData
-from src.res.model.prediction.prediction_scores import evaluation_score_names
+from src.res.model.config.score_names import evaluation_score_names
 from src.res.model.training.pred_recorder import PredRecorder
 
 

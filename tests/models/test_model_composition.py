@@ -76,10 +76,11 @@ for module in ('src.res.model.training', 'src.res.model.workflow', 'src.res.mode
 
     def test_lifecycle_and_setup_share_the_same_reentrant_lock(self):
         from src.res.model.lifecycle.manager import ModelLifecycle
+        from src.res.model.core.build_state import BuildState
         from src.res.model.lifecycle.state import LifecycleState
 
         with TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
-            with (ModelLifecycle(base).lock(), patch('src.res.model.lifecycle.state.portalocker.Lock') as second,
-                  LifecycleState(base).lock(existing_only=True)):
+            with (ModelLifecycle(base).lock(), patch('src.res.model.core.build_state.portalocker.Lock') as second,
+                  BuildState(base).lock(existing_only=True), LifecycleState(base).lock(existing_only=True)):
                 second.assert_not_called()

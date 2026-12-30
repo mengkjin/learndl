@@ -34,6 +34,14 @@ from src.res.algo.api import AlgoModule
 assert 'nn/gru' in AlgoModule.available_modules_str().splitlines()
 assert 'boost/lgbm' in AlgoModule.available_modules_str().splitlines()
 assert AlgoModule.is_valid('stock_jepa')
+assert AlgoModule.nn_category('factor_vae') == 'vae'
+assert AlgoModule.nn_category('tra') == 'tra'
+assert AlgoModule.nn_datatype('stock_jepa') == 'day'
+assert AlgoModule.nn_datatype('risk_att_gru') == 'day+style+indus'
+assert AlgoModule.nn_datatype('astgnn_base') == 'day+indus+style'
+assert AlgoModule.nn_datatype('moe_gru') == 'day+market'
+assert AlgoModule.nn_datatype('gru') is None
+assert AlgoModule.nn_category('gru') is None
 assert 'gru' in AlgoModule.available_modules('nn')
 assert AlgoModule.module_type('lgbm') == 'boost'
 assert 'src.res.algo.nn.model.RNN' not in sys.modules
@@ -59,6 +67,9 @@ assert AlgoModule.available_modules('nn')['gru'].__name__ == 'gru'
                 constructor = available[name]
                 self.assertIs(constructor, getattr(importlib.import_module(module), attribute))
                 self.assertFalse(isabstract(constructor))
+                if name in NN_MODULES:
+                    self.assertEqual(AlgoModule.nn_category(name), getattr(constructor, '_default_category', None))
+                    self.assertEqual(AlgoModule.nn_datatype(name), getattr(constructor, '_default_data_type', None))
 
     def test_public_api_examples_resolve_to_original_facades(self):
         from src.api.pkgs import DataAPI, FactorAPI, ModelAPI, TradingAPI

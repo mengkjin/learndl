@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 from graphlib import TopologicalSorter
+from importlib.util import resolve_name
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import pickle
@@ -151,8 +152,11 @@ for package in ('src.res.model.callback.test.detail', 'src.res.factor', 'src.res
             ('universe', ('src.res.portfolio',)),
             ('experimental/gp', ('src.res.experimental.rl',)),
             ('experimental/rl', ('src.res.experimental.gp',)),
-            ('model/config', ('src.res.model.experiment', 'src.res.model.training', 'src.res.model.lifecycle')),
-            ('model/data', ('src.res.model.experiment', 'src.res.model.training')),
+            ('model/config', ('src.res.model.experiment', 'src.res.model.training', 'src.res.model.lifecycle',
+                              'src.res.model.evaluation', 'src.res.model.prediction', 'src.res.model.data',
+                              'src.res.model.execution', 'src.res.model.callback')),
+            ('model/lifecycle', ('src.res.model.data', 'src.res.model.training', 'src.res.model.prediction')),
+            ('model/data', ('src.res.model.experiment', 'src.res.model.training', 'src.res.model.lifecycle.manager')),
             ('model', ('src.res.model.runtime', 'src.res.model.model_module')),
         ):
             for path in (ROOT / 'src/res' / folder).rglob('*.py'):
@@ -161,10 +165,10 @@ for package in ('src.res.model.callback.test.detail', 'src.res.factor', 'src.res
                         self.assertFalse(any(name == x or name.startswith(x + '.') for x in forbidden),
                                          f'{path.relative_to(ROOT)} imports {name}')
 
-    def test_model_operations_are_bound_only_at_composition(self):
-        model = ROOT / 'src/res/model'
-        for path in model.rglob('*.py'):
-            if path == model / 'composition.py':
+    def test_research_operations_are_bound_only_at_composition(self):
+        research = ROOT / 'src/res'
+        for path in research.rglob('*.py'):
+            if path in (research / 'model/composition.py', research / 'services/composition.py'):
                 continue
             for node in runtime_imports(ast.parse(path.read_bytes())):
                 for name in imported_modules(path, node):
@@ -197,23 +201,65 @@ assert 'stable_baselines3' not in sys.modules
             '.'.join(p.relative_to(ROOT).with_suffix('').parts).removesuffix('.__init__'): p
             for p in (ROOT / 'src/res').rglob('*.py')
         }
-        graph: TopologicalSorter[str] = TopologicalSorter()
-        domains: TopologicalSorter[str] = TopologicalSorter()
+        # A lazy export is a dependency of the consumer requesting it. Importing the
+        # package itself does not eagerly load every implementation in its registry.
+        exports: dict[tuple[str, str], tuple[str, str]] = {}
+        for package, path in files.items():
+            source_bytes = path.read_bytes()
+            if b'lazy_exports' not in source_bytes:
+                continue
+            for call in ast.walk(ast.parse(source_bytes)):
+                if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name) or call.func.id != 'lazy_exports':
+                    continue
+                for source, entries in ast.literal_eval(call.args[1]).items():
+                    for entry in entries:
+                        public, original = (entry, entry) if isinstance(entry, str) else entry
+                        exports[package, public] = resolve_name(source, package), original
+                for keyword in call.keywords:
+                    if keyword.arg == 'modules':
+                        for public, source in ast.literal_eval(keyword.value).items():
+                            exports[package, public] = resolve_name(source, package), ''
+
+        def resolve(package: str, name: str):
+            seen: set[tuple[str, str]] = set()
+            while (package, name) in exports:
+                self.assertNotIn((package, name), seen, f'Circular lazy export: {package}.{name}')
+                seen.add((package, name))
+                package, name = exports[package, name]
+                yield package
+
+        for package, public in exports:
+            for target in resolve(package, public):
+                if target.startswith('src.res.'):
+                    self.assertIn(target, files, f'{package}.{public} exports missing {target}')
+
+        graphs: dict[int, TopologicalSorter[str]] = {level: TopologicalSorter() for level in (3, 4, 0)}
         for module, path in files.items():
-            graph.add(module)
+            targets: set[str] = set()
             for node in runtime_imports(ast.parse(path.read_bytes())):
-                for base in imported_modules(path, node):
-                    targets = {base}
-                    if isinstance(node, ast.ImportFrom) and node.module:
-                        targets = {
-                            child if (child := f'{base}.{name.name}') in files else base
-                            for name in node.names
-                        }
-                    for target in targets.intersection(files):
-                        graph.add(module, target)
-                        source_domain = module.split('.')[2:3]
-                        target_domain = target.split('.')[2:3]
-                        if source_domain and target_domain and source_domain != target_domain:
-                            domains.add(source_domain[0], target_domain[0])
-        graph.prepare()
-        domains.prepare()
+                if isinstance(node, ast.ImportFrom):
+                    if node.module:
+                        package = imported_modules(path, node)[0]
+                    else:
+                        parent = '.'.join(path.relative_to(ROOT).parent.parts)
+                        package = resolve_name('.' * node.level, parent)
+                    for alias in node.names:
+                        child = f'{package}.{alias.name}'
+                        targets.add(child if child in files else package)
+                        if alias.name == '*':
+                            for owner, public in exports:
+                                if owner == package:
+                                    targets.update(resolve(package, public))
+                        else:
+                            targets.update(resolve(package, alias.name))
+                else:
+                    targets.update(imported_modules(path, node))
+            for target in targets.intersection(files):
+                for level, graph in graphs.items():
+                    source = '.'.join(module.split('.')[:level or None])
+                    dest = '.'.join(target.split('.')[:level or None])
+                    if source != dest:
+                        graph.add(source, dest)
+        for level, graph in graphs.items():
+            with self.subTest(level=level or 'file'):
+                graph.prepare()

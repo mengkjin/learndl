@@ -6,14 +6,14 @@ import math
 import torch
 from torch import Tensor
 
-__all__ = ['DAILY_FEATURES', 'WARMUP', 'daily_features']
+from ..master_input import WARMUP, WINDOWS
 
-_WINDOWS = (5, 20)
-WARMUP = max(_WINDOWS)
+__all__ = ['DAILY_FEATURES', 'daily_features']
+
 DAILY_FEATURES = (
     'return', 'gap', 'range', 'close_position', 'close_vs_vwap',
     'log_turnover', 'turnover_change', 'inactive',
-    *(f'{name}_{days}' for days in _WINDOWS for name in (
+    *(f'{name}_{days}' for days in WINDOWS for name in (
         'momentum', 'volatility', 'efficiency', 'range_position',
         'direction_balance', 'turnover_shock', 'return_turnover_corr', 'inactive_fraction',
     )),
@@ -61,7 +61,7 @@ def daily_features(day: Tensor) -> Tensor:
         torch.where(active & (vwap > 0), (log_c - log_v) / 0.01, 0.)[:, -t:],
         turnover[:, -t:], turnover.diff(dim=1)[:, -t:], inactive[:, -t:],
     ]
-    for days in _WINDOWS:
+    for days in WINDOWS:
         # Unfold returns views, so only the requested trailing windows are reduced.
         r = ret.unfold(1, days, 1)[:, -t:]
         u = turnover.unfold(1, days, 1)[:, -t:]

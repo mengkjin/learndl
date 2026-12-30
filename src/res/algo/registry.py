@@ -8,6 +8,8 @@ from inspect import isabstract
 
 __all__ = [
     'NN_MODULES',
+    'NN_CATEGORIES',
+    'NN_DATA_TYPES',
     'FACTOR_SEQUENCE_MODULES',
     'BOOST_MODULES',
     'AVAILABLE_NNS',
@@ -64,6 +66,23 @@ FACTOR_SEQUENCE_MODULES = {
 }
 
 NN_MODULES.update({name: f'factor_sequence.{constructor}' for name, constructor in FACTOR_SEQUENCE_MODULES.items()})
+
+# Training plans need these defaults before any backend is loaded. The model
+# classes expose the same values for code inspecting an instantiated network.
+NN_CATEGORIES = {
+    'tra': 'tra',
+    'factor_vae': 'vae',
+}
+NN_DATA_TYPES = {
+    'risk_att_gru': 'day+style+indus',
+    'moe_gru': 'day+market',
+    'tft': 'day+style+indus',
+    'astgnn_base': 'day+indus+style',
+    'stock_jepa': 'day',
+    'stock_jepa_rank': 'day',
+    'stock_jepa_v3': 'day',
+    'stock_jepa_full': 'day',
+}
 
 BOOST_MODULES = {
     'ada': 'ada.AdaBoost',

@@ -6,7 +6,6 @@ import numpy as np
 from dataclasses import dataclass
 
 from src.proj import Base
-from src.data import DATAVENDOR
 
 __all__ = ['TradeSuggestion']
 
@@ -24,6 +23,8 @@ class TradeSuggestion:
     @classmethod
     def generate(cls , secid : Base.intNums , d : int , direction : Base.lit.TradeDirection):
         secid = np.atleast_1d(secid)
+        from src.data import DATAVENDOR
+
         secname = DATAVENDOR.INFO.secname(secid).tolist()
         st_secid = DATAVENDOR.INFO.get_st(d)['secid'].to_numpy()
         

@@ -12,6 +12,8 @@ Follow the [project logging convention](../learndl-base-modules/SKILL.md#project
 use `Logger.stdout` or an existing Logger for script status and diagnostics, never
 direct `print`. Preserve machine-readable CLI results and lightweight bootstrap imports.
 
+Research producers use `src.res.services` for publication. Keep RL bundle validation in `src.res.experimental.rl.bundle` and transport and receipts in `src.ops.artifact_exchange.rl`.
+
 Read [operator and API examples](../../../runs/artifact_exchange/README.md) before adding a producer.
 Implementation: `src/ops/artifact_exchange/`; panel discovery: `src/api/learndl_monitor/experiments.py`.
 

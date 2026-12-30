@@ -7,7 +7,7 @@ from __future__ import annotations
 from src.proj import Base
 from src.res.portfolio import Benchmark
 from src.res.factor.core.classes.stock_factor import StockFactor
-from src.res.factor.core.classes.alpha_source import AlphaComponent
+from src.res.factor.alpha_source import AlphaComponent
 from src.res.portfolio.construction import PortfolioGroupBuilder
 from src.res.portfolio.analytics import top
 from .test_basics import BaseFactorAnalyticTest
