@@ -482,7 +482,7 @@ class T50ArraysTest(TestCase):
         with (
             patch("src.res.factor.api.FactorTestAPI.run_test") as run,
             TemporaryDirectory() as tmp,
-            patch("src.res.portfolio.construction.annual_inputs._root", return_value=Path(tmp)),
+            patch("src.res.portfolio.construction.annual_store.cache_root", return_value=Path(tmp)),
             patch("src.res.portfolio.universe.Universe.get",
                   return_value=market.group().benchmarks[0]) as get_universe,
         ):

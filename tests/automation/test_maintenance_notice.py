@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from src.ops.scheduling import maintenance_notice as notice
-from src.ops.scheduling.auxiliary import control_notice
+from src.ops.scheduling.watchdog_delivery import control_notice
 import json
 
 

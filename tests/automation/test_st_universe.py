@@ -18,7 +18,7 @@ from src.proj.db.io.dataframe import dfIOHandler
 from src.res.universe import PreparedUniverse, StaleUniverse
 from src.res.portfolio import Portfolio
 from src.res.universe.universe import UniverseMembers, UniverseExclusions
-from src.res.portfolio.construction import annual_inputs as annual
+from src.res.portfolio.construction import annual_store as annual
 
 __all__ = []
 
@@ -50,7 +50,7 @@ class STUniverseTest(unittest.TestCase):
         return path
 
     def save_annual(self) -> Path:
-        root = annual._root()
+        root = annual.cache_root()
         folder = root / 'generation-initial'
         folder.mkdir(parents=True)
         years = {}
@@ -93,7 +93,7 @@ class STUniverseTest(unittest.TestCase):
         self.assertEqual(receipt['exited'], [2])
         self.assertNotIn('warnst', receipt['exclusions'])
         self.assertTrue(repair.caches(self.book))
-        current, _ = annual._current(annual._root())
+        current, _ = annual.current(annual.cache_root())
         self.assertNotEqual(prior, current)
         for day in self.days:
             daily = pd.read_feather(DB.path('universe', 'top-1000', day))
@@ -109,7 +109,7 @@ class STUniverseTest(unittest.TestCase):
         for unchanged in (outside, frozen):
             self.assertEqual(pd.read_feather(unchanged).st.tolist(), self.original.st.tolist())
         self.assertTrue(repair.caches(self.book))
-        self.assertEqual(annual._current(annual._root())[0], current)
+        self.assertEqual(annual.current(annual.cache_root())[0], current)
 
     def test_wrong_membership_keys_do_not_publish(self):
         prior = self.save_annual()
@@ -119,7 +119,7 @@ class STUniverseTest(unittest.TestCase):
         dfIOHandler.save_df(pd.read_feather(path).assign(secid=[1, 2, 4]), path)
         with self.assertRaises(AssertionError):
             repair.caches(self.book)
-        self.assertEqual(annual._current(annual._root())[0], prior)
+        self.assertEqual(annual.current(annual.cache_root())[0], prior)
         self.assertFalse(self.book.read('complete', 'caches'))
 
     def test_concurrent_daily_revision_blocks_annual_publication(self):
@@ -137,7 +137,7 @@ class STUniverseTest(unittest.TestCase):
                 repair.caches(self.book)
         with self.assertRaisesRegex(ValueError, 'Daily Universe changed after verification'):
             repair.caches(self.book)
-        self.assertEqual(annual._current(annual._root())[0], prior)
+        self.assertEqual(annual.current(annual.cache_root())[0], prior)
         self.assertFalse(self.book.read('complete', 'caches'))
 
     def test_active_monthly_source_revision_is_not_silently_accepted(self):

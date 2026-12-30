@@ -2,26 +2,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import Future
 from pathlib import Path
 
 __all__ = ['TrainingServices', 'ManagedResearchServices']
 
 
 class TrainingServices:
-    """Production publication and GPU requirements shared with managed model training."""
+    """GPU requirements shared with managed model training."""
 
     def require_training_cuda(self) -> None:
-        from .scheduling.cuda_health import require_training_cuda
+        from .scheduling.cuda_admission import require_training_cuda
         require_training_cuda()
-
-    def batch_outputs(self):
-        from .artifact_exchange.production import batch_outputs
-        return batch_outputs()
-
-    def saved(self, path: Path, result: bool | Future[bool] = True) -> None:
-        from .artifact_exchange.production import saved
-        saved(path, result)
 
 
 class ManagedResearchServices(TrainingServices):

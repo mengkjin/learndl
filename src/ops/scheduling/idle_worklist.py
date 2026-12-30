@@ -617,7 +617,7 @@ def _run_child(run_id: str) -> int:
     from . import model_lifecycle
     if request.get('task_kind') in (model_lifecycle.TASK, 'rl_experiment'):
         from src.proj.util.script.result import TrainingCudaUnavailable
-        from .cuda_health import require_training_cuda
+        from .cuda_admission import require_training_cuda
         try:
             require_training_cuda()
         except TrainingCudaUnavailable as exc:

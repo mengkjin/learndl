@@ -110,7 +110,7 @@ class DailyFactorWindowTest(unittest.TestCase):
             return True
 
         with (
-            patch('src.ops.scheduling.cuda_health._probe', return_value=(True, '')),
+            patch('src.ops.scheduling.cuda_probe.probe', return_value=(True, '')),
             patch.object(training_context, 'MACHINE', SimpleNamespace(cuda_server=True)),
             patch.object(training_context, 'Proj'),
             patch('src.ops.scheduling.model_dependency_snapshot.load_graph', return_value=UpdateGraph()),

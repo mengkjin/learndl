@@ -74,9 +74,9 @@ class TaskWatchdogTest(unittest.TestCase):
         job = next(j for j in jobs if j.name == 'cuda_health')
         sender = MagicMock(side_effect=[False, True, True, True])
         with patch('src.ops.scheduling.autofix.recorded_task_blocker', return_value=None), \
-             patch('src.ops.scheduling.auxiliary.runtime_dir', return_value=Path(self.temp_dir.name)), \
+             patch('src.ops.scheduling.config.runtime_dir', return_value=Path(self.temp_dir.name)), \
              patch.object(cuda_health.MACHINE, 'cuda_server', True), \
-             patch.object(cuda_health, '_probe', side_effect=[(True, ''), (False, 'driver lost'), (False, 'driver lost'), (True, ''), (True, ''), (False, 'driver lost')]):
+             patch('src.ops.scheduling.cuda_probe.probe', side_effect=[(True, ''), (False, 'driver lost'), (False, 'driver lost'), (True, ''), (True, ''), (False, 'driver lost')]):
             for _ in range(6):
                 job.runner(MagicMock())
             self.assertFalse(cuda_health.deliver(sender))
@@ -93,9 +93,9 @@ class TaskWatchdogTest(unittest.TestCase):
 
     def test_unknown_probe_preserves_gpu_incident_and_uses_task_center_idle(self):
         from src.ops.scheduling import cuda_health
-        with (patch('src.ops.scheduling.auxiliary.runtime_dir', return_value=Path(self.temp_dir.name)),
+        with (patch('src.ops.scheduling.config.runtime_dir', return_value=Path(self.temp_dir.name)),
               patch.object(cuda_health.MACHINE, 'cuda_server', True),
-              patch.object(cuda_health, '_probe', side_effect=[
+              patch('src.ops.scheduling.cuda_probe.probe', side_effect=[
                   (False, 'driver'), (None, 'timeout'), (None, 'import'), (False, 'driver'), (True, '')]),
               patch('src.ops.scheduling.autofix.recorded_task_blocker', side_effect=['active', None]),
               patch.object(cuda_health, '_on_idle_cuda_failure') as idle):
@@ -111,13 +111,13 @@ class TaskWatchdogTest(unittest.TestCase):
 
     def test_probe_exit_codes_separate_driver_and_environment_errors(self):
         import subprocess
-        from src.ops.scheduling import cuda_health
-        with patch.object(cuda_health.subprocess, 'run') as run:
+        from src.ops.scheduling import cuda_probe
+        with patch.object(cuda_probe.subprocess, 'run') as run:
             for code, available in ((0, True), (42, False), (1, None), (-9, None)):
                 run.return_value = subprocess.CompletedProcess([], code, '', 'probe detail')
-                self.assertIs(cuda_health._probe()[0], available)
+                self.assertIs(cuda_probe.probe()[0], available)
             run.side_effect = subprocess.TimeoutExpired('python', 20)
-            self.assertIsNone(cuda_health._probe()[0])
+            self.assertIsNone(cuda_probe.probe()[0])
 
     def test_cuda_job_migrates_old_snapshot_and_respects_disabled_job(self):
         from src.ops import watchdog

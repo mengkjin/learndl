@@ -18,7 +18,10 @@ from unittest.mock import MagicMock, patch
 
 import portalocker
 
-from src.ops.scheduling import priority, maintenance_gate, runner, auxiliary, git_update
+from src.ops.scheduling import (
+    auxiliary, auxiliary_jobs, config, git_update, maintenance_gate, priority, runner,
+    watchdog_delivery, watchdog_notices,
+)
 from src.ops.scheduling.autofix_store import Store, initialize
 
 
@@ -194,7 +197,7 @@ class PriorityTests(unittest.TestCase):
         self.enterContext(patch('src.ops.scheduling.config.installed_config', return_value=self.config))
         self.enterContext(patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.directory))
         self.enterContext(patch.object(priority, 'git_due', return_value=True))
-        publish = self.enterContext(patch.object(auxiliary, 'publish'))
+        publish = self.enterContext(patch.object(watchdog_notices, 'publish'))
         remote_publish = self.enterContext(patch('src.ops.tasks.remote.publish_once'))
         sender = self.enterContext(patch('src.proj.util.web.emailer.Email.send'))
         calls = []
@@ -235,7 +238,7 @@ class PriorityTests(unittest.TestCase):
 
 class HelperQueueTests(unittest.TestCase):
     def test_failed_delivery_survives_snapshot_cleanup_without_duplicate_receipt(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(auxiliary, 'runtime_dir', return_value=Path(temp)):
+        with tempfile.TemporaryDirectory() as temp, patch.object(config, 'runtime_dir', return_value=Path(temp)):
             for target in ('src.ops.scheduling.runtime.deliver_timeout_events',
                            'src.ops.scheduling.install_request.deliver',
                            'src.ops.scheduling.git_update.deliver_update_emails',
@@ -247,47 +250,47 @@ class HelperQueueTests(unittest.TestCase):
             context = MagicMock()
             context.task_db.get_task.return_value = None
             sender = MagicMock(return_value=False)
-            auxiliary.publish({'alerts': {'pending_tasks': ['dead'], 'unit_alerted': {}}}, [], False)
+            watchdog_notices.publish({'alerts': {'pending_tasks': ['dead'], 'unit_alerted': {}}}, [], False)
             with self.assertRaisesRegex(RuntimeError, 'delivery pending'):
-                auxiliary.deliver(context, sender)
-            with auxiliary.queue() as db:
+                watchdog_delivery.deliver(context, sender)
+            with watchdog_notices.queue() as db:
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM snapshots').fetchone()[0], 0)
             sender.return_value = True
-            auxiliary.deliver(context, sender)
-            auxiliary.deliver(context, sender)
+            watchdog_delivery.deliver(context, sender)
+            watchdog_delivery.deliver(context, sender)
             self.assertEqual(sender.call_count, 2)
             self.assertFalse(sender.call_args.kwargs['queue_on_failure'])
 
     def test_script_outbox_error_does_not_skip_scheduler_notifications(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(auxiliary, 'runtime_dir', return_value=Path(temp)), \
+        with tempfile.TemporaryDirectory() as temp, patch.object(auxiliary_jobs, 'runtime_dir', return_value=Path(temp)), \
              patch.object(priority, 'enabled', return_value=True), \
-             patch.object(auxiliary, 'require_installed_config', return_value={'watchdog': {'jobs': {
+             patch.object(auxiliary_jobs, 'require_installed_config', return_value={'watchdog': {'jobs': {
                  'email_outbox': {'enabled': True, 'interval_seconds': 60}}}}), \
              patch('src.ops.tasks.task.TaskDatabase'), patch('src.ops.tasks.output.OutputStore'), \
              patch('src.proj.util.web.emailer.Email.retry_pending', side_effect=OSError('script outbox unavailable')), \
-             patch.object(auxiliary, 'deliver') as deliver:
-            self.assertEqual(auxiliary.worker('email_outbox'), 1)
+             patch.object(watchdog_delivery, 'deliver') as deliver:
+            self.assertEqual(auxiliary_jobs.worker('email_outbox'), 1)
             deliver.assert_called_once()
             state = json.loads((Path(temp) / 'auxiliary/email_outbox.json').read_text())
             self.assertIn('script outbox unavailable', state['error'])
 
     def test_snapshot_cursor_never_reuses_deleted_ids(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(auxiliary, 'runtime_dir', return_value=Path(temp)):
+        with tempfile.TemporaryDirectory() as temp, patch.object(config, 'runtime_dir', return_value=Path(temp)):
             value = {'alerts': {'pending_tasks': ['one']}}
-            auxiliary.publish(value, [], False)
-            with auxiliary.queue() as db:
+            watchdog_notices.publish(value, [], False)
+            with watchdog_notices.queue() as db:
                 first = db.execute('SELECT id FROM snapshots').fetchone()[0]
                 db.execute('DELETE FROM snapshots')
-            auxiliary.publish(value, [], False)
-            with auxiliary.queue() as db:
+            watchdog_notices.publish(value, [], False)
+            with watchdog_notices.queue() as db:
                 second = db.execute('SELECT id FROM snapshots').fetchone()[0]
             self.assertGreater(second, first)
 
     def test_control_errors_are_deduplicated_without_sending_mail(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(auxiliary, 'runtime_dir', return_value=Path(temp)):
-            auxiliary.control_error(RuntimeError('missing ledger'))
-            auxiliary.control_error(RuntimeError('missing ledger'))
-            with auxiliary.queue() as db:
+        with tempfile.TemporaryDirectory() as temp, patch.object(config, 'runtime_dir', return_value=Path(temp)):
+            watchdog_notices.control_error(RuntimeError('missing ledger'))
+            watchdog_notices.control_error(RuntimeError('missing ledger'))
+            with watchdog_notices.queue() as db:
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM errors').fetchone()[0], 1)
 
 

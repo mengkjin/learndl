@@ -92,14 +92,14 @@ class PredictionIOTest(TestCase):
         self.notify.assert_not_called()
 
     def test_nested_batches_flush_completed_writes_once_even_after_failure(self):
-        from src.res.model.bindings import factories
+        from src.res.services import batch_outputs, output_saved
 
         self.notify.side_effect = self.record_save
         pending = []
 
-        @factories.batch_outputs
+        @batch_outputs()
         def write():
-            factories.services().saved(self.new)
+            output_saved(self.new)
             raise RuntimeError('later step failed')
 
         @production.batched

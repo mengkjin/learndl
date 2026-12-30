@@ -98,7 +98,13 @@
 
 ### 研究服务
 
-GP、RL、Optuna、组合和交易从 [src.res.services](../src/res/services/composition.py) 取用 `services()`。只有该包的装配模块和下文的模型装配模块可以直接绑定运维实现。[研究适配器](../src/ops/research_services.py)与模型适配器共享 CUDA 准入和生产发布逻辑。只缓存无状态的适配器，每次操作都重新读取当前任务、让行请求或交付上下文。独立调用仍执行算力检查。
+[研究服务入口](../src/res/services/__init__.py)按调用方请求的名称加载接口。研究层只在 `services/composition/` 和 `model/composition.py` 绑定运维实现。
+
+- GP、RL 和 Optuna 通过 [services()](../src/res/services/composition/research.py) 获取训练准入、让行和实验交付服务。[研究适配器](../src/ops/research_services.py)只缓存无状态对象，每次操作重新获取任务和让行请求。独立训练同样执行 [CUDA 准入](../src/ops/scheduling/cuda_admission.py)。
+- 组合、交易和预测通过 [output_saved() 与 batch_outputs()](../src/res/services/composition/outputs.py) 传递路径和原始保存结果。[生产发布](../src/ops/artifact_exchange/production.py)检查文件范围、等待异步写入并处理回执。只有[主动同步](../src/ops/artifact_exchange/production_sync.py)需要查询已批准模型。保存账户不加载训练调度。
+- [年度组合输入](../src/res/portfolio/construction/annual_inputs.md)分为存储、发布和读取。ST 修复和回滚复用公开的存储接口，组合对象由读取方按需构造。
+
+[导入测试](../tests/infra/test_research_split.py)解析显式导入、函数内延迟导入、相对导入及实际请求的按需导出。每条研究层到运维层的边都检查有无返回原模块的路径。研究层内部另检查文件、一级和二级包。动态加载与进程入口还要用[独立解释器](../tests/infra/test_research_cold_start.py)核对。
 
 RL 在安全边界保存检查点，受管任务通过 `src.shared.training_pause.RLPause` 传递暂停原因。实验包校验文件和摘要，[交付端](../src/ops/artifact_exchange/rl.py)负责发布、回执和邮件。恢复旧实验仍使用原提交的源码与指纹。
 

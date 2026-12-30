@@ -46,7 +46,7 @@ assert 'src.ops' not in sys.modules
         with (patch.object(MACHINE, 'cuda_server', True),
               patch('src.res.model.lifecycle.hidden_source.check_retired'),
               patch('src.res.model.lifecycle.preparation._prepare_model') as prepare,
-              patch('src.ops.scheduling.cuda_health._probe', return_value=(False, 'driver unavailable'))):
+              patch('src.ops.scheduling.cuda_probe.probe', return_value=(False, 'driver unavailable'))):
             with self.assertRaisesRegex(TrainingCudaUnavailable, 'driver unavailable'):
                 start_model(config)
             config.process_parser.assert_called_once_with()
@@ -77,7 +77,7 @@ assert 'src.ops' not in sys.modules
 
         requests = [{'name': name, 'base': name} for name in ('one', 'two')]
         with (patch.object(MACHINE, 'cuda_server', True), patch.object(Proj.exit_files, 'ban'),
-              patch('src.ops.scheduling.cuda_health._probe', return_value=(True, '')),
+              patch('src.ops.scheduling.cuda_probe.probe', return_value=(True, '')),
               patch('src.ops.scheduling.model_dependency_snapshot.load_graph', return_value=UpdateGraph()),
               patch.object(ModelLifecycle, 'inspect_registered', return_value=[]) as scan,
               patch('src.res.model.workflow.model_update.scan_model_updates', return_value=[]),

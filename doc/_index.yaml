@@ -70,6 +70,8 @@
 
 - doc: doc/architecture.md
   sources:
+    - src/ops/artifact_exchange/production_sync.py
+    - src/ops/scheduling/cuda_admission.py
     - tests/infra/test_package_boundaries.py
     - src/proj/util/script/task_context.py
     - src/shared/artifact_config.py
@@ -218,6 +220,9 @@
 
 - doc: doc/workflows/financial_pit_review.md
   sources:
+    - src/ops/financial_replay_admission.py
+    - src/ops/maintenance_jobs/financial_journal.py
+    - src/ops/maintenance_jobs/financial_publication.py
     - .resources/default_data/mapping/financial/earnings_20261226.csv
     - .resources/default_data/mapping/financial/earnings_20261226_prelisting.csv
     - tests/data/test_issuer_versions.py
@@ -310,6 +315,11 @@
 
 - doc: src/res/portfolio/construction/annual_inputs.md
   sources:
+    - src/res/portfolio/construction/annual_store.py
+    - src/res/portfolio/construction/annual_publish.py
+    - src/ops/maintenance_jobs/st_universe.py
+    - src/ops/rollback/annual.py
+    - tests/factors/test_annual_portfolio_inputs.py
     - src/res/portfolio/construction/annual_inputs.py
     - src/api/pkgs/update.py
     - src/data/download/tushare/basic/financial_history.py
@@ -525,6 +535,14 @@
 
 - doc: configs/automation/README.md
   sources:
+    - src/ops/scheduling/cuda_admission.py
+    - src/ops/scheduling/cuda_probe.py
+    - src/ops/scheduling/cuda_health.py
+    - src/ops/scheduling/auxiliary.py
+    - src/ops/scheduling/auxiliary_jobs.py
+    - src/ops/scheduling/watchdog_notices.py
+    - src/ops/scheduling/watchdog_delivery.py
+    - tests/automation/test_scheduler_isolation.py
     - src/ops/scheduling/manual_pull.py
     - src/ops/tasks/patch_progress.py
     - src/ops/patch_ledger.py
@@ -571,6 +589,10 @@
 
 - doc: runs/artifact_exchange/README.md
   sources:
+    - src/res/services/composition/outputs.py
+    - src/ops/artifact_exchange/production_sync.py
+    - src/ops/artifact_exchange/delivery_log.py
+    - tests/automation/test_research_services.py
     - src/shared/artifact_config.py
     - src/proj/util/web/mail_notifications.py
     - src/ops/artifact_exchange/experiment_archives.py

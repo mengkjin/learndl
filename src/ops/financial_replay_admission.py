@@ -3,9 +3,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-__all__ = ['JOB_KEY', 'WAITING_FOR_BASELINE', 'PRIORITY_REQUEST', 'baseline_ready', 'priority_requested']
+__all__ = [
+    'REVIEWED_REPLAY', 'REPLAY_GENERATION_ENV', 'JOB_KEY', 'WAITING_FOR_BASELINE', 'PRIORITY_REQUEST',
+    'baseline_ready', 'priority_requested',
+]
 
-JOB_KEY = 'financial_history_replay/financial_history_replay_v4'
+REVIEWED_REPLAY = 'financial_history_replay_v4'
+REPLAY_GENERATION_ENV = 'LEARNDL_FINANCIAL_REPLAY_GENERATION'
+JOB_KEY = f'financial_history_replay/{REVIEWED_REPLAY}'
 WAITING_FOR_BASELINE = 'Financial replay requires an admitted production baseline and comparison policy'
 PRIORITY_REQUEST = 'prioritize-v4'
 

@@ -27,7 +27,7 @@ def main(forfeit_if_done : bool = True , **kwargs):
     from src.api.pkgs.data import DataAPI
     from src.ops.artifact_exchange.storage_insights import log_summary
     if MACHINE.updatable and DataAPI.is_updated():
-        from src.ops.artifact_exchange.production import sync_current_safe
+        from src.ops.artifact_exchange.production_sync import sync_current_safe
         sync_current_safe()
     if MACHINE.updatable:
         log_summary(PATH.production)

@@ -129,7 +129,7 @@ def _expire(store, state, now):
             state = dict(state, deadline=now + WAIT_SECONDS,
                          reason='Maintenance admission delayed for over one hour')
             if state.get('notified_at') is None:
-                from .auxiliary import control_error
+                from .watchdog_notices import control_error
                 from .maintenance_notice import PREFIX, capture
                 control_error(RuntimeError(PREFIX + json.dumps(capture(state))))
                 state['notified_at'] = now
@@ -138,7 +138,7 @@ def _expire(store, state, now):
         state = dict(state, phase='cooldown', cooldown_until=now + COOLDOWN_SECONDS,
                      reason='Maintenance admission timed out after one hour', expired_at=now)
         if now - state.get('notified_at', 0) >= 86400:
-            from .auxiliary import control_error
+            from .watchdog_notices import control_error
             from .maintenance_notice import PREFIX, capture
             control_error(RuntimeError(PREFIX + json.dumps(capture(state))))
             state['notified_at'] = now

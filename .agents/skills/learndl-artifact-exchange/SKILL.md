@@ -12,7 +12,7 @@ Follow the [project logging convention](../learndl-base-modules/SKILL.md#project
 use `Logger.stdout` or an existing Logger for script status and diagnostics, never
 direct `print`. Preserve machine-readable CLI results and lightweight bootstrap imports.
 
-Research producers use `src.res.services` for publication. Keep RL bundle validation in `src.res.experimental.rl.bundle` and transport and receipts in `src.ops.artifact_exchange.rl`.
+Use `src.res.services.output_saved(path, result)` for production saves and `batch_outputs()` for nested groups. Pass through the original boolean or Future. Reserve `src.ops.artifact_exchange.production_sync` for explicit inventory and reconciliation. Use `services()` for research bundles. Keep RL bundle validation in `src.res.experimental.rl.bundle` and transport and receipts in `src.ops.artifact_exchange.rl`.
 
 Resolve roles and limits with `src.shared.artifact_config.Config`. Reuse `src.proj.util.web.mail_notifications` for message retention and receipts, and `src.ops.artifact_exchange.mail_spool` for delivery. Task archive workers use `src.ops.tasks.remote_archive` directly.
 

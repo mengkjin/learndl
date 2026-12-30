@@ -278,8 +278,8 @@ class PortfolioAccount:
             saved = Save.dfs(
                 account_dfs , path , async_save = async_save , meta = meta ,
                 prefix = 'Account' , indent = indent , vb_level = vb_level)
-            from src.res.services import services
-            services().saved(path , saved)
+            from src.res.services import output_saved
+            output_saved(path , saved)
         return self
 
     @classmethod

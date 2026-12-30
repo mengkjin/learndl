@@ -260,7 +260,7 @@ def _run_autofix(context: _WatchdogContext) -> JobResult:
         from src.ops.scheduling.autofix import control_failure
         from src.ops.scheduling.priority import enabled
         if enabled():
-            from src.ops.scheduling.auxiliary import control_error
+            from src.ops.scheduling.watchdog_notices import control_error
             control_error(exc)
         else:
             control_failure(exc, Email.send)
@@ -634,7 +634,7 @@ def run_watchdog(
     state.update({'last_run_at': check_time, 'last_job_errors': job_errors})
     _save_state(state_path, state)
     if parallel:
-        from src.ops.scheduling.auxiliary import publish
+        from src.ops.scheduling.watchdog_notices import publish
         publish(state, unit_failures, unit_probe_ran)
         # The helper owns receipts; only newly discovered events need publishing.
         state['alerts']['pending_tasks'] = []

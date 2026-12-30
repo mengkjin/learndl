@@ -90,6 +90,8 @@ remain in `src/proj`; the database remains under `src/ops/tasks/database.py`.
 Use `src.ops.scheduling.worklist_execution` for worklists and `src.ops.scheduling.training_resume` for maintenance continuations. Keep remote request handling and durable worklist receipts in `src.ops`.
 Research tasks use `src.res.services` for CUDA checks and RL pause boundaries. Keep task decisions in `src.ops.research_services` and use `src.shared.training_pause.RLPause` for checkpoint handoff.
 
+Use `scheduling.cuda_admission` for training and `cuda_health` for Watchdog alerts. Both use `cuda_probe`. Keep auxiliary job imports in `auxiliary_jobs`, the SQLite queue in `watchdog_notices` and delivery in `watchdog_delivery`. Publish sealed PIT journal pages through `maintenance_jobs.financial_publication` without importing replay execution. Use `annual_store` for annual portfolio generation locks and validation.
+
 Training worklists, model schedules and RL configurations are not automation
 configuration files and retain their existing locations.
 

@@ -207,7 +207,7 @@ def advance_model_update(plan: ModelUpdate, *, target: int | None = None,
     from src.res.model.lifecycle.manager import ModelLifecycle
     from src.res.model.workflow.model_update import scan_model_updates
     from . import training_scheduler
-    from .cuda_health import require_training_cuda
+    from .cuda_admission import require_training_cuda
     from src.proj import MACHINE
     from src.res.model.training.trainer import ModelTrainer
 

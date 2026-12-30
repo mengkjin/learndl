@@ -8,7 +8,7 @@ import pandas as pd
 
 from pathlib import Path
 
-from src.res.services import services
+from src.res.services import output_saved
 from src.proj import PATH , Proj , CALENDAR , Const , Base , Dates
 from src.res.trading.trade_suggestion import TradeSuggestion
 from src.shared.file_ops import atomic_bytes
@@ -70,7 +70,7 @@ class TrackingPortfolioManager(Base.BoundLogger):
                     
             path = cls.attachment_path(date)
             atomic_bytes(path , pd.concat(new_ports.values()).to_csv().encode())
-            services().saved(path)
+            output_saved(path)
             Proj.email_attachments.append(path)
 
         cls.logger.stdout(f'Analyze Tracking Portfolios at {Dates(date)} start ...' , idt = 1 , vb = 1)

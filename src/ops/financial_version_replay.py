@@ -26,7 +26,9 @@ import portalocker
 
 from src.data.loader.financial_pit import FinancialPIT
 from src.data.util.st_history import STHistory
-from src.ops.financial_replay_admission import PRIORITY_REQUEST, WAITING_FOR_BASELINE, baseline_ready
+from src.ops.financial_replay_admission import (
+    JOB_KEY, PRIORITY_REQUEST, REPLAY_GENERATION_ENV, WAITING_FOR_BASELINE, baseline_ready,
+)
 from src.ops.scheduling.autofix_sandbox import preflight
 from src.ops.scheduling.data_maintenance import Checkpoint, MaintenanceYield, show_progress
 from src.proj import DB, Logger, PATH
@@ -34,12 +36,10 @@ from src.proj.db.io.mmap import isolated_mmap_publication
 from src.shared.file_ops import atomic_bytes
 
 __all__ = [
-    'REVIEWED_REPLAY', 'ReplayDifference', 'check_factor_difference', 'check_pit_conflict',
+    'ReplayDifference', 'check_factor_difference', 'check_pit_conflict',
     'financial_snapshot_digest', 'verify_disclosure_boundaries', 'run_managed', 'main',
 ]
 
-REVIEWED_REPLAY = 'financial_history_replay_v4'
-_MOUNT_ENV = 'LEARNDL_FINANCIAL_REPLAY_GENERATION'
 _MOUNTED_ROOT = '/run/learndl-financial-replay'
 _CODE_DIRS = ('src', 'configs', '.resources', 'scripts', 'runs')
 _CORE_TABLES = ('income', 'balance', 'cashflow', 'indicator')
@@ -101,7 +101,7 @@ def financial_snapshot_digest() -> str:
 
 def check_factor_difference(name: str, day: int, before: pd.Series, after: pd.Series) -> None:
     """Compare before the write intent and allow only explicitly reviewed differences."""
-    if not (directory := os.environ.get(_MOUNT_ENV)):
+    if not (directory := os.environ.get(REPLAY_GENERATION_ENV)):
         return
     if before.index.has_duplicates or after.index.has_duplicates:
         raise ReplayDifference(f'{name}/{day} contains duplicate securities')
@@ -132,7 +132,7 @@ def check_factor_difference(name: str, day: int, before: pd.Series, after: pd.Se
 
 
 def check_pit_conflict(key: str, candidates: tuple[str, ...], factor: str, asof: int) -> None:
-    if not (directory := os.environ.get(_MOUNT_ENV)) or not factor:
+    if not (directory := os.environ.get(REPLAY_GENERATION_ENV)) or not factor:
         return
     expected = _policy(Path(directory)).get('protected', {}).get(key, ())
     if any(set(entry['candidates']) == set(candidates)
@@ -252,7 +252,7 @@ class _IsolatedCheckpoint(Checkpoint):
         self.root = root
         self.admission = admission
         self.formula_ledger = root / _FORMULA_LEDGER
-        self.factor_replay_job = f'financial_history_replay/{REVIEWED_REPLAY}'
+        self.factor_replay_job = JOB_KEY
 
     def verify_formula_carry(self, actual: dict) -> None:
         """Require the declared scope even when the overlay is missing baseline files."""
@@ -446,7 +446,7 @@ def _run_inside(root: Path, *, scan_only: bool = False) -> None:
     from src.ops.maintenance_jobs.financial_replay import run_reviewed
     from src.data.loader import financial_data as fin
 
-    if os.environ.get(_MOUNT_ENV) != str(root) or not verified_replay_mounts():
+    if os.environ.get(REPLAY_GENERATION_ENV) != str(root) or not verified_replay_mounts():
         raise ValueError('Reviewed replay requires an isolated data overlay')
     versions = active_financial_versions()
     if versions is None:
@@ -558,7 +558,7 @@ def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: st
     args.extend([
                  '--ro-bind', str(root / 'comparison.json'), f'{_MOUNTED_ROOT}/comparison.json',
                  '--ro-bind', str(formula), f'{_MOUNTED_ROOT}/{_FORMULA_LEDGER}',
-                 '--setenv', _MOUNT_ENV, _MOUNTED_ROOT, '--setenv', 'LEARNDL_FINANCIAL_VERSION_POLICY', 'reviewed',
+                 '--setenv', REPLAY_GENERATION_ENV, _MOUNTED_ROOT, '--setenv', 'LEARNDL_FINANCIAL_VERSION_POLICY', 'reviewed',
                  '--unsetenv', 'LEARNDL_MAINTENANCE_FD', '--unsetenv', 'LEARNDL_MANAGED_RUN',
                  '--chdir', str(PATH.main), '--', sys.executable, '-B', '-m',
                  'src.ops.financial_version_replay', '--inside', _MOUNTED_ROOT])

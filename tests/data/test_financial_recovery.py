@@ -86,7 +86,7 @@ class RecoveryTest(TestCase):
         self.addCleanup(PeadCalculator._for_date.cache_clear)
         with (TemporaryDirectory() as folder, patch.object(fin.CF, 'gets', return_value=pd.DataFrame()),
               patch.object(fin.CF, 'get', return_value=pd.DataFrame()),
-              patch.object(financial_archive, '_folder', return_value=Path(folder)),
+              patch.object(financial_archive, 'journal_path', return_value=Path(folder) / 'conflicts.sqlite'),
               patch.object(PeadCalculator, 'calc_ann_cal'), patch.object(PeadCalculator, 'calc_pead_quotes'),
               fin.financial_observation_cache()):
             live = PeadCalculator.get(20250429)

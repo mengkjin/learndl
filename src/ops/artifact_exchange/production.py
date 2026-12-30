@@ -8,6 +8,7 @@ import time
 import uuid
 import zipfile
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import Future
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
@@ -22,7 +23,7 @@ from .core import (ArtifactSpec, Config, _copy, atomic_json, digest, fsync_dir, 
 __all__ = [
     'CATEGORY', 'PAYLOAD', 'WEIGHTS', 'relative_path', 'members', 'finished_report',
     'install', 'publisher', 'publish', 'batch_outputs', 'batched', 'saved', 'model_files',
-    'publish_approved_model_safe', 'sync_current', 'sync_current_safe',
+    'publish_approved_model_safe', 'reconcile', 'package_ids',
 ]
 
 CATEGORY = 'production'
@@ -249,13 +250,13 @@ def _attempted(files, root):
     return f'attempted={len(files)} [{", ".join(names)}]'
 
 
-def _package_ids(outcomes):
+def package_ids(outcomes):
     return ','.join(item['id'] for item in outcomes if item.get('id'))
 
 
 def _failure_receipt(config, versions, outcome, *, phase):
     """Keep the attempted file versions even when contention prevents a manifest."""
-    from .research import delivery_log
+    from .delivery_log import delivery_log
 
     versions = outcome.get('production_versions', versions)
     manifest_files = _manifest_files(outcome)
@@ -294,7 +295,7 @@ def _version_key(item):
 
 def _published_matches(config, needed):
     """Index only the relevant versions in durable, published outbox manifests."""
-    from .research import delivery_log
+    from .delivery_log import delivery_log
 
     matches = defaultdict(lambda: defaultdict(set))
     if not needed:
@@ -315,7 +316,7 @@ def _published_matches(config, needed):
 
 def _link_recovered_attempts(config):
     """Recover links from published outbox manifests, including after an interrupted sync."""
-    from .research import delivery_log
+    from .delivery_log import delivery_log
 
     pending = {}
     for path in (config.state / 'production_attempts').glob('*.json'):
@@ -358,7 +359,7 @@ def _link_recovered_attempts(config):
 
 
 def _publish_safe(saves, active):
-    from .research import delivery_log
+    from .delivery_log import delivery_log
 
     files = []
     for path, result in saves:
@@ -381,7 +382,7 @@ def _publish_safe(saves, active):
                              f'{_attempted(files, root)} {_failure_receipt(config, versions, item, phase="save")}',
                              failed=True)
         if outcomes and all(item['status'] == 'published' for item in outcomes):
-            delivery_log(f'published {len(outcomes)} production package(s) ids={_package_ids(outcomes)}')
+            delivery_log(f'published {len(outcomes)} production package(s) ids={package_ids(outcomes)}')
     except Exception as exc:
         outcome = {'status': 'failed', 'error': str(exc)}
         receipt = _failure_receipt(config, versions, outcome, phase='save')
@@ -392,7 +393,7 @@ def _publisher_safe():
     try:
         return publisher()
     except Exception as exc:
-        from .research import delivery_log
+        from .delivery_log import delivery_log
         delivery_log(f'production publication configuration failed: {exc}', failed=True)
         return None
 
@@ -462,7 +463,7 @@ def publish_approved_model_safe(base):
     active = _publisher_safe()
     if active is None:
         return
-    from .research import delivery_log
+    from .delivery_log import delivery_log
 
     try:
         _publish_safe([(path, True) for path in model_files(base)], active)
@@ -470,7 +471,7 @@ def publish_approved_model_safe(base):
         delivery_log(f'production model inventory failed for {base.name}: {exc}', failed=True)
 
 
-def sync_current(config=None):
+def reconcile(inventory: Callable[[Path], list[Path]], config: Config | None = None):
     """Reconcile existing production files and saves missed by a prior publish."""
     active = publisher(config)
     if active is None:
@@ -482,29 +483,7 @@ def sync_current(config=None):
         # Preserve already-prepared batches until the retry owner releases the shared lock.
         _link_recovered_attempts(config)
         return [{'status': 'failed', 'error': str(exc), 'attempt_receipt': 'prepared package retry deferred'}]
-    from src.proj import PATH
-    from src.res.model.core.model_path import ModelPath
-    from src.res.model.lifecycle.manager import ModelLifecycle
-    from .research import delivery_log
-
-    paths = []
-    for registration in ModelLifecycle.registrations():
-        if registration['stage'] != 'production':
-            continue
-        try:
-            model = ModelLifecycle.approved_path(ModelPath(registration['name']), registered=True)
-            paths.extend(model_files(model.base))
-        except (OSError, ValueError) as exc:
-            delivery_log(f'production model inventory skipped for {registration["name"]}: {exc}', failed=True)
-    for directory in (PATH.pred, PATH.trade_port, PATH.fmp_port, PATH.fmp_acc, PATH.rslt_trade):
-        for path in directory.rglob('*'):
-            if not path.is_file():
-                continue
-            try:
-                relative_path(path.relative_to(root).as_posix())
-            except ValueError:
-                continue
-            paths.append(path)
+    paths = inventory(root)
     retried = set()
     reconciled: dict[str, list[int]] = {}
     for outcome in retries:
@@ -524,20 +503,3 @@ def sync_current(config=None):
             item['attempt_receipt'] = _failure_receipt(config, {}, item, phase='reconcile')
     _link_recovered_attempts(config)
     return outcomes
-
-
-def sync_current_safe():
-    from .research import delivery_log
-
-    try:
-        outcomes = sync_current()
-        failed = [item for item in outcomes if item['status'] != 'published']
-        published = [item for item in outcomes if item['status'] == 'published']
-        if outcomes:
-            delivery_log(f'production reconciliation published {len(published)} package(s), '
-                         f'{len(failed)} failed ids={_package_ids(published)}', failed=bool(failed))
-        for item in failed:
-            delivery_log(f'production reconciliation {item["status"]}: {item.get("error") or item.get("reason")} '
-                         f'{item["attempt_receipt"]}', failed=True)
-    except Exception as exc:
-        delivery_log(f'production reconciliation failed: {exc}', failed=True)

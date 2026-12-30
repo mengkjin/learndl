@@ -126,7 +126,7 @@ class ManagedTrainingContext(TrainingOperations):
                         production_notice('finished', 'Production model scan failed:\n' + '\n'.join(scan_errors))
                     raise ExceptionGroup('Production model scan failed', failures)
                 return ScriptResult.skipped('No production models are due for training or testing.')
-            from src.ops.scheduling.cuda_health import require_training_cuda
+            from src.ops.scheduling.cuda_admission import require_training_cuda
             try:
                 if requests:
                     require_training_cuda()

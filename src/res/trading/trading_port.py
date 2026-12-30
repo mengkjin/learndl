@@ -12,7 +12,7 @@ import src.data as data
 from src.res import factor, portfolio
 
 from src.shared.class_property import class_property
-from src.res.services import batch_outputs, services
+from src.res.services import batch_outputs, output_saved
 from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
 from src.shared.lazy_exports import lazy_exports
 
@@ -262,7 +262,7 @@ class TradingPort(Base.BoundLogger):
         rows = pf.loc[:, ['secid', 'weight', 'value']].reset_index(drop=True)
         saved = Save.df(rows , path , prefix = 'Portfolio' ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 2)
-        services().saved(path , saved)
+        output_saved(path , saved)
     
     def load_portfolio(self , start : int | None = None , end : int | None = None):
         """
@@ -337,8 +337,8 @@ class TradingPort(Base.BoundLogger):
                     figs   , self.result_path_plot , async_save = True ,
                     prefix=f'Portfolio Analysis of {self.name} Plots' , 
                     indent = self.indent + 1 , vb_level = self.vb_level + 2)
-                services().saved(self.result_path_data , data_saved)
-                services().saved(self.result_path_plot , plot_saved)
+                output_saved(self.result_path_data , data_saved)
+                output_saved(self.result_path_plot , plot_saved)
 
             for name , fig in figs.items():
                 if (key_fig and key_fig.lower() in name.lower()) or display_all:

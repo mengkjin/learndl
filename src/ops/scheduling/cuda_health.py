@@ -1,28 +1,17 @@
 """Observe CUDA driver availability and deliver ordered Watchdog incident notices."""
 from __future__ import annotations
 
-import subprocess
-import sys
 from datetime import datetime
 from typing import Literal
 from uuid import uuid4
 
 from src.proj import MACHINE
-from .auxiliary import queue
 
-__all__ = ['observe', 'deliver', 'require_training_cuda']
+from . import cuda_probe
+from .watchdog_notices import queue
 
-_PROBE = """
-import sys
-import torch
-if not torch.backends.cuda.is_built():
-    sys.exit('PyTorch was built without CUDA')
-try:
-    torch.cuda.init()
-except RuntimeError as exc:
-    sys.stderr.write(str(exc))
-    sys.exit(42)
-"""
+__all__ = ['observe', 'deliver']
+
 _RECOVERY = """先保存 nvidia-smi -q 和内核日志中的 NVRM/Xid 信息。
 以下步骤由管理员手动执行。若只有单个任务异常，可先重启任务。
 1. 若 nvidia-smi -q 显示 GPU Recovery Action 为 Reset，且硬件与拓扑支持单卡复位，
@@ -37,28 +26,6 @@ _RECOVERY = """先保存 nvidia-smi -q 和内核日志中的 NVRM/Xid 信息。
 sudo apt purge 'nvidia-*'
 sudo apt install nvidia-driver-535
 sudo reboot"""
-
-
-def _probe() -> tuple[bool | None, str]:
-    try:
-        result = subprocess.run([sys.executable, '-c', _PROBE], capture_output=True,
-                                text=True, errors='replace', timeout=20, check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return None, str(exc)
-    if result.returncode == 0:
-        return True, ''
-    detail = result.stderr.strip()[-2000:] or f'Probe exited with status {result.returncode}'
-    return (False if result.returncode == 42 else None), detail
-
-
-def require_training_cuda() -> None:
-    """Check a fresh CUDA context before starting training on a CUDA server."""
-    if MACHINE.cuda_server:
-        from src.proj.util.script.result import TrainingCudaUnavailable
-        available, detail = _probe()
-        if available is not True:
-            reason = 'CUDA unavailable' if available is False else 'CUDA probe unavailable'
-            raise TrainingCudaUnavailable(f'{reason} on {MACHINE.name}: {detail}')
 
 
 def _transition(db, table: Literal['cuda_events', 'cuda_probe_events'], failed: bool, detail: str) -> None:
@@ -76,7 +43,7 @@ def _on_idle_cuda_failure() -> None:
 def observe() -> dict[str, object]:
     if not MACHINE.cuda_server:
         return {'status': 'not a CUDA server'}
-    available, detail = _probe()
+    available, detail = cuda_probe.probe()
     with queue() as db:
         db.execute('BEGIN IMMEDIATE')
         _transition(db, 'cuda_probe_events', available is None, detail)

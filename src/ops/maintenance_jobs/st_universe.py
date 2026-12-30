@@ -1,7 +1,6 @@
 """Repair ST exclusions in live daily universes and their active membership caches."""
 from __future__ import annotations
 
-import fcntl
 import os
 from collections import defaultdict
 from collections.abc import Callable
@@ -21,7 +20,7 @@ from src.proj.db.io.dataframe import dfIOHandler
 from src.proj.db.io.output_lock import output_lock
 from src.res.universe.prepared_universe import PreparedUniverse
 from src.res.universe.universe import UniverseMembers, UniverseExclusions
-from src.res.portfolio.construction import annual_inputs as annual
+from src.res.portfolio.construction import annual_store as annual
 from src.shared.file_ops import atomic_bytes, fsync_dir
 
 __all__ = ['universe', 'caches']
@@ -123,14 +122,13 @@ def universe(book: Repair) -> bool:
 
 
 def _annual_year(book: Repair, year: str, scope: set[int]) -> None:
-    root = annual._root()
-    with (root / 'writer.lock').open('a') as writer, (root / 'publish.lock').open('a') as publication:
-        fcntl.flock(writer, fcntl.LOCK_EX)
-        prior, manifest = annual._current(root)
+    root = annual.cache_root()
+    with annual.writer(root) as lock_publication:
+        prior, manifest = annual.current(root)
         dates = manifest['years'][year]
         filename = f'{year}-membership.feather'
         members = Load.df(prior / filename, missing_ok=False)
-        annual._validate('membership', members, dates)
+        annual.validate('membership', members, dates)
         selected = members.date.isin(scope)
         if not selected.any():
             book.mark('annual', year, dict(rows=0, generation=prior.name))
@@ -163,10 +161,10 @@ def _annual_year(book: Repair, year: str, scope: set[int]) -> None:
             os.link(prior / 'manifest.json', installed / 'manifest.json')
             dfIOHandler.save_df(expected, installed / filename, compression='lz4')
             actual = Load.df(installed / filename, missing_ok=False)
-            annual._validate('membership', actual, dates)
+            annual.validate('membership', actual, dates)
             pd.testing.assert_frame_equal(actual, expected, check_exact=True)
-            fcntl.flock(publication, fcntl.LOCK_EX)
-            if annual._current(root) != (prior, manifest) or sources != [_digest(path) for path in paths]:
+            lock_publication()
+            if annual.current(root) != (prior, manifest) or sources != [_digest(path) for path in paths]:
                 raise MaintenanceYield(f'Annual membership source changed for {year}')
             # Daily refresh eventually removes obsolete generation-* folders.
             backup = root / f'.{book.revision}_backup' / prior.name
@@ -230,9 +228,9 @@ def _caches(book: Repair, scope: set[int]) -> None:
             if _digest(DB.path('universe', name, day)) != receipts[key]['output']:
                 raise ValueError(f'Daily Universe changed after verification: {key}')
     years = []
-    root = annual._root()
+    root = annual.cache_root()
     if (root / 'current').exists():
-        _, manifest = annual._current(root)
+        _, manifest = annual.current(root)
         years = sorted(year for year, dates in manifest['years'].items() if scope.intersection(dates))
     months = _months(inventory, scope)
     total = len(years) + len(months)

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from src.ops.artifact_exchange.core import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
-from src.ops.maintenance_jobs.financial_archive import REPLAY_REVISION
+from src.ops.maintenance_jobs.financial_journal import REPLAY_REVISION
 from src.ops.maintenance_jobs.financial_conflicts import _baseline_inventory
 from src.ops.tasks.log_handoff import task_key
 from src.proj import Logger, PATH

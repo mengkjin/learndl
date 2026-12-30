@@ -1,5 +1,12 @@
 # Annual portfolio inputs
 
+[annual_store](annual_store.py) owns the manifest, validation, generation pointer and locks.
+Use `snapshot()` to pin files while opening them. Writers enter `writer()` and
+acquire its publication lock before the final check and pointer switch.
+[annual_publish](annual_publish.py) builds, refreshes and verifies the partitions.
+ST repair and rollback use these public interfaces. Training reads through
+[AnnualPortfolioInputs](annual_inputs.py), which constructs portfolios only on demand.
+
 The default training and test callback opens the annual portfolio files for the
 years it needs. These files live under `PATH.interim / 'annual_portfolio_inputs'`.
 Each published year contains two Feather tables sorted by date and security.

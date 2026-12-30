@@ -20,6 +20,7 @@ from typing import BinaryIO
 import psutil
 
 from src.ops.factor_replay_worker import Activity, DayTiming, Profile, ReplayIdentity, Value, replay_identity
+from src.ops.financial_replay_admission import REPLAY_GENERATION_ENV
 from src.ops.scheduling.data_maintenance import Checkpoint, MaintenanceYield, ReplayEvent, ReplayWorker
 from src.proj import Logger, MACHINE, PATH
 from src.res.factor.calculator import FactorCalculator
@@ -127,7 +128,7 @@ def worker_limit(guard: object, profile: Profile, days: int) -> int:
     """Return the live cap for managed continuous stages and one for other callers."""
     if (days < 2 or os.name != 'posix' or not isinstance(guard, Checkpoint)
             or not guard.acquired or not (os.environ.get('LEARNDL_MANAGED_RUN')
-                                          or os.environ.get('LEARNDL_FINANCIAL_REPLAY_GENERATION'))):
+                                          or os.environ.get(REPLAY_GENERATION_ENV))):
         return 1
     settings = _settings(guard)
     if not settings.get('enabled', False):

@@ -35,7 +35,7 @@ from src.data.util.prices import adjusted
 from src.proj import CALENDAR, DB, MACHINE, PATH
 from src.proj.db.interface.db_path import DBPath
 from src.res.algo import AlgoModule
-from src.res.portfolio.construction import annual_inputs as annual
+from src.res.portfolio.construction import annual_publish as annual, annual_store
 from src.res.model.lifecycle.preparation import start_model
 from src.res.model.config.config import ModelConfig
 from src.res.model.storage.checkpoint import Checkpoint
@@ -402,7 +402,7 @@ class UnifiedRollbackTest(unittest.TestCase):
                     np.testing.assert_allclose(market_risk['market_day_true_range'], [.2, .6])
                     source, key = _ZX.split('/')
                     self.assertEqual(DB.load(source, key, _DAYS[1], vb_level='never')['close'].tolist(), [21.])
-                    current, _ = annual._current(annual._root())
+                    current, _ = annual_store.current(annual_store.cache_root())
                     market = pd.read_feather(current / '2026-market.feather')
                     np.testing.assert_allclose(market['return_close'].iloc[:4], [.2, .2, 1 / 3, 1 / 3])
                     membership = pd.read_feather(current / '2026-membership.feather')

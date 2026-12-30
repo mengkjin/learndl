@@ -1,7 +1,11 @@
 """Cover annual publication, partial cache hits and retirement of the shared snapshot."""
 
+from __future__ import annotations
+
 from contextlib import ExitStack
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -9,11 +13,53 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pandas as pd
 
-from src.res.portfolio.construction import annual_inputs as annual
+from src.res.portfolio.construction import annual_publish as annual, annual_store
+from src.res.portfolio.construction.annual_inputs import AnnualPortfolioInputs
 from src.res.portfolio.construction.generator_array import Inputs
 from src.res.portfolio.construction.market_inputs import CURRENT
 from src.res.factor.core.classes.analysis_inputs import return_label_scope, return_labels, risk_industry_labels
 from src.res.portfolio.universe import Universe
+
+
+class AnnualStoreTest(TestCase):
+    def test_store_and_publisher_do_not_load_portfolio_objects_or_scheduling(self):
+        subprocess.run([sys.executable, '-c', """
+import sys
+from src.res.portfolio.construction import annual_store
+assert 'src.data' not in sys.modules
+assert 'src.res.universe' not in sys.modules
+from src.res.portfolio.construction import annual_publish
+assert 'src.res.portfolio.construction.annual_inputs' not in sys.modules
+from src.res.portfolio.construction.annual_inputs import AnnualPortfolioInputs
+for name in ('src.ops', 'src.res.portfolio.portfolio', 'src.res.portfolio.portfolio_accountant'):
+    assert name not in sys.modules, name
+"""], check=True, cwd=Path(__file__).resolve().parents[2], timeout=60)
+
+    def test_writer_blocks_competing_writers_and_only_blocks_readers_during_publication(self):
+        def check_locks(root: Path, *, writing: bool, publishing: bool) -> None:
+            subprocess.run([sys.executable, '-c', """
+import fcntl
+import sys
+from pathlib import Path
+for name, mode, expected in [('writer.lock', fcntl.LOCK_EX, sys.argv[2]),
+                             ('publish.lock', fcntl.LOCK_SH, sys.argv[3])]:
+    with (Path(sys.argv[1]) / name).open('a') as stream:
+        try:
+            fcntl.flock(stream, mode | fcntl.LOCK_NB)
+        except BlockingIOError:
+            assert expected == 'True', name
+        else:
+            assert expected == 'False', name
+""", str(root), str(writing), str(publishing)], check=True, timeout=10)
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaisesRegex(OSError, 'interrupted'), annual_store.writer(root) as lock_publication:
+                check_locks(root, writing=True, publishing=False)
+                lock_publication()
+                check_locks(root, writing=True, publishing=True)
+                raise OSError('interrupted')
+            check_locks(root, writing=False, publishing=False)
 
 
 class AnnualInputsTest(TestCase):
@@ -24,15 +70,15 @@ class AnnualInputsTest(TestCase):
         self.root = self.interim / 'annual_portfolio_inputs'
         self.scope = ExitStack()
         self.addCleanup(self.scope.close)
-        self.scope.enter_context(patch.object(annual.PATH, 'interim', self.interim))
+        self.scope.enter_context(patch.object(annual_store.PATH, 'interim', self.interim))
         self.dates = [20241230, 20241231, 20250102]
         self.scope.enter_context(patch.object(annual, 'available_dates', side_effect=lambda: self.dates))
         self.scope.enter_context(patch.object(annual.CALENDAR, 'td', return_value=20241231))
         self.scope.enter_context(patch.object(annual.DATAVENDOR, 'td', side_effect=self.offset))
         self.scope.enter_context(patch.object(annual.DATAVENDOR.INFO, 'clear_all'))
         self.scope.enter_context(patch.object(annual.DATAVENDOR.TRADE, 'clear_all'))
-        self.scope.enter_context(patch.object(annual, '_market', side_effect=self.market))
-        self.scope.enter_context(patch.object(annual, '_membership', side_effect=self.membership))
+        self.scope.enter_context(patch.object(annual, 'build_market', side_effect=self.market))
+        self.scope.enter_context(patch.object(annual, 'build_membership', side_effect=self.membership))
 
     @staticmethod
     def offset(date, shift=0):
@@ -73,7 +119,7 @@ class AnnualInputsTest(TestCase):
 
     @staticmethod
     def reader(dates):
-        return annual.AnnualPortfolioInputs.activate(dates)
+        return AnnualPortfolioInputs.activate(dates)
 
     def test_daily_rebuild_crosses_year_and_existing_reader_survives_unlink(self):
         self.dates = self.dates[:2]
@@ -92,7 +138,7 @@ class AnnualInputsTest(TestCase):
     def test_failed_builder_keeps_previous_generation(self):
         annual.rebuild()
         pointer = (self.root / 'current').read_bytes()
-        with patch.object(annual, '_membership', side_effect=OSError('disk failure')):
+        with patch.object(annual, 'build_membership', side_effect=OSError('disk failure')):
             with self.assertRaisesRegex(OSError, 'disk failure'):
                 annual.rebuild([2025])
         self.assertEqual((self.root / 'current').read_bytes(), pointer)
@@ -124,7 +170,7 @@ class AnnualInputsTest(TestCase):
             raw.assert_called_once_with(day, write_cache=False)
 
     def test_missing_prices_are_not_fabricated_as_zero(self):
-        with patch.object(annual, '_market', side_effect=lambda ds: self.market(ds).assign(return_close=np.nan)):
+        with patch.object(annual, 'build_market', side_effect=lambda ds: self.market(ds).assign(return_close=np.nan)):
             annual.rebuild()
         with self.reader([20241230]) as reader:
             self.assertIsNone(reader.quote(20241230, 20241231, 'close'))

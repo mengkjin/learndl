@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import ast
+from collections import deque
 from graphlib import TopologicalSorter
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from importlib.util import resolve_name
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -167,13 +170,21 @@ for package in ('src.res.model.callback.test.detail', 'src.res.factor', 'src.res
 
     def test_research_operations_are_bound_only_at_composition(self):
         research = ROOT / 'src/res'
+        allowed = {
+            research / 'model/composition.py': {
+                'src.ops.model_services', 'src.ops.model_management.archive', 'src.ops.scheduling.training_context',
+            },
+            research / 'services/composition/research.py': {'src.ops.research_services'},
+            research / 'services/composition/outputs.py': {'src.ops.artifact_exchange.production'},
+        }
         for path in research.rglob('*.py'):
-            if path in (research / 'model/composition.py', research / 'services/composition.py'):
-                continue
             for node in runtime_imports(ast.parse(path.read_bytes())):
-                for name in imported_modules(path, node):
-                    self.assertFalse(name == 'src.ops' or name.startswith('src.ops.'),
-                                     f'{path.relative_to(ROOT)} imports {name}')
+                names = imported_modules(path, node)
+                if isinstance(node, ast.ImportFrom) and 'src' in names:
+                    names.extend(f'src.{alias.name}' for alias in node.names)
+                for name in names:
+                    if name == 'src.ops' or name.startswith('src.ops.'):
+                        self.assertIn(name, allowed.get(path, set()), f'{path.relative_to(ROOT)} imports {name}')
 
     def test_experiments_have_independent_imports_and_no_old_packages(self):
         subprocess.run([sys.executable, '-B', '-c', """
@@ -195,11 +206,11 @@ assert 'stable_baselines3' not in sys.modules
                        'factor/core/agency', 'model/workflow/model_management', '../data/update/custom'):
             self.assertFalse(list((root / folder).rglob('*.py')), folder)
 
-    def test_research_imports_are_acyclic_including_function_bodies(self):
-        """Resolve relative imports and submodules, excluding type checks and demos."""
+    def _import_graph(self, root: Path) -> dict[str, set[str]]:
+        """Explicit runtime imports, including deferred imports and requested lazy exports."""
         files = {
-            '.'.join(p.relative_to(ROOT).with_suffix('').parts).removesuffix('.__init__'): p
-            for p in (ROOT / 'src/res').rglob('*.py')
+            '.'.join(p.relative_to(root).with_suffix('').parts).removesuffix('.__init__'): p
+            for layer in ('res', 'ops') for p in (root / 'src' / layer).rglob('*.py')
         }
         # A lazy export is a dependency of the consumer requesting it. Importing the
         # package itself does not eagerly load every implementation in its registry.
@@ -230,18 +241,18 @@ assert 'stable_baselines3' not in sys.modules
 
         for package, public in exports:
             for target in resolve(package, public):
-                if target.startswith('src.res.'):
+                if target.startswith(('src.res.', 'src.ops.')):
                     self.assertIn(target, files, f'{package}.{public} exports missing {target}')
 
-        graphs: dict[int, TopologicalSorter[str]] = {level: TopologicalSorter() for level in (3, 4, 0)}
+        graph: dict[str, set[str]] = {}
         for module, path in files.items():
             targets: set[str] = set()
             for node in runtime_imports(ast.parse(path.read_bytes())):
                 if isinstance(node, ast.ImportFrom):
                     if node.module:
-                        package = imported_modules(path, node)[0]
+                        package = imported_modules(path, node, root=root)[0]
                     else:
-                        parent = '.'.join(path.relative_to(ROOT).parent.parts)
+                        parent = '.'.join(path.relative_to(root).parent.parts)
                         package = resolve_name('.' * node.level, parent)
                     for alias in node.names:
                         child = f'{package}.{alias.name}'
@@ -253,8 +264,61 @@ assert 'stable_baselines3' not in sys.modules
                         else:
                             targets.update(resolve(package, alias.name))
                 else:
-                    targets.update(imported_modules(path, node))
-            for target in targets.intersection(files):
+                    targets.update(imported_modules(path, node, root=root))
+            graph[module] = targets.intersection(files)
+        return graph
+
+    @staticmethod
+    def _cross_layer_cycles(graph: dict[str, set[str]]) -> list[str]:
+        # Every mixed cycle must cross from research to operations at least once.
+        # Find a shortest return path for each such edge, allowing internal ops cycles.
+        cycles = []
+        for source, targets in sorted(graph.items()):
+            if source != 'src.res' and not source.startswith('src.res.'):
+                continue
+            for target in sorted(targets):
+                if target != 'src.ops' and not target.startswith('src.ops.'):
+                    continue
+                paths = deque([[target]])
+                visited = {target}
+                while paths:
+                    path = paths.popleft()
+                    if path[-1] == source:
+                        cycles.append(' -> '.join([source, *path]))
+                        break
+                    for child in sorted(graph[path[-1]] - visited):
+                        visited.add(child)
+                        paths.append([*path, child])
+        return cycles
+
+    def test_cross_layer_check_follows_relative_lazy_exports_in_functions(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            research = root / 'src/res'
+            operations = root / 'src/ops'
+            research.mkdir(parents=True)
+            operations.mkdir()
+            (research / '__init__.py').write_text(
+                "__getattr__, __dir__, __all__ = lazy_exports(globals(), {'.job': ('run',)})\n")
+            (research / 'job.py').write_text('def run():\n    from ..ops import worker\n')
+            (operations / 'worker.py').write_text('from ..res import run\n')
+            self.assertEqual(self._cross_layer_cycles(self._import_graph(root)), [
+                'src.res.job -> src.ops.worker -> src.res.job'
+            ])
+            (operations / 'worker.py').write_text('if TYPE_CHECKING:\n    from ..res import run\n')
+            self.assertEqual(self._cross_layer_cycles(self._import_graph(root)), [])
+
+    def test_research_imports_are_acyclic_including_function_bodies(self):
+        imports = self._import_graph(ROOT)
+        cycles = self._cross_layer_cycles(imports)
+        self.assertFalse(cycles, '\n'.join(cycles))
+        graphs: dict[int, TopologicalSorter[str]] = {level: TopologicalSorter() for level in (3, 4, 0)}
+        for module, targets in imports.items():
+            if module != 'src.res' and not module.startswith('src.res.'):
+                continue
+            for target in targets:
+                if target != 'src.res' and not target.startswith('src.res.'):
+                    continue
                 for level, graph in graphs.items():
                     source = '.'.join(module.split('.')[:level or None])
                     dest = '.'.join(target.split('.')[:level or None])

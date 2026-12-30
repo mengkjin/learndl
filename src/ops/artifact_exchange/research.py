@@ -8,6 +8,7 @@ import uuid
 import json
 from pathlib import Path
 from src.proj.util.script.task_context import CURRENT_TASK
+from .delivery_log import delivery_log
 from .core import ArtifactSpec, Config, publish_artifacts, sandboxed
 
 __all__ = [
@@ -15,7 +16,6 @@ __all__ = [
     'EXCLUDED_DIRS',
     'TaskDelivery',
     'task_delivery',
-    'delivery_log',
     'log_results',
     'publish_safe',
     'finalize_task_artifacts',
@@ -62,16 +62,6 @@ def task_delivery(owner=None):
         delivery = TaskDelivery()
         owner._artifact_delivery = delivery
     return delivery
-
-
-def delivery_log(message, *, failed=False, owner=None):
-    owner = owner if owner is not None else CURRENT_TASK.get()
-    logger = getattr(owner, 'logger', None)
-    if logger is not None:
-        (logger.warning if failed else logger.note)('[artifacts] ' + message, vb_level=0)
-    else:
-        from src.proj import Logger
-        (Logger.warning if failed else Logger.info)('[artifacts] ' + message)
 
 
 def _visible_result(record):

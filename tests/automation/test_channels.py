@@ -47,7 +47,7 @@ class ChannelsTest(unittest.TestCase):
         self.enterContext(patch.object(calendar_lanes, 'require_installed_config', return_value=self.config))
         self.enterContext(patch('src.ops.scheduling.install_request.current', return_value={}))
         self.enterContext(patch('src.ops.scheduling.install_request.reconcile', return_value={}))
-        self.enterContext(patch('src.ops.scheduling.auxiliary.control_error'))
+        self.enterContext(patch('src.ops.scheduling.watchdog_notices.control_error'))
         self.enterContext(patch.object(calendar_lanes, 'state_dir', return_value=self.control))
         self.runs = RunStore(self.base/'runs.sqlite')
         self.enterContext(patch.object(calendar_lanes, 'RunStore', return_value=self.runs))
@@ -170,7 +170,7 @@ class ChannelsTest(unittest.TestCase):
 
     def test_git_retries_without_cooldown_and_notice_survives_reopening_store(self):
         start = time.time()
-        with patch('src.ops.scheduling.auxiliary.control_error') as notice, \
+        with patch('src.ops.scheduling.watchdog_notices.control_error') as notice, \
                 patch('src.ops.scheduling.maintenance_notice.capture', return_value={}):
             channels.reserve(self.store, 'git', channels.GROUPS, start)
             self.assertTrue(channels.reserve(self.store, 'git', channels.GROUPS, start + 3599))
@@ -196,7 +196,7 @@ class ChannelsTest(unittest.TestCase):
         channels.reserve(self.store, 'git', channels.GROUPS, start)
         state = channels.request(self.store, 'git')
         channels.save_request(self.store, dict(state, notified_at=start - 86400))
-        with patch('src.ops.scheduling.auxiliary.control_error') as notice:
+        with patch('src.ops.scheduling.watchdog_notices.control_error') as notice:
             self.assertTrue(channels.reserve(self.store, 'git', channels.GROUPS, start + 3600))
             notice.assert_not_called()
 
@@ -206,7 +206,7 @@ class ChannelsTest(unittest.TestCase):
         state = channels.request(self.store, 'git')
         channels.save_request(self.store, dict(state, phase='cooldown',
                              cooldown_until=start + 4500, notified_at=start + 3600))
-        with patch('src.ops.scheduling.auxiliary.control_error') as notice:
+        with patch('src.ops.scheduling.watchdog_notices.control_error') as notice:
             self.assertTrue(channels.reserve(self.store, 'git', channels.GROUPS, start + 3601))
             notice.assert_not_called()
         updated = channels.request(self.store, 'git')

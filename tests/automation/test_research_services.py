@@ -8,8 +8,8 @@ from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
 from src.ops.artifact_exchange import production, research
-from src.ops.scheduling import cuda_health, research_pause, training_scheduler
-from src.res.services import batch_outputs, services
+from src.ops.scheduling import cuda_admission, research_pause, training_scheduler
+from src.res.services import batch_outputs, output_saved, services
 from src.shared.training_pause import RLPause, TrainingPaused
 
 __all__ = ['ResearchServicesTest']
@@ -75,7 +75,7 @@ class ResearchServicesTest(TestCase):
                 self.assertIs(events.commit.call_args.args[0], reason)
 
     def test_cached_adapter_rechecks_cuda_on_every_invocation(self):
-        with patch.object(cuda_health, 'require_training_cuda', side_effect=[None, RuntimeError('offline')]) as check:
+        with patch.object(cuda_admission, 'require_training_cuda', side_effect=[None, RuntimeError('offline')]) as check:
             services().require_training_cuda()
             with self.assertRaisesRegex(RuntimeError, 'offline'):
                 services().require_training_cuda()
@@ -105,7 +105,7 @@ class ResearchServicesTest(TestCase):
         @batch_outputs()
         def analyze():
             with batch_outputs():
-                services().saved(path, pending)
+                output_saved(path, pending)
             publish.assert_not_called()
             raise RuntimeError('report failed')
 

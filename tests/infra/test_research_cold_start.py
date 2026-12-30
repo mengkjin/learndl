@@ -28,6 +28,35 @@ assert not {'torch', 'scipy', 'matplotlib', 'src.res.model.training', 'src.res.m
             'src.res.model.prediction', 'src.res.model.callback'} & sys.modules.keys()
 """)
 
+    def test_real_account_save_does_not_start_training_or_scan_models(self):
+        self._run("""
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from src.res.portfolio import AccountConfig, PortfolioAccount
+
+assert not any(k.startswith('src.ops.') for k in sys.modules)
+from src.ops.artifact_exchange import production
+from src.res.services import batch_outputs
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    path = root / 'results/trade/tracking/example/account.tar'
+    account = PortfolioAccount([0.1, 0.2], config=AccountConfig(name='example'))
+    with (patch.object(production, 'publisher', return_value=(object(), root)),
+          patch.object(production, '_publish_safe') as publish, batch_outputs()):
+        assert account.save(path, async_save=False) is account
+        assert path.is_file()
+        publish.assert_not_called()
+    publish.assert_called_once()
+    assert publish.call_args.args[0] == [(path, True)]
+assert not any(k.startswith(('src.ops.scheduling', 'src.ops.research_services',
+                             'src.ops.artifact_exchange.production_sync',
+                             'src.ops.artifact_exchange.research', 'src.res.model.',
+                             'src.res.services.composition.research')) for k in sys.modules)
+""")
+
     def test_positions_membership_and_trading_load_only_needed_dependencies(self):
         self._run("""
 import sys

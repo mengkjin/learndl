@@ -207,7 +207,7 @@ class StorageInsightsExchangeTest(TestCase):
     def test_daily_hook_only_reads_existing_report_even_if_data_incomplete(self):
         from src.api.pkgs.data import DataAPI
         from src.api.pkgs.update import UpdateAPI
-        from src.ops.artifact_exchange import production, storage_insights
+        from src.ops.artifact_exchange import production_sync, storage_insights
         from src.ops.scheduling.config import resolve_entrypoint
         from src.proj import Logger, MACHINE, PATH
         from src.proj.util.filesys.shared_sync import SharedSync
@@ -220,18 +220,18 @@ class StorageInsightsExchangeTest(TestCase):
               patch.object(DataAPI, 'is_updated', return_value=False) as updated,
               patch.object(MACHINE, 'updatable', True),
               patch.object(PATH, 'production', self.root),
-              patch.object(production, 'sync_current_safe') as production_sync,
+              patch.object(production_sync, 'sync_current_safe') as sync,
               patch.object(storage_insights, 'log_summary') as summary,
               patch('src.proj.util.filesys.storage_report.scan_storage') as scanner,
               patch.object(Logger, 'error') as error):
             self.assertEqual(main().outcome, 'success')
-            production_sync.assert_not_called()
+            sync.assert_not_called()
             summary.assert_called_once_with(self.root)
             scanner.assert_not_called()
             error.assert_not_called()
             updated.return_value = True
             self.assertEqual(main().outcome, 'success')
-            production_sync.assert_called_once_with()
+            sync.assert_called_once_with()
             self.assertEqual(summary.call_count, 2)
             scanner.assert_not_called()
             error.assert_not_called()

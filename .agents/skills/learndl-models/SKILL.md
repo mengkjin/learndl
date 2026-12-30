@@ -127,6 +127,8 @@ A YAML assertion that `enabled: true` exists, or Mock callback kwargs alone, doe
 
 ## Research artifact delivery
 
+For production predictions and portfolio reports, import `output_saved` and `batch_outputs` from `src.res.services`. Pass through the save result and use `@batch_outputs()` for grouped writes. Keep reads and explicit local column repairs free of publication.
+
 When adding or changing research result outputs, use
 [learndl-artifact-exchange](../learndl-artifact-exchange/SKILL.md) for batch identity,
 completed snapshots, Syncthing publication and experiment-panel archival.

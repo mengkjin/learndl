@@ -187,7 +187,7 @@ class CallbackUniverseReuseTest(unittest.TestCase):
         )
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("src.res.portfolio.construction.annual_inputs._root", return_value=Path(tmp)),
+            patch("src.res.portfolio.construction.annual_store.cache_root", return_value=Path(tmp)),
             patch.object(Universe, "get") as get_universe,
             patch("src.res.factor.api.FactorTestAPI.run_test") as run,
         ):

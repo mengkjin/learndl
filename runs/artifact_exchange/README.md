@@ -400,6 +400,10 @@ CLI 或控制进程入口（8500）会启动并打开项目控制台（8505）�
 
 ### 生产权重、预测和组合
 
+新增组合、交易或预测输出时，调用 [output_saved(path, result)](../../src/res/services/composition/outputs.py)，原样传入保存返回的布尔值或 Future。独立调用即时处理，`with batch_outputs()` 或 `@batch_outputs()` 在最外层退出时处理已保存的文件，包括后续业务步骤失败的情形。保存失败的文件不发布。任务内日志沿用当前任务，独立运行使用项目日志。
+
+[生产发布](../../src/ops/artifact_exchange/production.py)维护路径白名单、版本匹配和交付回执。[主动同步](../../src/ops/artifact_exchange/production_sync.py)在日更或显式同步时先重试已准备的包，再盘点已批准模型及本地输出。
+
 预测读取在内存中识别历史列名，缺日回退不产生新预测。单个本地文件的[显式修复](../../doc/workflows/training_run.md#prediction-reads-and-repairs)不触发交付。原始生产写入仍在最外层批次提交已完成的文件。FactorSeq 验证与训练邮件由[专用交付模块](../../src/ops/artifact_exchange/factor_sequence.py)按原回执发送。
 
 生产投递使用 `artifact_exchange/production/<source_host>/`。模型在生产审批提交后

@@ -13,6 +13,7 @@ from typing import Any
 
 from src.shared.class_property import class_property
 from src.res.model.bindings import factories
+from src.res.services import output_saved
 from .build_state import BuildState
 from src.shared.file_ops import real_tree
 from src.proj import PATH , DB , CALENDAR , Const , Logger , Base , Save , Load , Dates
@@ -439,7 +440,7 @@ class PredictorPath(ModelPath , Base.BoundLogger):
         saved = DB.save(df , 'pred' , self.pred_name , date , overwrite = overwrite ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 1 , reason = reason)
         if saved and not self.is_short_test:
-            factories.services().saved(DB.path('pred' , self.pred_name , date))
+            output_saved(DB.path('pred' , self.pred_name , date))
 
     def prediction_column(self, columns: list[str]) -> str:
         """Resolve one legacy name without guessing between model builds."""
@@ -464,7 +465,7 @@ class PredictorPath(ModelPath , Base.BoundLogger):
         saved = Save.df(df , path , overwrite = overwrite , prefix = 'Model FMP' ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 1)
         if not self.is_short_test:
-            factories.services().saved(path , saved)
+            output_saved(path , saved)
 
     def load_fmp(self , date : int , **kwargs) -> pd.DataFrame:
         """load model factor portfolios for a given date (multiple portfolios in one dataframe)"""

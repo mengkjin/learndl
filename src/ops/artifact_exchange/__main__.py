@@ -80,7 +80,7 @@ def main(argv=None):
     elif args.command == 'retry':
         output = retry(config)
     elif args.command == 'sync-production':
-        from .production import sync_current
+        from .production_sync import sync_current
         output = sync_current(config)
     elif args.command == 'migrate-results':
         output = migration(args.action, config)

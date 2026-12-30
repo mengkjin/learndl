@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple, Protocol
-from functools import wraps
 from collections.abc import Callable, Mapping
 
 if TYPE_CHECKING:
-    from concurrent.futures import Future
     from contextlib import AbstractContextManager
     from pathlib import Path
     from re import Pattern
@@ -30,8 +28,6 @@ class ModelServices(Protocol):
     def require_training_cuda(self) -> None: ...
     def final_model_delivery(self) -> AbstractContextManager[None]: ...
     def publish_approved_model(self, base: Path) -> None: ...
-    def batch_outputs(self) -> AbstractContextManager[None]: ...
-    def saved(self, path: Path, result: bool | Future[bool] = True) -> None: ...
 
 
 class ExperimentServices(Protocol):
@@ -59,15 +55,6 @@ class ModelFactories(NamedTuple):
     predictor: Callable[[], type[ArchivedPredictorModel]]
     components: ModelComponents
     managed_training_context: Callable[[], TrainingOperations]
-
-    def batch_outputs[**P, R](self, function: Callable[P, R]) -> Callable[P, R]:
-        """Acquire the delivery scope at call time, never while importing a predictor."""
-        @wraps(function)
-        def wrapped(*args: P.args, **kwargs: P.kwargs) -> R:
-            with self.services().batch_outputs():
-                return function(*args, **kwargs)
-
-        return wrapped
 
 
 factories: ModelFactories

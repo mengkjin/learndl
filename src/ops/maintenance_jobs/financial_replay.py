@@ -16,7 +16,8 @@ import pandas as pd
 
 from src.ops.factor_replay import parallel_values, worker_limit
 from src.ops.factor_replay_worker import Value
-from src.ops.financial_version_replay import REVIEWED_REPLAY, check_factor_difference
+from src.ops.financial_replay_admission import REVIEWED_REPLAY
+from src.ops.financial_version_replay import check_factor_difference
 from src.ops.maintenance_stages import StageReports, bounds, namespace, progress, receipt_revisions, stage, stat_receipt_dates
 from src.ops.nightly_factor_repair import Repair, _factor_groups, _fingerprint, _INTRADAY, _stats
 from src.ops.nightly_maintenance import disk_reserve_gib
@@ -34,7 +35,8 @@ from src.res.factor.calculator import FactorCalculator
 from src.res.factor.calculator.factor_calc import existing_factor_inputs
 from src.res.factor.defs.stock.level1.behavior import momentum_umr_new
 from src.res.risk.cne5 import TuShareCNE5_Calculator
-from .financial_archive import REPLAY_REVISION as _FULL_REVISION, issuer_additions, replay_conflict_archive
+from .financial_archive import issuer_additions, replay_conflict_archive
+from .financial_journal import REPLAY_REVISION as _FULL_REVISION
 from .financial_conflicts import audit_conflicts, audit_focus, verify_focus
 from .financial_delta import EARNINGS_FACTORS, HISTORY_CONTRACT, followup_windows, pending_rechecks, priority_plan, record_corrections
 from .financial_handoff import HandoffScope, ReplayHandoff, publication_order

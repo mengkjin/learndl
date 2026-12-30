@@ -118,7 +118,7 @@ class ParallelReplayTest(TestCase):
         folder = Path(self.enterContext(TemporaryDirectory()))
         # As in run_full, the coordinator initializes the shared WAL before spawning.
         self.archive = folder / 'conflicts.sqlite'
-        self.enterContext(patch.object(financial_archive, '_folder', return_value=folder))
+        self.enterContext(patch.object(financial_archive, 'journal_path', return_value=self.archive))
         self.enterContext(financial_archive.replay_conflict_archive())
         self.history = FamilyTimings(folder / 'timings.sqlite')
         self.enterContext(patch.object(factor_replay, 'FamilyTimings', return_value=self.history))
@@ -355,7 +355,7 @@ def _synthetic_worker(fail: bool, slow: bool, folder: str) -> None:
         sleep(1.3)
         return pd.Series([cutoff])
 
-    with (patch.object(financial_archive, '_folder', return_value=Path(folder)),
+    with (patch.object(financial_archive, 'journal_path', return_value=Path(folder) / 'conflicts.sqlite'),
           patch.object(financial_data, '_latest_observation', side_effect=snapshot),
           patch.object(FactorCalculator, 'get', side_effect=Factor),
           patch.object(factor_replay_worker, 'replay_identity', side_effect=after_import)):
