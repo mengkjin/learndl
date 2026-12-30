@@ -3,9 +3,11 @@
 ## Module and configuration boundaries
 
 `src/ops` owns the watchdog, CLI recovery and scheduling control (workers,
-installation, admission, recovery, Git updates and autofix). `src/api/task_monitor`
-owns the monitor UI, queries and output cache. Former scheduling forwarding modules
-have been removed; all scheduling commands use `src.ops.scheduling`.
+installation, admission, recovery, Git updates and autofix). Use `src.ops.scheduling`
+for scheduling commands. Workers use `src.ops.tasks` for snapshots, output storage,
+remote archives and patch progress. The monitor UI in `src/api/task_monitor`
+filters and pages these results. Keep worker imports independent of the UI.
+See [task and operations boundaries](../../doc/architecture.md#任务与运维边界).
 Publish source and installed entrypoints together in an idle maintenance window.
 Historical service snapshots remain readable for rollback with matching old code.
 General mail, script locks and task database helpers remain in their existing packages.

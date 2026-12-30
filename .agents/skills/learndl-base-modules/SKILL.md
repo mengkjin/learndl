@@ -70,6 +70,8 @@ before adding an encoder, replacing an existing file, or handling a legacy index
 
 ## Lightweight shared utilities
 
+Keep `src.proj` and `src.data` independent of `src.ops`. Read task scope from `src.proj.util.script.task_context.CURRENT_TASK`. The optional memory tracker consults the current task’s email setting. Use `src.shared.artifact_config` for exchange roles and limits.
+
 - `src/shared/file_ops.py`: atomic file publication and directory sync.
 - `src/shared/resource/memory.py`: process memory measurements, cgroup headroom and budget calculation. Data block allocation policy lives in `src/data/util/memory_guard.py`.
 - `src/shared/duration.py`, `dynamic_import.py`, `cached_properties.py`, `singleton.py`, `filtered.py`: standalone timing, module loading and Python primitives.

@@ -28,7 +28,7 @@ from src.proj import MACHINE, PATH, Logger
 from src.proj.util.script.script_lock import ScriptLock
 
 if TYPE_CHECKING:
-    from src.api.task_monitor.output import OutputCache
+    from src.ops.tasks.output import OutputStore
 
 __all__ = [
     'WatchdogJob', 'JobResult', 'default_jobs', 'run_watchdog', 'main',
@@ -74,7 +74,7 @@ class WatchdogJob:
 @dataclass
 class _WatchdogContext:
     task_db: _TaskRepository
-    cache: OutputCache
+    cache: OutputStore
     units: Sequence[str]
     previous_check: float
     unit_checker: Callable[[str], tuple[bool, str]]
@@ -217,7 +217,7 @@ def _run_email_outbox(context: _WatchdogContext) -> JobResult:
             inspect_health, read_health, refresh_dependencies,
         )
         from src.ops.scheduling.config import installed_config
-        from src.api.pkgs.notification import NotificationAPI
+        from src.ops.scheduling.model_update_notifications import model_update_warnings
 
         try:
             health = read_health()
@@ -230,7 +230,7 @@ def _run_email_outbox(context: _WatchdogContext) -> JobResult:
                     Logger.warning(str(exc))
             health = read_health()
             if config := installed_config():
-                NotificationAPI.model_update_warnings(health, host=config['host'], timezone=config['timezone'])
+                model_update_warnings(health, host=config['host'], timezone=config['timezone'])
         except Exception as exc:
             Logger.warning(f'Model update warning inspection failed: {exc}')
     try:
@@ -442,7 +442,7 @@ def _freeze_alert_batch(task_db: _TaskRepository, pending_tasks: set[str], new_u
 def _deliver_alert_batch(batch: dict, email_sender: Callable[..., bool] | None, *, attempt_smtp: bool) -> bool:
     """Retain each notification independently and resume SMTP with its original delivery ID."""
     from src.proj.util.web.emailer import Email
-    from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
+    from src.proj.util.web.mail_notifications import publisher_wants_mail
 
     key = 'watchdog-alert:' + batch['id']
     attachments = [Path(path) for path in batch['attachments']]
@@ -528,7 +528,7 @@ def _deliver_alerts(
 
 
 def run_watchdog(
-    *, task_db: _TaskRepository | None = None, cache: OutputCache | None = None,
+    *, task_db: _TaskRepository | None = None, cache: OutputStore | None = None,
     units: Sequence[str] | None = None, state_path: Path | None = None,
     email_sender: Callable[..., bool] | None = None,
     unit_checker: Callable[[str], tuple[bool, str]] = _check_unit,
@@ -537,9 +537,9 @@ def run_watchdog(
     """Run due watchdog jobs, persist health, then deliver aggregated alerts."""
     task_db = task_db or TaskDatabase()
     if cache is None:
-        from src.api.task_monitor.output import OutputCache
+        from src.ops.tasks.output import OutputStore
 
-        cache = OutputCache()
+        cache = OutputStore()
     state_path = state_path or _default_state_path()
     state = _load_state(state_path)
     check_time = time.time() if now is None else now
@@ -653,7 +653,7 @@ def run_watchdog(
     timeout_delivered = deliver_timeout_events(email_sender)
     from src.ops.scheduling.install_request import deliver as deliver_installation_alerts
     deliver_installation_alerts(email_sender)
-    from src.api.task_monitor.interactive import maintain
+    from src.ops.tasks.interactive import maintain
     from src.ops.cli_recovery import deliver as deliver_cli_alerts
     interactive_delivered = maintain(task_db, email_sender)
     cli_delivered = deliver_cli_alerts(email_sender)

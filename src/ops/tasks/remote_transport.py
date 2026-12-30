@@ -11,10 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.ops.artifact_exchange.share import EXPIRING_TASK_LOGS, RUNTIME_STATE, TASK_LOGS
-from src.ops.tasks.log_handoff import task_key as task_key
+from .log_handoff import task_key
 from src.shared.file_ops import atomic_json
 
-__all__ = ['CHUNK_BYTES', 'ROUND_BYTES', 'RETENTION', 'task_key', 'handoff_path', 'Publisher']
+__all__ = ['CHUNK_BYTES', 'ROUND_BYTES', 'RETENTION', 'handoff_path', 'Publisher']
 
 CHUNK_BYTES = 256 * 1024
 ROUND_BYTES = 4 * 1024 * 1024

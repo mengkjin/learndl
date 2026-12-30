@@ -190,7 +190,7 @@ def checkpoint(trainer, *, testing: bool = False,
     kind, worklist = _entry.get(), _worklist.get()
     managed = os.environ.get('LEARNDL_MANAGED_RUN')
     from src.proj import Save
-    from src.ops.artifact_exchange.research import CURRENT_TASK
+    from src.proj.util.script.task_context import CURRENT_TASK
     from src.res.model.lifecycle.manager import ModelLifecycle
     from src.res.model.lifecycle.state import _checksum
 

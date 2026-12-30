@@ -6,6 +6,8 @@
 
 ## 目录与协议
 
+共享角色和容量限制由 [Config](../../src/shared/artifact_config.py) 解析。邮件生产者通过 [mail_notifications](../../src/proj/util/web/mail_notifications.py) 保存不可变 MIME、附件校验信息和 SMTP 回执。运维端 [mail_spool](../../src/ops/artifact_exchange/mail_spool.py) 处理待投递记录，沿用原通知 ID 和重试规则。实验归档归 [experiment_archives](../../src/ops/artifact_exchange/experiment_archives.py)，任务日志的分卷、读取和确认由 [src.ops.tasks](../../src/ops/tasks/) 管理，归档无需启动控制台。
+
 两端共享 **`$HOME/workspace/Syncthing`**，Folder ID 为 `learndl-artifacts`，类型必须是 **Send & Receive**，文件版本保留关闭。
 
 ```text

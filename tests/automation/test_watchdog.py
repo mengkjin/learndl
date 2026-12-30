@@ -174,7 +174,7 @@ class TaskWatchdogTest(unittest.TestCase):
         self.task.source = 'cli-reconstruct'
         db = _FakeTaskDatabase({'train.py@1': {'status': 'killed'}}, {'train.py@1': self.task})
         sender = MagicMock(return_value=True)
-        with patch('src.api.task_monitor.interactive.maintain', return_value=True) as maintain:
+        with patch('src.ops.tasks.interactive.maintain', return_value=True) as maintain:
             self.assertTrue(self._run(db, sender, now=1000))
         maintain.assert_called_once_with(db, sender)
         sender.assert_not_called()

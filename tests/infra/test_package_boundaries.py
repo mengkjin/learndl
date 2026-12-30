@@ -45,11 +45,13 @@ def runtime_imports(tree: ast.AST, *, top_level: bool = False):
 class PackageBoundaryTest(unittest.TestCase):
     def assert_dependency_directions(self, root: Path):
         rules = [
-            ('src/data/preprocess', ('src.res', 'src.ops', 'src.data.maintenance')),
+            ('src/data/preprocess', ('src.data.maintenance',)),
             ('src/data/util/prices', ('src.data.loader', 'src.data.preprocess', 'src.data.update')),
             ('src/ops/artifact_exchange', ('src.res.experimental.rl',)),
             ('src/shared', ('src.proj', 'src.data', 'src.res', 'src.ops', 'src.api')),
-            ('src/ops/model_management', ('src.api',)),
+            ('src/ops', ('src.api',)),
+            ('src/data', ('src.ops', 'src.api', 'src.res')),
+            ('src/proj', ('src.api', 'src.ops', 'src.res', 'src.data')),
         ]
         violations = []
         for directory, forbidden in rules:
@@ -57,7 +59,12 @@ class PackageBoundaryTest(unittest.TestCase):
                 for node in ast.walk(ast.parse(path.read_text())):
                     if not isinstance(node, (ast.Import, ast.ImportFrom)):
                         continue
-                    for name in imported_modules(path, node, root=root):
+                    names = imported_modules(path, node, root=root)
+                    if isinstance(node, ast.ImportFrom) and node.module:
+                        # Also catch "from src import api" and package-relative equivalents.
+                        names.extend(f'{base}.{alias.name}' for base in tuple(names)
+                                     for alias in node.names if base == 'src')
+                    for name in names:
                         if any(name == prefix or name.startswith(f'{prefix}.') for prefix in forbidden):
                             violations.append((path.relative_to(root).as_posix(), node.lineno, name))
         if violations:
@@ -74,10 +81,14 @@ class PackageBoundaryTest(unittest.TestCase):
             shared.mkdir(parents=True)
             (shared / 'b.py').write_text('from src.data import sample\n')
             (shared / 'a.py').write_text('import src.api, src.res\nimport src.proj\n')
+            operations = root / 'src/ops'
+            operations.mkdir()
+            (operations / 'job.py').write_text('def start():\n    from src import api\n')
             with self.assertRaises(AssertionError) as error:
                 self.assert_dependency_directions(root)
             self.assertEqual(str(error.exception).splitlines(), [
-                '4 forbidden dependencies',
+                '5 forbidden dependencies',
+                'src/ops/job.py:2 imports src.api',
                 'src/shared/a.py:1 imports src.api',
                 'src/shared/a.py:1 imports src.res',
                 'src/shared/a.py:2 imports src.proj',
@@ -90,19 +101,33 @@ class PackageBoundaryTest(unittest.TestCase):
         modules = [name for node in ast.parse(code).body for name in imported_modules(source, node)]
         self.assertEqual(modules, ['src.ops', 'src.api', 'src.data.preprocess.core'])
 
-    def test_base_import_and_research_boundaries(self):
-        rules = (
-            ('src/proj', ('src.api', 'src.ops', 'src.res', 'src.data'), True),
-            ('src/res', ('src.api',), False),
-        )
-        for directory, forbidden, top_level in rules:
-            for path in (ROOT / directory).rglob('*.py'):
-                for node in runtime_imports(ast.parse(path.read_bytes()), top_level=top_level):
-                    for name in imported_modules(path, node):
-                        self.assertFalse(
-                            any(name == prefix or name.startswith(f'{prefix}.') for prefix in forbidden),
-                            f'{path.relative_to(ROOT)} imports {name}',
-                        )
+    def test_research_does_not_import_api(self):
+        for path in (ROOT / 'src/res').rglob('*.py'):
+            for node in runtime_imports(ast.parse(path.read_bytes())):
+                for name in imported_modules(path, node):
+                    self.assertFalse(name == 'src.api' or name.startswith('src.api.'),
+                                     f'{path.relative_to(ROOT)} imports {name}')
+
+    def test_patch_snapshot_and_workers_run_without_ui(self):
+        subprocess.run([sys.executable, '-B', '-c', """
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from src.ops.tasks import patch_progress
+from src.ops import patch_ledger
+with TemporaryDirectory() as folder:
+    runtime = Path(folder) / 'runtime'
+    assert patch_progress.snapshot(Path(folder), runtime) is None
+    assert not runtime.exists()
+assert 'src.ops.version_patch' not in sys.modules
+from src.ops import version_patch, watchdog, patch_services
+from src.ops.scheduling import auxiliary, manual_pull
+from src.ops.tasks import interactive, remote, remote_archive, output
+from src.ops.debug_knowledge import shadow
+assert version_patch.MigrationError is patch_ledger.MigrationError
+assert version_patch.status is patch_ledger.status
+assert not any(k == 'src.api' or k.startswith('src.api.') for k in sys.modules)
+"""], cwd=ROOT, check=True, timeout=60)
 
     def test_runtime_imports_distinguish_lazy_type_and_demo_code(self):
         tree = ast.parse("""

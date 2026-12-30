@@ -5,7 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src.api.task_monitor.remote import Publisher, CHUNK_BYTES, RETENTION, read_volume, retain_log, task_key
+from src.ops.tasks.remote import read_volume
+from src.ops.tasks.log_handoff import retain_log, task_key
+from src.ops.tasks.remote_transport import Publisher, CHUNK_BYTES, RETENTION
 from tests.task_monitor.test_core import _create_database
 
 
@@ -41,7 +43,7 @@ class RemotePublicationTest(unittest.TestCase):
 
     def test_idle_schedule_log_marker_deduplicates_without_a_database_link(self):
         from src.api.task_monitor.core import TaskMonitorRepository
-        from src.api.task_monitor.remote import collect
+        from src.ops.tasks.remote import collect
         from src.api.task_monitor.web_api import TaskCenter
         from src.ops.scheduling.runtime import RunStore
         from tests.task_monitor.test_core import _create_database
@@ -142,7 +144,7 @@ class RemotePublicationTest(unittest.TestCase):
         one_day = 24 * 3600
         self.log.write_text('finished before the upgrade\n')
         self.task['status'] = 'complete'
-        with patch('src.api.task_monitor.remote_transport.RETENTION', one_day):
+        with patch('src.ops.tasks.remote_transport.RETENTION', one_day):
             task = self.tick()
         state_path = self.publisher.private / 'state.json'
         state = json.loads(state_path.read_text())
@@ -162,7 +164,7 @@ class RemotePublicationTest(unittest.TestCase):
 
     def test_published_queue_entries_disappear_when_linked_or_deferred(self):
         from src.api.task_monitor.core import TaskMonitorRepository
-        from src.api.task_monitor.remote import collect
+        from src.ops.tasks.remote import collect
         from src.ops.scheduling.runtime import RunStore
 
         runtime = self.root / 'runtime'
@@ -238,7 +240,7 @@ class RemotePublicationTest(unittest.TestCase):
         self.assertEqual(pending.read_text(), 'last output\n')
 
     def test_catchup_budget_and_retry_after_cursor_write_failure(self):
-        from src.api.task_monitor import remote_transport as transport
+        from src.ops.tasks import remote_transport as transport
         self.log.write_bytes(b'x' * (transport.ROUND_BYTES + 41))
         original = transport.atomic_json
         def fail_cursor(path, value):
@@ -258,7 +260,7 @@ class RemotePublicationTest(unittest.TestCase):
         self.assertEqual(''.join(chunks).encode(), self.log.read_bytes())
 
     def test_old_pending_task_is_collected_after_long_outage(self):
-        from src.api.task_monitor.remote import collect
+        from src.ops.tasks.remote import collect
         from src.api.task_monitor.core import TaskMonitorRepository
         database = self.root / 'tasks.sqlite'
         _create_database(database, [('run-1', 'train.py', 'python train.py', 1, 'complete',
@@ -279,7 +281,7 @@ class RemotePublicationTest(unittest.TestCase):
         self.assertEqual(stamps, {path: path.stat().st_mtime_ns for path in paths})
 
     def test_two_stage_merge_retains_three_raw_fragments_and_cached_bytes(self):
-        from src.api.task_monitor.remote_reader import RemoteCache
+        from src.ops.tasks.remote_reader import RemoteCache
         cache = RemoteCache()
         self.log.write_bytes(b'')
         for index in range(259):
@@ -298,7 +300,7 @@ class RemotePublicationTest(unittest.TestCase):
         self.assertEqual(fresh.read(self.publisher.shared, task, 0, task['offset']), self.log.read_bytes())
 
     def test_incomplete_transport_recovers_when_replacement_arrives(self):
-        from src.api.task_monitor.remote_reader import RemoteCache
+        from src.ops.tasks.remote_reader import RemoteCache
         self.log.write_bytes(b'')
         for index in range(67):
             with self.log.open('ab') as output:
@@ -355,16 +357,20 @@ class RemotePublicationTest(unittest.TestCase):
         self.assertFalse((self.publisher.private / 'journal.json').exists())
 
     def test_render_cache_survives_automatic_refresh_and_has_memory_limit(self):
-        from src.api.task_monitor.remote_reader import RemoteCache
+        from src.api.task_monitor.remote_output import RemoteOutputCache
         self.log.write_text('cached output\n')
         task = self.tick()
-        cache = RemoteCache(max_bytes=64)
+        cache = RemoteOutputCache(max_bytes=64)
         first = cache.render(self.publisher.shared, task, 0, task['offset'])
         with patch.object(Path, 'open', side_effect=AssertionError('Unexpected history read')), \
-             patch('src.api.task_monitor.output.sanitize_inline_html', side_effect=AssertionError('Unexpected parsing')):
+             patch('src.ops.tasks.output.sanitize_inline_html', side_effect=AssertionError('Unexpected parsing')):
             self.assertEqual(cache.render(self.publisher.shared, task, 0, task['offset']), first)
         cache.clear_task(self.publisher.shared, task['task_id'])
         self.assertEqual(cache.total, 0)
+        self.assertEqual(cache.render(self.publisher.shared, task, 0, task['offset']), first)
+        cache.prune(self.publisher.shared, set())
+        self.assertEqual(cache.total, 0)
+        self.assertFalse(cache.rendered)
         with self.log.open('ab') as output:
             output.write(b'x' * 100)
         task = self.tick(115)
@@ -372,7 +378,7 @@ class RemotePublicationTest(unittest.TestCase):
         self.assertLessEqual(cache.total, cache.max_bytes)
 
     def test_metadata_is_parsed_only_when_file_changes(self):
-        from src.api.task_monitor.remote_reader import RemoteCache
+        from src.ops.tasks.remote_reader import RemoteCache
         self.log.write_text('metadata\n')
         self.tick()
         path = self.publisher.shared / 'index.json'
@@ -412,7 +418,8 @@ class RemotePublicationTest(unittest.TestCase):
     def test_worker_drains_restart_backlog_without_waiting_for_next_timer(self):
         from types import SimpleNamespace
         from src.ops.artifact_exchange.core import Config
-        from src.api.task_monitor.remote import publish_once, ROUND_BYTES
+        from src.ops.tasks.remote import publish_once
+        from src.ops.tasks.remote_transport import ROUND_BYTES
         self.log.write_bytes(b'first')
         self.tick()
         with self.log.open('ab') as output:
@@ -420,9 +427,9 @@ class RemotePublicationTest(unittest.TestCase):
         config = Config(state=self.root / 'private', shared_root=self.root / 'shared', source_host='server',
                         enabled=True, role='publisher')
         repository = SimpleNamespace(runtime_dir=self.root / 'runtime')
-        with patch('src.api.task_monitor.remote.settings', return_value=(config, True)), \
-             patch('src.api.task_monitor.core.TaskMonitorRepository', return_value=repository), \
-             patch('src.api.task_monitor.remote.collect', return_value=[self.task]), \
+        with patch('src.ops.tasks.remote.settings', return_value=(config, True)), \
+             patch('src.ops.tasks.remote.TaskRecords', return_value=repository), \
+             patch('src.ops.tasks.remote.collect', return_value=[self.task]), \
              patch('src.ops.scheduling.worker_bootstrap.wait_for_code', return_value=False):
             self.assertEqual(publish_once(), 0)
         state = json.loads((self.publisher.private / 'state.json').read_text())

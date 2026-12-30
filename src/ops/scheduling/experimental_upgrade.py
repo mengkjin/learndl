@@ -5,10 +5,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.ops.version_patch import PATCH_DIRECTORY, VERSION_FILE, code_version, parse_code_version, version_key
+from src.ops.patch_ledger import PATCH_DIRECTORY, VERSION_FILE, code_version, parse_code_version, version_key
 from src.shared.experimental_version import MANIFEST, display_version, history, local_revision
 
-__all__ = ['Transition', 'classify', 'verify_checkout', 'manifest_at']
+__all__ = ['Git', 'Transition', 'classify', 'verify_checkout', 'manifest_at']
 
 Git = Callable[[list[str]], str]
 

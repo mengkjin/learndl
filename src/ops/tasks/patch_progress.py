@@ -11,7 +11,7 @@ from typing import Required, TypedDict
 
 import portalocker
 
-from src.ops import version_patch
+from src.ops import patch_ledger
 from src.shared.experimental_version import display_version, local_revision
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.console import logger
@@ -72,13 +72,13 @@ def _execution_lease_held(runtime):
 
 def snapshot(root: Path, runtime: Path, *, details: bool = False) -> PatchSummary | None:
     try:
-        ledger = version_patch.ledger_path(runtime)
+        ledger = patch_ledger.ledger_path(runtime)
         if not ledger.parent.exists():
             return None
-        state = version_patch.status(root, runtime)
+        state = patch_ledger.status(root, runtime)
         attempt = state['failed']
         recorded_only = attempt and attempt['status'] == 'running' and not _execution_lease_held(runtime)
-    except (version_patch.MigrationError, OSError, sqlite3.Error, ValueError, SyntaxError) as exc:
+    except (patch_ledger.MigrationError, OSError, sqlite3.Error, ValueError, SyntaxError) as exc:
         return {'status': 'unavailable', 'error': str(exc), 'sampled_at': time.time()}
 
     pending = state['pending']
@@ -88,7 +88,7 @@ def snapshot(root: Path, runtime: Path, *, details: bool = False) -> PatchSummar
         phase = 'ready'
     elif state['baseline'] is None:
         phase = 'uninitialized'
-    elif any(version_patch.version_key(row['patch'].split('/')[0]) > version_patch.version_key(state['applied'])
+    elif any(patch_ledger.version_key(row['patch'].split('/')[0]) > patch_ledger.version_key(state['applied'])
              for row in state['records']):
         phase = 'partial'
     else:
@@ -155,8 +155,8 @@ def project_snapshot(root: Path, runtime: Path) -> PatchSummary:
         result = {'status': 'not_reported', 'sampled_at': time.time()}
     if 'target' not in result:
         try:
-            result['target'] = version_patch.code_version(root)
-        except (version_patch.MigrationError, OSError, ValueError, SyntaxError):
+            result['target'] = patch_ledger.code_version(root)
+        except (patch_ledger.MigrationError, OSError, ValueError, SyntaxError):
             pass
     if 'target' in result:
         try:
@@ -172,7 +172,7 @@ def project_snapshot(root: Path, runtime: Path) -> PatchSummary:
 
 def publish(root, runtime, config):
     """A missing share or failed status read must never change a patch outcome."""
-    from .remote_transport import task_key
+    from .log_handoff import task_key
 
     try:
         path = RUNTIME_STATE.root(config.shared_root) / task_key(config.source_host) / FILENAME
@@ -182,7 +182,7 @@ def publish(root, runtime, config):
 
 
 def publisher(root, runtime):
-    from .remote import settings
+    from .log_handoff import settings
 
     try:
         config, enabled = settings(runtime)

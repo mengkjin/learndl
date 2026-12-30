@@ -130,7 +130,7 @@ def deliver(context, sender):
     from .git_update import deliver_update_emails
     from .autofix import deliver as deliver_autofix
     from .maintenance_gate import configured
-    from src.api.task_monitor.interactive import maintain
+    from src.ops.tasks.interactive import maintain
     from src.ops.cli_recovery import deliver as deliver_cli
     # An unavailable queue must not prevent delivery from the remaining queues.
     from src.ops.maintenance_work import deliver as deliver_data_maintenance
@@ -157,14 +157,14 @@ def worker(name):
 
         return reports_worker()
     if name == 'remote_monitor':
-        from src.api.task_monitor.remote import publish_once
+        from src.ops.tasks.remote import publish_once
         return publish_once()
     from .priority import enabled
     if not enabled():
         return 0
     from src.ops.watchdog import (_WatchdogContext, _load_state, _save_state,
                                               _run_cli_recovery, _run_task_monitor_cache, _run_email_outbox)
-    from src.api.task_monitor.output import OutputCache
+    from src.ops.tasks.output import OutputStore
     from src.ops.tasks.task import TaskDatabase
     from src.proj.util.web.emailer import Email
     directory = runtime_dir() / 'auxiliary'
@@ -181,7 +181,7 @@ def worker(name):
                 return 0
             state.update(status='running', last_attempt=now)
             _save_state(path, state)
-            context = _WatchdogContext(TaskDatabase(), OutputCache(), [], now, lambda _: (True, ''), config)
+            context = _WatchdogContext(TaskDatabase(), OutputStore(), [], now, lambda _: (True, ''), config)
             errors = []
             try:
                 if due:

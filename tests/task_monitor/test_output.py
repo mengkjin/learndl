@@ -11,8 +11,9 @@ import time
 import unittest
 from pathlib import Path
 
-from src.api.task_monitor.output import (
-    MAX_RECORD_CHARS, OutputCache, parse_live_output, sanitize_inline_html,
+from src.api.task_monitor.output import OutputCache
+from src.ops.tasks.output import (
+    MAX_RECORD_CHARS, parse_live_output, sanitize_inline_html,
 )
 
 

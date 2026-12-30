@@ -6,7 +6,7 @@ from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from uuid import uuid4
-from typing import ClassVar, Any
+from typing import ClassVar, Any, TYPE_CHECKING
 from collections.abc import Callable
 
 from src.proj.env import MACHINE , Proj
@@ -16,8 +16,9 @@ from src.proj.cal import CALENDAR
 from src.proj.bases import BoundLogger
 from src.proj.db import Save
 from src.proj.util.script.result import ScriptResult, TrainingCudaUnavailable
+from src.proj.util.script.task_context import CURRENT_TASK
 
-__all__ = ['AutoRunTask']
+__all__ = ['TaskName', 'TaskKey', 'AutoRunCatchers', 'AutoRunTask']
 
 class TaskName:
     def __get__(self, instance: AutoRunTask | None, owner: type[AutoRunTask]) -> str:
@@ -110,11 +111,16 @@ class AutoRunTask(BoundLogger):
     """
     # Tasks may replace SMTP delivery without changing the default outbox path.
     email_sender: Callable[..., bool] | None = None
-    task_name = TaskName()
-    task_key = TaskKey()
+    if TYPE_CHECKING:
+        task_name: str
+        task_key: str | None
+    else:
+        task_name = TaskName()
+        task_key = TaskKey()
     _latest: ClassVar[AutoRunTask | None] = None
     _name: str
     _key: Any
+    _artifact_delivery: object | None
 
     def __init__(
         self , 
@@ -164,7 +170,6 @@ class AutoRunTask(BoundLogger):
             self._artifacts.append(spec)
 
     def __enter__(self):
-        from src.ops.artifact_exchange.research import CURRENT_TASK
         self.init_time = datetime.now()
         self.func_return = None
         self.result = None
@@ -201,7 +206,6 @@ class AutoRunTask(BoundLogger):
         return self
 
     def __exit__(self, exc_type, exc_value, exc_traceback):
-        from src.ops.artifact_exchange.research import CURRENT_TASK
         try:
             return self._finish_task(exc_type, exc_value, exc_traceback)
         finally:
@@ -420,7 +424,7 @@ class AutoRunTask(BoundLogger):
             from src.ops.scheduling.data_maintenance import configured
             if configured():
                 return
-        from src.ops.artifact_exchange.mail_archive import enabled
+        from src.proj.util.web.mail_notifications import enabled
         from src.ops.mail_policy import routine_task
         skipped = self.execution_status == 'Skipped'
         archive_only = self.kwargs.get('mail_sync') is not None and enabled(self)
@@ -481,7 +485,6 @@ class AutoRunTask(BoundLogger):
     @classmethod
     def current(cls) -> AutoRunTask:
         """Return the autorun task for the script that is currently executing."""
-        from src.ops.artifact_exchange.research import CURRENT_TASK
 
         task = CURRENT_TASK.get()
         if not isinstance(task, cls):
@@ -491,7 +494,6 @@ class AutoRunTask(BoundLogger):
     @classmethod
     def get_value(cls , key : str) -> Any:
         """get the value of the key from the object or kwargs"""
-        from src.ops.artifact_exchange.research import CURRENT_TASK
 
         task = CURRENT_TASK.get() or cls._latest
         if task is None:

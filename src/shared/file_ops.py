@@ -1,12 +1,13 @@
 """Filesystem helpers for atomic writes and path validation."""
 from __future__ import annotations
+from hashlib import file_digest
 import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-__all__ = ['atomic_bytes', 'atomic_json', 'fsync_dir', 'real_tree', 'file_stat_fingerprint']
+__all__ = ['atomic_bytes', 'atomic_json', 'fsync_dir', 'real_tree', 'file_stat_fingerprint', 'file_sha256']
 
 
 @contextmanager
@@ -68,3 +69,9 @@ def file_stat_fingerprint(path: str | Path) -> list[str | int | None]:
         return [str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
     except FileNotFoundError:
         return [str(path), None]
+
+
+def file_sha256(path: str | Path) -> str:
+    """Read a file incrementally and return its SHA-256 digest as lowercase hex."""
+    with Path(path).open('rb') as stream:
+        return file_digest(stream, 'sha256').hexdigest()

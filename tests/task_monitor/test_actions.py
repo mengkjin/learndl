@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 import psutil
 
 from src.api.task_monitor.actions import KillTarget, kill_task, kill_unavailable_reason, prepare_kill
-from src.api.task_monitor.core import TaskSnapshot
+from src.ops.tasks.snapshots import TaskSnapshot
 from src.ops.scheduling import runtime
 
 

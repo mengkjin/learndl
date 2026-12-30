@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
-from uuid import uuid4
 
-from .core import ArtifactSpec, Config, atomic_json, component, publish_artifacts
+from .core import ArtifactSpec, Config, atomic_json, publish_artifacts
+from .share import component
 
-__all__ = ['DEFAULT_TASKS', 'freeze_task_attachments', 'enabled', 'mail_metadata', 'publish_archive']
+__all__ = ['DEFAULT_TASKS', 'freeze_task_attachments', 'publish_archive']
 
 # The published 0.7.2 patch uses this allowlist to recognize historical mail.
 DEFAULT_TASKS = {
@@ -20,19 +19,11 @@ DEFAULT_TASKS = {
 }
 
 
-def enabled(owner, override=None):
-    explicit = override if override is not None else getattr(owner, 'kwargs', {}).get('mail_sync')
-    if explicit is None:
-        return True
-    if isinstance(explicit, str):
-        return explicit.strip().lower() in ('true', 'yes', 'on', '1')
-    return bool(explicit)
-
-
 @contextmanager
 def freeze_task_attachments(owner):
     """Keep the original bytes available after artifact handoff edits the mail list."""
     from src.proj import Proj
+    from src.proj.util.web.mail_notifications import enabled
 
     owner._mail_original = []
     try:
@@ -66,24 +57,6 @@ def freeze_task_attachments(owner):
             yield
         finally:
             owner._mail_original = []
-
-
-def mail_metadata(owner, notification_id=None):
-    from src.shared.git import git_head
-
-    return {
-        'notification_id': notification_id or uuid4().hex, 'created_at': datetime.now(timezone.utc).isoformat(),
-        'task': owner.task_name if owner is not None else 'script_mail',
-        'status': owner.execution_status if owner is not None else 'unknown',
-        'task_run_id': getattr(owner, 'task_run_id', None),
-        'model_runs': getattr(owner, '_model_run_ids', []),
-        'script': getattr(owner, '_script_entry', None), 'revision': git_head(),
-        'started_at': owner.init_time.isoformat() if owner is not None else None,
-        'finished_at': owner.end_time.isoformat() if owner is not None and hasattr(owner, 'end_time') else None,
-        'source': owner.source if owner is not None else None,
-        'artifact_ids': [r['id'] for r in getattr(owner, '_artifact_results', []) if r.get('id')],
-        'smtp_status': 'unknown',
-    }
 
 
 def publish_archive(config, message, metadata, *, originals=(), historical_parts=(), prepare_only=False,

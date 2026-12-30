@@ -15,6 +15,7 @@ __all__ = [
     'unit_path',
     'next_times',
     'build_plan',
+    'inspect_plan',
     'atomic_json',
     'validate_unit',
     'apply_plan',
@@ -658,7 +659,7 @@ def _upgrade(host: str, config_dir: Path | None) -> int:
         raise ValueError(f'Run upgrade from the project checkout: {ROOT}')
 
     from .maintenance_gate import MaintenanceBusy
-    from src.api.cli.source_code import GitClearPull
+    from src.ops.scheduling.manual_pull import ManualPull
 
     directory = runtime_dir()
     directory.mkdir(parents=True, exist_ok=True)
@@ -669,13 +670,13 @@ def _upgrade(host: str, config_dir: Path | None) -> int:
             if contract_cutover(state_dir())[1]:
                 raise ValueError('A contract migration is in progress. Continue with the pinned migration script.')
             logger.info('Checking the current branch for upstream updates...')
-            target = GitClearPull.incoming_head()
+            target = ManualPull.incoming_head()
             if target is None:
                 target = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
                 logger.info('No new upstream commits. Checking the current checkout.')
             else:
                 logger.info(f'Pulling {target}. Git will discard tracked edits and untracked, non-ignored files.')
-                GitClearPull().run(target=target)
+                ManualPull().run(target=target)
             logger.info('Checking Watchdog installation. Git maintenance handles version patches in the background.')
             argv = [sys.executable, '-m', 'src.ops.scheduling.installer', 'defer', '--host', host,
                     '--approved-head', target]

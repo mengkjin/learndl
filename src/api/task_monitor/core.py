@@ -9,28 +9,18 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, TypeAlias
 
-import psutil
-
-from src.proj import PATH
 from src.shared.model_update_activity import MODEL_UPDATE, MODEL_UPDATE_COMMAND
-from src.api.task_monitor.output import parse_live_output
-from src.api.task_monitor.training_titles import is_production_update_script, is_schedule_script
-from src.ops.tasks.contracts import ACTIVE_STATUSES as RUN_ACTIVE, FINISHED_STATUSES as RUN_FINISHED
-from src.ops.tasks.launch import Launch, parse_launch
-from src.ops.tasks.task import TaskDatabase
+from src.ops.tasks.output import parse_live_output
+from src.ops.tasks.training_evidence import is_production_update_script, is_schedule_script
+from src.ops.tasks.contracts import ACTIVE_STATUSES as RUN_ACTIVE
+from src.ops.tasks.snapshots import (
+    ACTIVE_STATUSES, MONITOR_STATUS, TaskRecords, TaskSnapshot, script_name,
+)
 
 TaskStatus: TypeAlias = Literal['running', 'complete', 'error', 'killed', 'skipped', 'paused']
 TimeWindow: TypeAlias = Literal['history', 'last_day', 'last_week', 'last_month']
 PageCursor: TypeAlias = tuple[float, str]
 
-ACTIVE_STATUSES = frozenset(RUN_ACTIVE)
-FINISHED_STATUSES = frozenset(RUN_FINISHED)
-BACKGROUND_SOURCES = frozenset(('bash', 'cron', 'nohup', 'systemd', 'autofix', 'watchdog'))
-# Older autorun versions reported a completed-day skip as their sole error conclusion.
-LEGACY_DAILY_SKIP = ('task daily_update_' + '[0-9]' * 8
-                     + ' is forfeit, most likely due to finished autoupdate, skip daily update')
-MONITOR_STATUS = (f"CASE WHEN status='error' AND exit_code=1 AND exit_error GLOB '{LEGACY_DAILY_SKIP}' "
-                  "THEN 'skipped' ELSE status END")
 TIME_WINDOW_SECONDS: dict[TimeWindow, float | None] = {
     'history': None,
     'last_day': 86400,
@@ -39,57 +29,10 @@ TIME_WINDOW_SECONDS: dict[TimeWindow, float | None] = {
 }
 
 __all__ = [
-    'ACTIVE_STATUSES', 'FINISHED_STATUSES', 'PageCursor', 'WatchdogHealth',
-    'TaskFilters', 'TaskMonitorRepository', 'TaskPage', 'TaskSnapshot', 'TaskStatus', 'TimeWindow',
-    'is_background_source', 'read_live_log',
+    'PageCursor', 'WatchdogHealth',
+    'TaskFilters', 'TaskMonitorRepository', 'TaskPage', 'TaskStatus', 'TimeWindow',
+    'read_live_log', 'TIME_WINDOW_SECONDS',
 ]
-
-
-@dataclass(frozen=True)
-class TaskSnapshot:
-    """One task record, optionally enriched with selected-detail metadata."""
-
-    task_id: str
-    script: str
-    cmd: str
-    create_time: float
-    status: str
-    source: str | None
-    pid: int | None
-    start_time: float | None
-    end_time: float | None
-    exit_code: int | None
-    exit_message: str | None
-    exit_error: str | None
-    exit_files: tuple[Path, ...] = ()
-    crash_log: Path | None = None
-    pid_alive: bool | None = None
-    managed_kind: str | None = None
-    managed_phase: str | None = None
-    process_created: float | None = None
-    child_pids: tuple[int, ...] = ()
-    scheduler_events: tuple[tuple[str, float], ...] = ()
-    linked_ids: tuple[str, ...] = ()
-    parts: tuple[dict, ...] = ()
-    launch: Launch | None = None
-
-    @property
-    def is_active(self) -> bool:
-        return self.status in ACTIVE_STATUSES
-
-    @property
-    def is_background(self) -> bool:
-        return is_background_source(self.source)
-
-    @property
-    def effective_start(self) -> float:
-        return self.start_time or self.create_time
-
-    @property
-    def display_status(self) -> str:
-        if self.is_active and self.pid is not None and self.pid_alive is False:
-            return 'stale'
-        return self.status
 
 
 @dataclass(frozen=True)
@@ -98,10 +41,6 @@ class TaskPage:
     total: int
     next_cursor: PageCursor | None
     has_active: bool
-
-
-def _script_name(script: str | None) -> str:
-    return (script or '').replace('\\', '/').rsplit('/', 1)[-1].casefold()
 
 
 @dataclass(frozen=True)
@@ -119,8 +58,8 @@ class TaskFilters:
         return self.matches_summary(task.script, task.parts, task.effective_start, task.end_time, task.task_id, cmd=task.cmd)
 
     def names(self, task_id, script, parts):
-        return (_script_name(self.display_names.get(task_id)), _script_name(script),
-                *(_script_name(part['script']) for part in parts))
+        return (script_name(self.display_names.get(task_id)), script_name(script),
+                *(script_name(part['script']) for part in parts))
 
     def category_of(self, task_id, script, parts=(), *, cmd=None):
         if cmd == MODEL_UPDATE_COMMAND and MODEL_UPDATE in self.keywords:
@@ -147,7 +86,7 @@ class TaskFilters:
     def add_sql_conditions(self, where: list[str], params: list[object]) -> None:
         if self.script:
             search = self.script.casefold()
-            named = [task_id for task_id, name in self.display_names.items() if search in _script_name(name)]
+            named = [task_id for task_id, name in self.display_names.items() if search in script_name(name)]
             if named:
                 where.append('(instr(task_script_name(script), ?) > 0 OR task_id IN (SELECT value FROM json_each(?)))')
                 params.extend((search, json.dumps(named)))
@@ -178,61 +117,13 @@ class WatchdogHealth:
     payload: dict[str, object]
 
 
-def is_background_source(source: str | None) -> bool:
-    return (source or '').strip().lower() in BACKGROUND_SOURCES
-
-
-def _pid_alive(pid: int | None) -> bool | None:
-    if pid is None:
-        return None
-    try:
-        return psutil.pid_exists(pid)
-    except psutil.Error:
-        return None
-
-
-def _crash_log_path(task_id: str, runtime_dir: Path) -> Path | None:
-    suffix = f'.{task_id.replace("/", "_")}.md'
-    crash_dir = runtime_dir / 'crash_protector'
-    if not crash_dir.is_dir():
-        return None
-    try:
-        matches = sorted(crash_dir.glob(f'*{suffix}'), key=lambda path: path.stat().st_mtime, reverse=True)
-    except OSError:
-        return None
-    return matches[0] if matches else None
-
-
 def read_live_log(path: Path | None, *, max_bytes: int = 512 * 1024, max_lines: int = 500) -> str:
     """Backward-compatible plain-text live tail."""
     return parse_live_output(path, 'text', max_bytes=max_bytes, max_lines=max_lines)
 
 
-class TaskMonitorRepository:
+class TaskMonitorRepository(TaskRecords):
     """Read task metadata without mutating lifecycle state."""
-
-    def __init__(self, db_path: Path | None = None, runtime_dir: Path | None = None,
-                 autofix_path: Path | None = None) -> None:
-        self.db_path = Path(db_path) if db_path is not None else TaskDatabase.get_db_path()
-        self.runtime_dir = Path(runtime_dir) if runtime_dir is not None else PATH.runtime
-        if autofix_path is None and runtime_dir is None:
-            from src.ops.scheduling.autofix_store import state_dir
-            autofix_path = state_dir()/'ledger.sqlite'
-        self.autofix_path = Path(autofix_path) if autofix_path is not None else None
-
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(f'{self.db_path.as_uri()}?mode=ro', uri=True, timeout=2)
-        connection.row_factory = sqlite3.Row
-        connection.execute('PRAGMA query_only = ON')
-        connection.create_function('task_script_name', 1, _script_name, deterministic=True)
-        return connection
-
-    @staticmethod
-    def launch_column(connection: sqlite3.Connection) -> str:
-        if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_launch'").fetchone():
-            return 'NULL AS launch'
-        return ('(SELECT data FROM task_launch WHERE task_launch.task_id=task_records.task_id '
-                'AND task_launch.start_time=task_records.start_time) AS launch')
 
     @staticmethod
     def _database_statuses(statuses: set[TaskStatus]) -> tuple[str, ...]:
@@ -259,25 +150,8 @@ class TaskMonitorRepository:
         seconds = TIME_WINDOW_SECONDS[window]
         return None if seconds is None else (time.time() if now is None else now) - seconds
 
-    @staticmethod
-    def _snapshot(
-        record: sqlite3.Row, *, detail: bool = False, files: tuple[Path, ...] = (),
-        runtime_dir: Path | None = None,
-    ) -> TaskSnapshot:
-        status = record['monitor_status']
-        pid = record['pid']
-        return TaskSnapshot(
-            launch=parse_launch(record['launch']) if 'launch' in record.keys() else None,
-            task_id=record['task_id'], script=record['script'], cmd=record['cmd'],
-            create_time=record['create_time'], status=status, source=record['source'], pid=pid,
-            start_time=record['start_time'], end_time=record['end_time'], exit_code=record['exit_code'],
-            exit_message=record['exit_message'], exit_error=record['exit_error'], exit_files=files,
-            crash_log=_crash_log_path(record['task_id'], runtime_dir) if detail and runtime_dir is not None else None,
-            pid_alive=_pid_alive(pid) if status in ACTIVE_STATUSES else None,
-        )
-
     def _managed_tasks(self, *, detail=False, task_id=None, since=None, hidden=None, tracked_ids=()):
-        from .managed import snapshots
+        from src.ops.tasks.managed import snapshots
         return snapshots(self, detail=detail, task_id=task_id, since=since, hidden=hidden, tracked_ids=tracked_ids)
 
     def _grouped_runs(self):
@@ -293,7 +167,7 @@ class TaskMonitorRepository:
 
     def known_task_ids(self, task_ids, *, grouped):
         """Find matching local records before applying a status or date filter."""
-        from .managed import rows
+        from src.ops.tasks.readonly_sqlite import read_rows as rows
         runs, children = grouped
         managed_ids = {task.task_id for task in runs}.union(children)
         scripts = task_ids - managed_ids
@@ -306,7 +180,7 @@ class TaskMonitorRepository:
         if not self.db_path.is_file():
             return ()
         try:
-            with self._connect() as connection:
+            with self.connect() as connection:
                 connection.create_function('has_model_title', 1, lambda script: is_schedule_script(script)
                                            or is_production_update_script(script), deterministic=True)
                 records = connection.execute(
@@ -314,7 +188,7 @@ class TaskMonitorRepository:
                 ).fetchall()
         except sqlite3.Error:
             return ()
-        return tuple(self._snapshot(record) for record in records)
+        return tuple(self.snapshot(record) for record in records)
 
     def category_summary(self, statuses, filters, *, grouped, by_end):
         """Count tasks and find the latest timestamp per category before pagination."""
@@ -334,7 +208,7 @@ class TaskMonitorRepository:
         filters.add_sql_conditions(where, params)
         stamp_column = 'end_time' if by_end else 'COALESCE(NULLIF(start_time, 0), create_time)'
         try:
-            with self._connect() as connection:
+            with self.connect() as connection:
                 filters.bind_category(connection)
                 rows = connection.execute(
                     f'SELECT task_list_category(task_id, script) AS category, COUNT(*), MAX({stamp_column}) FROM task_records '
@@ -410,7 +284,7 @@ class TaskMonitorRepository:
         """
         count_query = f"SELECT COUNT(*) FROM task_records WHERE {' AND '.join(count_where)}"
         try:
-            with self._connect() as connection:
+            with self.connect() as connection:
                 if filters.category is not None:
                     filters.bind_category(connection)
                 total = int(connection.execute(count_query, count_params).fetchone()[0])
@@ -420,7 +294,7 @@ class TaskMonitorRepository:
             return TaskPage((), 0, None, False)
         has_more = len(records) > limit
         records = records[:limit]
-        tasks = tuple(self._snapshot(record) for record in records)
+        tasks = tuple(self.snapshot(record) for record in records)
         next_cursor = None
         if has_more and tasks:
             last = tasks[-1]
@@ -434,7 +308,7 @@ class TaskMonitorRepository:
         if not self.db_path.is_file():
             return None
         try:
-            with self._connect() as connection:
+            with self.connect() as connection:
                 record = connection.execute(f'SELECT *, {self.launch_column(connection)}, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE task_id = ?', (task_id,)).fetchone()
                 if record is None:
                     return None
@@ -445,7 +319,7 @@ class TaskMonitorRepository:
                 )
         except sqlite3.Error:
             return None
-        return self._snapshot(record, detail=True, files=files, runtime_dir=self.runtime_dir)
+        return self.snapshot(record, detail=True, files=files, runtime_dir=self.runtime_dir)
 
     def status_counts(
         self, *, statuses: set[TaskStatus] | None = None, window: TimeWindow = 'last_day',
@@ -474,7 +348,7 @@ class TaskMonitorRepository:
             params.append(cutoff)
         filters.add_sql_conditions(where, params)
         try:
-            with self._connect() as connection:
+            with self.connect() as connection:
                 if filters.category is not None:
                     filters.bind_category(connection)
                 rows = connection.execute(

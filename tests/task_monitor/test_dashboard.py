@@ -19,10 +19,12 @@ from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 from src.api.task_monitor.actions import KillResult, KillTarget
-from src.api.task_monitor import business_schedule
-from src.api.task_monitor.core import TaskMonitorRepository, TaskPage, TaskSnapshot, WatchdogHealth
+from src.ops.tasks import business_schedule
+from src.api.task_monitor.core import TaskMonitorRepository, TaskPage, WatchdogHealth
+from src.ops.tasks.snapshots import TaskSnapshot
 from src.api.task_monitor.launch import create_server
-from src.api.task_monitor.remote import Publisher, task_key
+from src.ops.tasks.remote_transport import Publisher
+from src.ops.tasks.log_handoff import task_key
 from src.api.task_monitor.web_api import TaskCenter
 from tests.task_monitor.test_core import _create_database
 
@@ -116,7 +118,7 @@ class DashboardTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_business_schedule_can_fold_and_show_training_details(self):
-        from src.api.task_monitor.patch_progress import FILENAME
+        from src.ops.tasks.patch_progress import FILENAME
         from src.shared.file_ops import atomic_json
 
         now = time.time()
@@ -579,7 +581,7 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(self.center.remote_cache.total, 0)
 
     def test_patch_snapshot_can_arrive_before_the_task_index(self):
-        from src.api.task_monitor.patch_progress import FILENAME
+        from src.ops.tasks.patch_progress import FILENAME
         from src.shared.file_ops import atomic_json
 
         path = self.publisher.shared.parent / 'upgrading' / FILENAME
@@ -598,7 +600,7 @@ class DashboardTest(unittest.TestCase):
                 self.assertEqual(listing['running_patches'][0]['output_tail'], 'Copied 3/8')
 
     def test_stale_task_list_warns_when_patch_progress_stops_or_recovery_window_expires(self):
-        from src.api.task_monitor.patch_progress import FILENAME
+        from src.ops.tasks.patch_progress import FILENAME
         from src.shared.file_ops import atomic_json
 
         now = time.time()
@@ -643,7 +645,7 @@ class DashboardTest(unittest.TestCase):
 
     def test_remote_v1_host_with_same_task_id_loads_its_own_output(self):
         legacy = self.root / 'shared' / 'runtime' / 'legacy'
-        from src.api.task_monitor.remote import task_key
+        from src.ops.tasks.log_handoff import task_key
         task_dir = legacy / 'tasks' / task_key('run')
         task_dir.mkdir(parents=True)
         (task_dir / '0-00000000.bin').write_bytes(b'legacy output')
@@ -703,7 +705,7 @@ class DashboardTest(unittest.TestCase):
         from src.api.learndl_monitor.warnings import _collect
 
         progress = {'status': 'running', 'attempt': 1}
-        with (patch('src.api.task_monitor.patch_progress.snapshot', return_value=progress),
+        with (patch('src.ops.tasks.patch_progress.snapshot', return_value=progress),
               patch('src.api.learndl_monitor.warnings.common_warnings',
                     side_effect=lambda **_: _collect(self.root, self.root)),
               sync_playwright() as playwright):
@@ -903,7 +905,7 @@ class DashboardTest(unittest.TestCase):
             atomic_json(heartbeat, {'sampled_at': time.time() - 181})
             page.locator('#refresh-page').click()
             expect(page.locator('.monitor-warning-summary')).to_contain_text('Task list update delayed')
-            from src.api.task_monitor.patch_progress import FILENAME
+            from src.ops.tasks.patch_progress import FILENAME
 
             atomic_json(self.publisher.shared / FILENAME, {'status': 'running', 'sampled_at': time.time()})
             page.locator('#refresh-page').click()

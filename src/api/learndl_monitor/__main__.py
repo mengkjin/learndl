@@ -77,7 +77,7 @@ def _wait_for_console(path: Path, previous_token: str | None, process: subproces
 
 
 def _launch_console(path: Path, port: int, *, restart: bool) -> dict:
-    from src.ops.patch_services import interface_operation
+    from src.ops.monitor_lock import interface_operation
 
     with interface_operation(STATE, key='console'):
         record = _console_record(path)
@@ -368,7 +368,7 @@ def main():
                 self.reply({'restart_batch': manager.restart_running(data.get('targets'), affected=data.get('affected') is True,
                                                                      retry=data.get('retry') is True)}, 202)
             elif self.path == '/api/restart':
-                from src.ops.patch_services import interface_operation
+                from src.ops.monitor_lock import interface_operation
 
                 batch = manager.restart_status()
                 if (batch and batch['active']) or any(lock.locked() for lock in manager.locks.values()):

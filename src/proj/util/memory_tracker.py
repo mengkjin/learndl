@@ -251,13 +251,10 @@ def _summarize_report(report_path: Path) -> str:
 
 
 def _current_task_wants_email() -> bool:
-    try:
-        module = sys.modules.get('src.ops.tasks.autorun')
-        autorun = getattr(module, 'AutoRunTask', None)
-        instances = getattr(autorun, '_instances', ())
-        return bool(instances and instances[-1].email)
-    except Exception:
-        return False
+    from src.proj.util.script.task_context import CURRENT_TASK
+
+    task = CURRENT_TASK.get()
+    return task is not None and task.email
 
 
 class ProcessMemoryTracker:

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import contextmanager
 from functools import partial
 import json
 from pathlib import Path
@@ -16,13 +15,10 @@ from urllib.request import Request, urlopen
 import portalocker
 import psutil
 
-from src.ops.paths import ROOT
+from src.ops.monitor_lock import DIAGNOSTIC, JOURNAL, interface_lock, read_record
 from src.shared.file_ops import atomic_json
 
-__all__ = ['PatchServices', 'interfaces_paused', 'interface_operation']
-
-DIAGNOSTIC = ('console', 'tasks')
-JOURNAL = 'version-maintenance.json'
+__all__ = ['PatchServices', 'ProcessIdentity', 'ServiceIdentity', 'Dashboard', 'RestoreResult', 'Journal']
 
 
 class ProcessIdentity(TypedDict):
@@ -59,43 +55,6 @@ class Journal(TypedDict):
     errors: NotRequired[dict[str, str]]
 
 
-def read_record(path):
-    try:
-        return json.loads(path.read_text())
-    except FileNotFoundError:
-        return {}
-
-
-def interfaces_paused(root=ROOT, key=None):
-    return _paused(root / '.local_resources' / 'learndl_monitor', key)
-
-
-def _paused(state, key):
-    phase = read_record(state / JOURNAL).get('phase')
-    return phase == 'migrating' or (phase == 'blocked' and key not in DIAGNOSTIC)
-
-
-def _interface_lock(state):
-    state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    return portalocker.Lock(state / 'interface-operations.lock', timeout=1)
-
-
-@contextmanager
-def interface_operation(state, *, key=None):
-    """Serialize operator actions with interface recovery and path updates."""
-    lock = _interface_lock(state)
-    try:
-        lock.acquire()
-    except portalocker.exceptions.LockException as exc:
-        raise ValueError('An interface operation or version patch maintenance is in progress') from exc
-    try:
-        if _paused(state, key):
-            raise ValueError('Version patch maintenance has paused this interface')
-        yield
-    finally:
-        lock.release()
-
-
 class PatchServices:
     """Recover previously journaled interfaces and track migrated dashboard paths."""
 
@@ -118,13 +77,13 @@ class PatchServices:
         return self.state_data.get('phase') in {'migrating', 'ready'}
 
     def _monitor(self):
-        from src.api.learndl_monitor.services import Manager
-        from src.api.learndl_monitor.experiments import Instances
+        from src.ops.dashboard_processes import DashboardProcesses
+        from src.ops.monitor_services import ServiceProcesses
 
         if self.manager is None:
-            self.manager = Manager()
+            self.manager = ServiceProcesses(self.root, self.state)
         if self.instances is None:
-            self.instances = Instances(self.state)
+            self.instances = DashboardProcesses(self.root, self.state)
         return self.manager, self.instances
 
     def _console(self) -> ServiceIdentity | None:
@@ -156,7 +115,7 @@ class PatchServices:
             return
         from src.ops.artifact_exchange.archive_paths import remap
 
-        with _interface_lock(self.state):
+        with interface_lock(self.state):
             if self.state_data:
                 self.state_data['mappings'].update({str(src): str(dst) for src, dst in mappings.items()})
                 atomic_json(self.journal, self.state_data)
@@ -240,7 +199,7 @@ class PatchServices:
     def restore(self, *, ready: bool) -> RestoreResult:
         if not self.journal.exists():
             return {}
-        with _interface_lock(self.state):
+        with interface_lock(self.state):
             self.state_data = cast(Journal, read_record(self.journal))
             journal = self.state_data
             journal['phase'] = 'ready' if ready else 'blocked'

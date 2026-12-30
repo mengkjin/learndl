@@ -12,8 +12,8 @@ from pathlib import Path
 
 import portalocker
 
-from .core import Config, atomic_json, component, sandboxed
-from .share import STORAGE_REPORTS
+from .core import Config, atomic_json, sandboxed
+from .share import STORAGE_REPORTS, component
 
 __all__ = ['metadata', 'embed_metadata', 'daily_storage_reports', 'refresh_daily_safe',
            'publish_daily', 'publish_daily_safe', 'ReportCatalog', 'run_scheduled', 'log_summary']

@@ -6,15 +6,15 @@ import json
 from collections import OrderedDict
 from contextlib import ExitStack
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict
+from typing import TypedDict
 from zipfile import BadZipFile, ZipFile
 
-from .remote import CHUNK_BYTES, task_key
+from .remote_transport import CHUNK_BYTES
+from .log_handoff import task_key
 
-if TYPE_CHECKING:
-    from .output import OutputStyle
+__all__ = ['RemoteCache', 'volume_segments', 'DEFAULT_CACHE_BYTES']
 
-__all__ = ['RemoteCache']
+DEFAULT_CACHE_BYTES = 64 * 1024 * 1024
 
 
 class _Segment(TypedDict):
@@ -35,12 +35,11 @@ def volume_segments(task):
 
 
 class RemoteCache:
-    def __init__(self, max_bytes=64 * 1024 * 1024):
+    def __init__(self, max_bytes=DEFAULT_CACHE_BYTES):
         self.max_bytes = max_bytes
         self.ranges = OrderedDict()
         self.total = 0
         self.documents = {}
-        self.rendered = OrderedDict()
 
     def document(self, path, *, member=None):
         try:
@@ -62,38 +61,15 @@ class RemoteCache:
             return previous[1] if previous else None
 
     def _trim(self):
-        while self.total > self.max_bytes and (self.rendered or self.ranges):
-            if self.rendered:
-                _, text = self.rendered.popitem(last=False)
-                self.total -= len(text.encode('utf-8'))
-            else:
-                _, data = self.ranges.popitem(last=False)
-                self.total -= len(data)
-
-    def render(self, root, task, start, end, style: OutputStyle = 'text', *, compact=False):
-        identity = (str(root), task['task_id'], task['generation'], start, end, style, compact)
-        if identity in self.rendered:
-            self.rendered.move_to_end(identity)
-            return self.rendered[identity]
-        text = self.text(root, task, start, end)
-        if text is None:
-            return None
-        from .output import format_live_output, sanitize_inline_html
-
-        text = format_live_output(text, style) if compact else sanitize_inline_html(text, style)
-        self.rendered[identity] = text
-        self.total += len(text.encode('utf-8'))
-        self._trim()
-        return text
+        while self.total > self.max_bytes and self.ranges:
+            _, data = self.ranges.popitem(last=False)
+            self.total -= len(data)
 
     def clear_task(self, root, task_id):
         prefix = (str(root), task_id)
         for identity in list(self.ranges):
             if identity[:2] == prefix:
                 self.total -= len(self.ranges.pop(identity))
-        for identity in list(self.rendered):
-            if identity[:2] == prefix:
-                self.total -= len(self.rendered.pop(identity).encode('utf-8'))
         document = root if root.suffix == '.zip' else root / 'tasks' / task_key(task_id) / 'manifest.json'
         self.documents.pop(str(document), None)
 
@@ -101,9 +77,6 @@ class RemoteCache:
         for identity in list(self.ranges):
             if identity[0] == str(root) and identity[1] not in task_ids:
                 self.total -= len(self.ranges.pop(identity))
-        for identity in list(self.rendered):
-            if identity[0] == str(root) and identity[1] not in task_ids:
-                self.total -= len(self.rendered.pop(identity).encode('utf-8'))
         live = {task_key(task_id) for task_id in task_ids}
         for name in list(self.documents):
             path = Path(name)

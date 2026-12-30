@@ -5,24 +5,22 @@ import json
 import time
 from pathlib import Path
 
-from src.ops.tasks.log_handoff import retain_log as retain_log, settings as settings
 from src.shared.file_ops import atomic_json
 from . import business_schedule
-from .remote_transport import CHUNK_BYTES, ROUND_BYTES, RETENTION, Publisher, task_key
+from .log_handoff import settings, task_key
+from .managed import snapshots
+from .remote_transport import CHUNK_BYTES, RETENTION, Publisher
+from .snapshots import MONITOR_STATUS, TaskRecords
 
-__all__ = [
-    'CHUNK_BYTES', 'ROUND_BYTES', 'RETENTION', 'Publisher', 'task_key', 'retain_log',
-    'collect', 'publish_once', 'read_volume', 'settings',
-]
+__all__ = ['collect', 'publish_once', 'read_volume']
 
 
 def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) -> list[dict]:
     """Read recent or active tasks and refresh tasks still awaiting publication or release."""
-    from .core import MONITOR_STATUS
     tasks = []
     since = now - RETENTION if since is None else since
     if repository.db_path.exists():
-        with repository._connect() as db:
+        with repository.connect() as db:
             records = db.execute(
                 f"SELECT *, {repository.launch_column(db)}, {MONITOR_STATUS} AS monitor_status FROM task_records "
                 "WHERE status IN ('starting','running') OR end_time >= ? OR task_id IN (SELECT value FROM json_each(?))",
@@ -32,16 +30,16 @@ def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) 
         captures = {path.name.partition('.')[2].removesuffix('.md'): path
                     for path in (repository.runtime_dir / 'crash_protector').glob('*.md')}
         for row in records:
-            task = repository._snapshot(row)
+            task = repository.snapshot(row)
             log = captures.get(task.task_id.replace('/', '_'))
             if log is None:
-                with repository._connect() as db:
+                with repository.connect() as db:
                     output = db.execute('SELECT file_path FROM task_exit_files WHERE task_id=? ORDER BY id LIMIT 1', (task.task_id,)).fetchone()
                 log = Path(output[0]) if output and Path(output[0]).suffix.lower() in {'.md', '.txt', '.log', '.html'} else None
             tasks.append(replace(task, crash_log=log))
     # Ship both records so either log can be opened independently.
     hidden = set() if hidden is None else hidden
-    tasks.extend(repository._managed_tasks(detail=True, since=since, hidden=hidden, tracked_ids=pending_ids))
+    tasks.extend(snapshots(repository, detail=True, since=since, hidden=hidden, tracked_ids=pending_ids))
     result = []
     for task in tasks:
         log = task.crash_log or (task.exit_files[0] if task.exit_files else None)
@@ -58,7 +56,6 @@ def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) 
 def publish_once() -> int:
     import portalocker
     from src.ops.paths import ROOT
-    from .core import TaskMonitorRepository
     from .patch_progress import publish
     config, enabled = settings()
     if not enabled:
@@ -71,7 +68,7 @@ def publish_once() -> int:
             state = json.loads(state_path.read_text()) if state_path.exists() else {'tasks': {}}
             pending_ids = {json.loads(path.read_text())['task_id'] for path in (private / 'pending').glob('*.json')}
             pending_ids.update(record['task']['task_id'] for record in state['tasks'].values())
-            repository = TaskMonitorRepository()
+            repository = TaskRecords()
             heartbeat = repository.runtime_dir / 'scheduling/auxiliary/remote_monitor.json'
             health = json.loads(heartbeat.read_text()) if heartbeat.exists() else {}
             health.update(status='running', last_attempt=time.time())

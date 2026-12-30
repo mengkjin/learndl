@@ -4,6 +4,11 @@ Use a version patch when a release changes the format or layout of local files s
 `models/` and `data/`. Commit the patch and the new `src/__version__.py` together.
 The existing Autofix queue is for individual operational repair requests.
 
+Use `src.ops.patch_ledger` for read-only discovery and status queries.
+`src.ops.tasks.patch_progress` publishes `version-patch.json` during maintenance.
+Keep admission, leases, execution and ledger writes in `src.ops.version_patch`.
+The monitor reads progress without starting the patch runner.
+
 Every release starting with v0.7.11 requires an entry in the root
 [CHANGELOG.md](../../CHANGELOG.md). Record the effects of each migration and
 any deployment or verification steps operators need. The root file indexes

@@ -114,12 +114,12 @@ class GitUpdateTest(unittest.TestCase):
         self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), before)
 
     def test_manual_upgrade_checks_advertisement_then_cleans_only_for_pinned_head(self):
-        from src.api.cli import source_code
+        from src.ops.scheduling import manual_pull
 
         paths = SimpleNamespace(**{name: self.checkout / name for name in ('srcs', 'scpt', 'conf', 'resource')})
-        with chdir(self.checkout), patch.object(source_code, 'PATH', paths), \
-                patch.object(source_code, 'MACHINE', SimpleNamespace(platform_coding=False)):
-            pull = source_code.GitClearPull(verbose_level=0)
+        with chdir(self.checkout), patch.object(manual_pull, 'PATH', paths), \
+                patch.object(manual_pull, 'MACHINE', SimpleNamespace(platform_coding=False)):
+            pull = manual_pull.ManualPull(verbose_level=0)
             self.assertEqual(pull.incoming_head(), self.after)
             self.assertEqual(self.git(self.checkout, 'rev-parse', '@{u}'), self.before)
             (self.checkout / 'code.py').write_text('local edits')

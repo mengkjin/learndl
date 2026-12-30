@@ -6,7 +6,7 @@ from importlib.util import find_spec
 from pathlib import Path
 import sys
 
-from .services import ROOT
+from src.ops.paths import ROOT
 
 __all__ = ['changed_code', 'project_code', 'dashboard_code', 'capture_project_code']
 

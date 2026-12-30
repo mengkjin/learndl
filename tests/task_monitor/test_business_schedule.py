@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from src.api.task_monitor import business_schedule
+from src.ops.tasks import business_schedule
 from src.ops.paths import config_directory
 from src.ops.scheduling.config import load_config
 from src.ops.scheduling.recovery import record

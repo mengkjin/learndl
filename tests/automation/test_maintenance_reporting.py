@@ -467,7 +467,7 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.assertIn('4 factor values verified', body)
 
     def test_routine_maintenance_preserves_html_without_smtp(self):
-        from src.ops.artifact_exchange.mail_spool import retained_message
+        from src.proj.util.web.mail_notifications import retained_message
 
         self.attempt('2026-12-01T21:00', ('complete', 'published 6'))
         with closing(work._db()) as db, db:
@@ -537,7 +537,7 @@ class MaintenanceReportingTest(unittest.TestCase):
 
     def test_already_archived_notice_keeps_legacy_retry_payload(self):
         from hashlib import sha256
-        from src.ops.artifact_exchange.mail_spool import retain
+        from src.proj.util.web.mail_notifications import retain
         from src.proj.util.web.emailer import Email
 
         key = 'legacy'

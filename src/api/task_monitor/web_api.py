@@ -11,21 +11,27 @@ import time
 from dataclasses import asdict, replace
 from functools import cached_property
 
-from src.api.task_monitor import training_titles
 from src.api.learndl_monitor.warning import MonitorWarning, WarningField, WarningSolution
 from src.ops.artifact_exchange.share import RUNTIME_STATE
-from src.shared.resource.host import sample_resources
 from src.ops.paths import ROOT
+from src.ops.tasks import business_schedule, patch_progress, training_evidence
+from src.ops.tasks.log_handoff import task_key
+from src.ops.tasks.output import format_live_output, parse_live_output
+from src.ops.tasks.remote_archive import MANIFEST, TaskArchive
+from src.ops.tasks.remote_transport import CHUNK_BYTES
+from src.shared.resource.host import sample_resources
 from .actions import kill_task, kill_unavailable_reason, prepare_kill
 from .core import TIME_WINDOW_SECONDS, TaskFilters, TaskMonitorRepository
-from .managed import SCHEDULE_LOG_PREFIX_BYTES, schedule_log_links, group_status
-from .output import OutputCache, format_live_output, parse_live_output
-from . import business_schedule, patch_progress
-from .remote import CHUNK_BYTES, task_key
-from .remote_archive import MANIFEST, TaskArchive
-from .remote_reader import RemoteCache
+from .managed import schedule_log_links, group_status
+from .output import OutputCache
+from .remote_output import RemoteOutputCache
+from .training_titles import TrainingTitles
 
-__all__ = ['TaskCenter']
+__all__ = [
+    'TaskCenter', 'ACTIVE', 'TERMINAL', 'HISTORY_BYTES', 'PAGE_SIZE', 'MAX_KEYWORDS', 'SAMPLE_DELAY_SECONDS',
+    'category_request', 'group_display_names', 'recent_sample', 'snapshot_status', 'snapshot_warning',
+    'task_summary', 'remote_task_status', 'output_sources', 'date_bounds',
+]
 
 ACTIVE = {'starting', 'running'}
 TERMINAL = {'complete', 'error', 'killed', 'paused', 'skipped'}
@@ -139,7 +145,7 @@ class TaskCenter:
         self.shared_root = shared_root
         self.local_host = local_host
         self.archive = archive
-        self.remote_cache = RemoteCache()
+        self.remote_cache = RemoteOutputCache()
         self.remote_lock = threading.Lock()
         self.training_lock = threading.Lock()
         self.resource_lock = threading.Lock()
@@ -151,8 +157,8 @@ class TaskCenter:
         self.confirmation_lock = threading.Lock()
 
     @cached_property
-    def training(self) -> training_titles.TrainingTitles:
-        return training_titles.TrainingTitles(self.repository.runtime_dir / 'task-training-titles.json')
+    def training(self) -> TrainingTitles:
+        return TrainingTitles(self.repository.runtime_dir / 'task-training-titles.json')
 
     def health(self):
         jobs = {'task_lifecycle': 180, 'task_monitor_cache': 1800, 'task_timeouts': 180}
@@ -368,13 +374,13 @@ class TaskCenter:
         parents = {part['task_id']: task.task_id for task in groups for part in task.parts
                    if task.task_id.startswith('managed:scheduler:') and part['task_id'] != task.task_id}
         for task in attempts:
-            production = training_titles.is_production_update_script(task.script)
+            production = training_evidence.is_production_update_script(task.script)
             if production and task.is_active:
                 continue
 
             def read(paused):
                 detail = self.repository.get_task(task.task_id)
-                return training_titles.read_local_evidence(
+                return training_evidence.read_local_evidence(
                     output_sources(detail), paused=paused, production=production) if detail else ('', '')
 
             self.training.observe(host, task_summary(task), parents.get(task.task_id), read)
@@ -468,7 +474,7 @@ class TaskCenter:
 
                 # Older publishers may still send both rows for the same scheduled training.
                 fallback = schedule_log_links(tasks,
-                                              lambda row: log_prefix(row, SCHEDULE_LOG_PREFIX_BYTES))
+                                              lambda row: log_prefix(row, training_evidence.SCHEDULE_LOG_PREFIX_BYTES))
                 summaries = {row['task_id']: dict(task_id=row['task_id'], script=row['script'],
                              status=remote_task_status(row), start_time=row.get('start_time'),
                              end_time=row.get('end_time'), phase=row.get('phase'), pid_alive=row.get('pid_alive'), cmd=row.get('cmd'))
@@ -493,10 +499,10 @@ class TaskCenter:
                     )
                     for task in tasks:
                         task_id = task['task_id']
-                        production = training_titles.is_production_update_script(task['script'])
+                        production = training_evidence.is_production_update_script(task['script'])
                         if production and summaries[task_id]['status'] not in TERMINAL:
                             continue
-                        if not production and not training_titles.is_schedule_script(task['script']):
+                        if not production and not training_evidence.is_schedule_script(task['script']):
                             continue
                         if owned and task_id in local_attempt_ids:
                             continue
@@ -518,8 +524,8 @@ class TaskCenter:
                                 manifest = self.remote_cache.document(root / 'tasks' / task_key(task_id) / MANIFEST)
                             if not manifest or not (end := manifest.get('offset')):
                                 return '', ''
-                            head = self.remote_cache.text(location, manifest, 0, min(end, training_titles.HEAD_BYTES))
-                            tail = (self.remote_cache.text(location, manifest, max(0, end - training_titles.TAIL_BYTES), end)
+                            head = self.remote_cache.text(location, manifest, 0, min(end, training_evidence.HEAD_BYTES))
+                            tail = (self.remote_cache.text(location, manifest, max(0, end - training_evidence.TAIL_BYTES), end)
                                     if paused or production else '')
                             return head, tail
 

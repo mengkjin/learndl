@@ -14,6 +14,8 @@ direct `print`. Preserve machine-readable CLI results and lightweight bootstrap 
 
 Research producers use `src.res.services` for publication. Keep RL bundle validation in `src.res.experimental.rl.bundle` and transport and receipts in `src.ops.artifact_exchange.rl`.
 
+Resolve roles and limits with `src.shared.artifact_config.Config`. Reuse `src.proj.util.web.mail_notifications` for message retention and receipts, and `src.ops.artifact_exchange.mail_spool` for delivery. Task archive workers use `src.ops.tasks.remote_archive` directly.
+
 Read [operator and API examples](../../../runs/artifact_exchange/README.md) before adding a producer.
 Implementation: `src/ops/artifact_exchange/`; panel discovery: `src/api/learndl_monitor/experiments.py`.
 

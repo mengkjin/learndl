@@ -34,8 +34,8 @@
     - tests/automation/test_debug_shadow.py
     - tests/data/test_debug_announcement_replay.py
     - tests/data/test_announcement_async_race.py
-    - src/api/task_monitor/remote_archive.py
-    - src/api/task_monitor/remote_reader.py
+    - src/ops/tasks/remote_archive.py
+    - src/ops/tasks/remote_reader.py
 
 - doc: doc/debug/plan.md
   sources:
@@ -48,7 +48,7 @@
     - src/ops/scheduling/maintenance_gate.py
     - src/shared/experimental_version.py
     - src/proj/env/proj.py
-    - src/api/task_monitor/patch_progress.py
+    - src/ops/tasks/patch_progress.py
     - src/api/learndl_monitor/archive/version_status.py
     - src/api/learndl_monitor/archive/project_status.js
     - tests/automation/test_channels.py
@@ -70,6 +70,10 @@
 
 - doc: doc/architecture.md
   sources:
+    - tests/infra/test_package_boundaries.py
+    - src/proj/util/script/task_context.py
+    - src/shared/artifact_config.py
+    - src/ops/patch_ledger.py
     - doc/references/architecture_inventory.tsv
     - src/ops/model_management/
     - src/ops/model_services.py
@@ -139,6 +143,8 @@
 
 - doc: scripts/.version_patch/README.md
   sources:
+    - src/ops/patch_ledger.py
+    - src/ops/tasks/patch_progress.py
     - scripts/.version_patch/0.8.20/
     - src/ops/version_patch.py
     - src/proj/db/io/table_schema.py
@@ -495,6 +501,9 @@
 
 - doc: doc/modules/interactive_app.md
   sources:
+    - src/ops/monitor_services.py
+    - src/ops/dashboard_processes.py
+    - src/ops/monitor_lock.py
     - src/ops/scheduling/runner.py
     - src/ops/scheduling/idle_worklist.py
     - src/ops/scheduling/autofix.py
@@ -516,6 +525,10 @@
 
 - doc: configs/automation/README.md
   sources:
+    - src/ops/scheduling/manual_pull.py
+    - src/ops/tasks/patch_progress.py
+    - src/ops/patch_ledger.py
+    - src/ops/monitor_services.py
     - src/ops/factor_replay.py
     - src/ops/scheduling/data_maintenance.py
     - configs/preference/factor.yaml
@@ -558,6 +571,10 @@
 
 - doc: runs/artifact_exchange/README.md
   sources:
+    - src/shared/artifact_config.py
+    - src/proj/util/web/mail_notifications.py
+    - src/ops/artifact_exchange/experiment_archives.py
+    - src/ops/tasks/remote_archive.py
     - src/res/model/training/deferred_saves.py
     - src/ops/experiment_instances.py
     - src/ops/mail_policy.py

@@ -141,7 +141,7 @@ def register(root: Path, path: Path | None = None) -> bool:
     if sys.platform != 'linux' or not (os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')):
         return True
     path = path or state_path()
-    from src.ops.patch_services import interfaces_paused
+    from src.ops.monitor_lock import interfaces_paused
 
     with lock(path):
         if interfaces_paused(root):
@@ -174,7 +174,7 @@ def stop(*, reload: bool = False, path: Path | None = None) -> None:
 
 def menu_idle(waiting: bool, root: Path) -> bool:
     """Advertise the menu wait and refuse new actions while maintenance is active."""
-    from src.ops.patch_services import interfaces_paused
+    from src.ops.monitor_lock import interfaces_paused
 
     path = state_path()
     if sys.platform == 'linux' and path.exists():
@@ -233,7 +233,7 @@ def tick(path: Path | None = None, *, now: float | None = None) -> dict:
             state.update({'last_status': status, 'last_checked': now})
             save(path, state)
             return {'status': status}
-        from src.ops.patch_services import interfaces_paused
+        from src.ops.monitor_lock import interfaces_paused
 
         if state.get('root') and interfaces_paused(Path(state['root'])):
             return report('version-maintenance')
@@ -300,7 +300,7 @@ def launch(path: Path) -> None:
     if not state.get('desired') or state.get('paused') or hub_alive(state):
         return
     if __package__:
-        from src.ops.patch_services import interfaces_paused
+        from src.ops.monitor_lock import interfaces_paused
 
         if interfaces_paused(Path(state['root'])):
             return

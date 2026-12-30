@@ -11,7 +11,7 @@ import subprocess
 import time
 from typing import Literal, Required, TypedDict, cast
 
-from src.ops import version_patch
+from src.ops import patch_ledger
 from src.ops.console import logger
 from src.shared.file_ops import atomic_json
 from src.shared.experimental_version import display_version, history
@@ -52,19 +52,19 @@ def record(root: Path, directory: Path, revision: str | None, source: str | None
     data: RemoteUpgrade = {'status': 'unavailable', 'checked_at': now}
     try:
         if revision is not None and source is not None:
-            target = version_patch.parse_code_version(source)
+            target = patch_ledger.parse_code_version(source)
             data.update(status='current', sampled_at=now, version=target, revision=revision,
                         full_version=display_version(target, len(history(target, manifest))))
             try:
-                plan = version_patch.preview_pending(root, directory.parent, revision, target)
-            except (OSError, ValueError, sqlite3.Error, version_patch.MigrationError, subprocess.SubprocessError) as exc:
+                plan = patch_ledger.preview_pending(root, directory.parent, revision, target)
+            except (OSError, ValueError, sqlite3.Error, patch_ledger.MigrationError, subprocess.SubprocessError) as exc:
                 logger.info('Remote patch list unavailable: %s', type(exc).__name__)
             else:
                 data['applied'] = plan['applied']
                 data['pending_patches'] = [
                     {'id': patch.id, 'script': Path(patch.relative_path).name} for patch in plan['pending']
                 ]
-    except (OSError, ValueError, SyntaxError, version_patch.MigrationError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, SyntaxError, patch_ledger.MigrationError, subprocess.SubprocessError) as exc:
         logger.info('Remote release version unavailable: %s', type(exc).__name__)
 
     if data['status'] == 'unavailable' and (prior := read(directory)) and 'sampled_at' in prior:

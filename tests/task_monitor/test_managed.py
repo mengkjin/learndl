@@ -50,7 +50,7 @@ class ManagedTests(unittest.TestCase):
         )
         proc = Mock()
         proc.create_time.return_value = 999
-        with patch("src.api.task_monitor.managed.psutil.Process", return_value=proc):
+        with patch("src.ops.tasks.managed.psutil.Process", return_value=proc):
             page = self.repo.list_tasks(window="last_day", now=200000)
             self.assertEqual(page.total, 1)
             self.assertEqual(page.tasks[0].display_status, "stale")

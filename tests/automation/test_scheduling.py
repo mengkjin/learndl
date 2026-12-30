@@ -586,14 +586,14 @@ class InstallerTransactionTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_upgrade_checks_installation_on_current_head_without_cleaning(self):
-        from src.api.cli.source_code import GitClearPull
+        from src.ops.scheduling.manual_pull import ManualPull
         from src.ops.scheduling import installer
 
         with patch.object(sys, 'argv', ['installer', 'upgrade']), patch.object(sys, 'platform', 'linux'), \
                 patch.object(os, 'getuid', return_value=1000), patch.object(sys.stdin, 'isatty', return_value=False), \
-                patch.object(GitClearPull, 'incoming_head', return_value=None), \
+                patch.object(ManualPull, 'incoming_head', return_value=None), \
                 patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'), \
-                patch.object(GitClearPull, 'run') as pull, patch.object(subprocess, 'run') as child:
+                patch.object(ManualPull, 'run') as pull, patch.object(subprocess, 'run') as child:
             child.return_value.returncode = 0
             self.assertEqual(installer.main(), 0)
             child.assert_called_once_with([sys.executable, '-m', installer.__name__, 'defer', '--host',
@@ -601,7 +601,7 @@ class InstallerTransactionTest(unittest.TestCase):
             pull.assert_not_called()
 
     def test_manual_upgrade_pulls_during_active_tasks_then_checks_deferred_install(self):
-        from src.api.cli.source_code import GitClearPull
+        from src.ops.scheduling.manual_pull import ManualPull
         from src.ops.scheduling import installer
 
         commit = 'a' * 40
@@ -614,8 +614,8 @@ class InstallerTransactionTest(unittest.TestCase):
             patch.object(os, 'getuid', return_value=1000),
             patch('src.ops.scheduling.maintenance_gate.permit') as permit,
             patch('src.ops.scheduling.git_update.training_blocker', return_value='training is active') as blocker,
-            patch.object(GitClearPull, 'incoming_head', return_value=commit),
-            patch.object(GitClearPull, 'run') as pull,
+            patch.object(ManualPull, 'incoming_head', return_value=commit),
+            patch.object(ManualPull, 'run') as pull,
             patch.object(subprocess, 'run') as child,
         ):
             installer.portalocker.lock(reader, installer.portalocker.LOCK_SH)

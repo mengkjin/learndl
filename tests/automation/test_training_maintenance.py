@@ -121,7 +121,7 @@ class TrainingMaintenanceTest(TestCase):
                     train()
             self.assertFalse((self.root / 'maintenance-resumes').exists())
             sync.reset_mock()
-            with patch('src.ops.artifact_exchange.research.CURRENT_TASK') as current:
+            with patch('src.proj.util.script.task_context.CURRENT_TASK') as current:
                 current.get.return_value = SimpleNamespace(email=False, kwargs={'mail_sync': True})
                 pause = train()
         assert isinstance(pause, maintenance.TrainingPaused)

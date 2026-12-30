@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from src.api.learndl_monitor.warnings import _collect
-from src.api.task_monitor.patch_progress import FILENAME
-from src.api.task_monitor.remote_transport import task_key
+from src.ops.tasks.patch_progress import FILENAME
+from src.ops.tasks.log_handoff import task_key
 
 
 class MonitorWarningTest(unittest.TestCase):
@@ -87,7 +87,7 @@ class MonitorWarningTest(unittest.TestCase):
                 with self.subTest(phase=phase):
                     progress = dict(status=phase, sampled_at=100, patch='0.7.18/001', attempt=2, error=error)
                     path.write_text(json.dumps(dict(progress, host='server')), encoding='utf-8')
-                    with patch('src.api.task_monitor.patch_progress.snapshot', return_value=progress):
+                    with patch('src.ops.tasks.patch_progress.snapshot', return_value=progress):
                         warnings = _collect(root, root, root, 'local', now=175)
                     if phase == 'ready':
                         self.assertEqual(warnings, [])
@@ -127,7 +127,7 @@ class MonitorWarningTest(unittest.TestCase):
             malformed = write('invalid server')
             malformed.write_text('{', encoding='utf-8')
 
-            with patch('src.api.task_monitor.patch_progress.snapshot', return_value=pending):
+            with patch('src.ops.tasks.patch_progress.snapshot', return_value=pending):
                 warnings = _collect(root, root / 'private', root, 'local', now=175)
                 self.assertEqual(len(warnings), 3)
                 by_id = {warning['id']: warning for warning in warnings}

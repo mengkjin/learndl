@@ -18,8 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from src.api.task_monitor import diagnostic_sampler as sampler
-from src.api.task_monitor import interactive
+from src.ops.tasks import diagnostic_sampler as sampler
+from src.ops.tasks import interactive
 from src.ops.tasks.task import TaskDatabase
 
 
@@ -173,7 +173,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from src.ops.tasks.task import TaskDatabase
-from src.api.task_monitor import interactive
+from src.ops.tasks import interactive
 TaskDatabase.get_db_path = staticmethod(lambda: Path({str(self.root / 'tasks.db')!r}))
 interactive.runtime_dir = lambda: Path({str(folder)!r})
 interactive.start_sampler = lambda *args: {{'mode': 'test'}}

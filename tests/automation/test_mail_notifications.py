@@ -7,6 +7,8 @@ import errno
 import json
 import os
 import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -14,12 +16,14 @@ from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import MagicMock, Mock, patch
 
 from src.api.learndl_monitor.artifact_library import Library
 from src.ops import watchdog
 from src.ops.artifact_exchange import core, mail_spool
-from src.ops.artifact_exchange.research import CURRENT_TASK
+from src.proj.util.web import mail_notifications
+from src.proj.util.script.task_context import CURRENT_TASK, TaskOwner
 from src.ops.tasks.autorun import AutoRunTask
 from src.ops.tasks.database import TaskDatabase
 from src.ops.tasks.script_tool import ScriptTool
@@ -61,38 +65,88 @@ class MailNotificationTest(unittest.TestCase):
         assert isinstance(stats, dict)
         return stats
 
+    def test_standalone_disabled_smtp_produces_an_archive_without_loading_workers(self):
+        config = self.root / 'publisher.json'
+        config.write_text(json.dumps({
+            'enabled': True, 'role': 'publisher', 'source_host': self.pub.source_host,
+            'shared_root': str(self.share), 'state': str(self.pub.state), 'results': str(self.pub.results),
+        }))
+        subprocess.run([sys.executable, '-B', '-c', """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from src.proj.util.web import emailer
+from src.proj.util.web.task_mail import TaskResultMail
+
+folder = Path(sys.argv[1])
+with patch('src.proj.env.MACHINE.emailable', False), patch.object(emailer.Email, '_deliver') as smtp:
+    emailer.PATH = SimpleNamespace(email_outbox=folder)
+    assert TaskResultMail(folder / 'parts')('standalone', 'report')
+    assert not emailer.Email.send('disabled', mail_sync=False)
+    smtp.assert_not_called()
+assert not any(name.startswith(('src.ops.', 'src.api.')) for name in sys.modules)
+""", str(self.outbox)], cwd=Path(__file__).resolve().parents[2], timeout=45, check=True,
+                       env=dict(os.environ, LEARNDL_ARTIFACT_CONFIG=str(config)))
+        record, = self.records()
+        self.assertEqual(json.loads(record.read_text())['smtp_status'], 'disabled')
+        self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 1)
+        row, = self.received()
+        self.assertIn('standalone', row['label'])
+
+    def test_pre_split_mime_receipt_keeps_original_smtp_and_publication_decisions(self):
+        identity = 'historical-notice'
+        folder = self.outbox / '.notifications' / sha256(identity.encode()).hexdigest()
+        folder.mkdir(parents=True)
+        raw = b'Subject: Historical report\r\nContent-Type: text/plain\r\n\r\nOriginal bytes\r\n'
+        (folder / 'message.eml').write_bytes(raw)
+        (folder / 'notification.json').write_text(json.dumps({
+            'notification_id': identity, 'created_at': '2025-02-03T04:05:06+00:00',
+            'task': 'nightly_maintenance', 'status': 'Success', 'sync': True, 'originals': [],
+            'volumes': [], 'smtp_status': 'disabled', 'message_sha256': sha256(raw).hexdigest(),
+            'fingerprint': 'legacy',
+        }))
+        self.assertTrue(Email.send('New subject', delivery_id=identity, archive_only=True))
+        self.smtp.assert_not_called()
+        self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 1)
+        self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 0)
+        row, = self.received()
+        self.assertEqual(row['metadata']['smtp_status'], 'disabled')
+        self.assertIn('Historical report', row['label'])
+        self.assertEqual((folder / 'message.eml').read_bytes(), raw)
+
     def test_retained_attachment_matches_mime_or_frozen_original(self):
         revision = self.root / 'revision.zip'
         revision.write_bytes(b'revision attachment')
         checksum = sha256(revision.read_bytes()).hexdigest()
         message = Email.message('Revision', attachments=[revision], local_only=True)
-        notice = mail_spool.retain(self.outbox, message, notification_id='revision-mime')
+        notice = mail_notifications.retain(self.outbox, message, notification_id='revision-mime')
         self.assertEqual(notice, 'revision-mime')
-        self.assertTrue(mail_spool.retained_attachment(self.outbox, 'revision-mime', checksum))
-        self.assertFalse(mail_spool.retained_attachment(self.outbox, 'revision-mime', '0' * 64))
-        self.assertFalse(mail_spool.retained_attachment(self.outbox, 'interrupted-task', checksum))
+        self.assertTrue(mail_notifications.retained_attachment(self.outbox, 'revision-mime', checksum))
+        self.assertFalse(mail_notifications.retained_attachment(self.outbox, 'revision-mime', '0' * 64))
+        self.assertFalse(mail_notifications.retained_attachment(self.outbox, 'interrupted-task', checksum))
         record, = self.records()
         (record.parent / 'message.eml').unlink()
-        self.assertFalse(mail_spool.retained_attachment(self.outbox, 'revision-mime', checksum))
+        self.assertFalse(mail_notifications.retained_attachment(self.outbox, 'revision-mime', checksum))
         (record.parent / 'published.json').write_text('{}')
         with self.assertRaises(FileNotFoundError):
-            mail_spool.retained_attachment(self.outbox, 'revision-mime', checksum)
+            mail_notifications.retained_attachment(self.outbox, 'revision-mime', checksum)
         (record.parent / 'published.json').unlink()
         (record.parent / 'smtp.json').write_text('{"status":"sent"}')
         record.unlink()
         with self.assertRaises(ValueError):
-            mail_spool.retained_attachment(self.outbox, 'revision-mime', checksum)
+            mail_notifications.retained_attachment(self.outbox, 'revision-mime', checksum)
 
         owner = SimpleNamespace(task_name='daily_update', execution_status='Success', kwargs={},
                                 init_time=datetime.now(), source='test', _mail_original=[(revision.name, revision)])
-        token = CURRENT_TASK.set(owner)
+        token = CURRENT_TASK.set(cast(TaskOwner, owner))
         try:
-            notice = mail_spool.retain(self.outbox, Email.message('Frozen', local_only=True),
+            notice = mail_notifications.retain(self.outbox, Email.message('Frozen', local_only=True),
                                        notification_id='revision-original', main_task=True)
         finally:
             CURRENT_TASK.reset(token)
         self.assertEqual(notice, 'revision-original')
-        self.assertTrue(mail_spool.retained_attachment(self.outbox, 'revision-original', checksum))
+        self.assertTrue(mail_notifications.retained_attachment(self.outbox, 'revision-original', checksum))
 
     def test_git_archive_before_patch_is_independent_of_smtp_retry(self):
         from src.ops.scheduling import git_update
@@ -261,7 +315,7 @@ class MailNotificationTest(unittest.TestCase):
         original.write_bytes(b'original attachment')
         owner = SimpleNamespace(task_name='autofix_task', execution_status='Error', kwargs={},
                                 init_time=datetime.now(), source='autofix', _mail_original=[('report.pdf', original)])
-        token = CURRENT_TASK.set(owner)
+        token = CURRENT_TASK.set(cast(TaskOwner, owner))
         connection = OSError('SMTP offline')
         self.smtp.side_effect = connection
         try:

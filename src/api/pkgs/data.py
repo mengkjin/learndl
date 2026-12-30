@@ -22,9 +22,9 @@ def _financial_review(day: int | None):
     from src.data.download.tushare.basic.financial_history import daily_revision_report
     from src.data.download.tushare.basic.financial_store import daily_financial_download
     from src.data.download.tushare.basic.financial_window import daily_windows
-    from src.ops.artifact_exchange.mail_spool import retained_attachment
+    from src.proj.util.web.mail_notifications import retained_attachment
     from src.proj import CALENDAR
-    from src.ops.artifact_exchange.research import CURRENT_TASK
+    from src.proj.util.script.task_context import CURRENT_TASK
     from src.ops.financial_pit_preflight import daily_scan
 
     notification = getattr(CURRENT_TASK.get(), 'task_run_id', None)

@@ -10,9 +10,9 @@ import unittest
 from unittest.mock import patch
 
 from src.api.task_monitor.core import TaskMonitorRepository
-from src.api.task_monitor.remote import collect
-from src.api.task_monitor.remote_archive import TaskArchive
-from src.api.task_monitor.remote_transport import Publisher
+from src.ops.tasks.remote import collect
+from src.ops.tasks.remote_archive import TaskArchive
+from src.ops.tasks.remote_transport import Publisher
 from src.ops.artifact_exchange.core import Config, receive
 from src.ops.debug_knowledge.shadow import collect as observe_logs
 from src.ops.scheduling.runtime import RunStore
@@ -105,7 +105,7 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(finished['launch'], stamp)
         live, _ = observe_logs(pub.shared.parent, self.root / 'mail', 80, 110)
         self.assertEqual(live[0]['identity'], 'launch')
-        with patch('src.api.task_monitor.remote_archive.time', return_value=finished['expires_at'] + 1):
+        with patch('src.ops.tasks.remote_archive.time', return_value=finished['expires_at'] + 1):
             receive(cfg)
         entries = TaskArchive(cfg).entries()
         self.assertEqual(entries[0].task['launch'], stamp)

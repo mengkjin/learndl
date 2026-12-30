@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.ops.artifact_exchange import core, mail_spool
+from src.proj.util.web import mail_notifications
 from src.ops.financial_pit_report import deliver_scan, render_scan
 from src.proj.util.web import emailer
 from src.proj.util.web.emailer import Email
@@ -135,7 +136,7 @@ class FinancialPitReportTest(unittest.TestCase):
         manifest = json.loads(payload.read_text())
         self.assertTrue(all(item['mime_bytes'] <= limit for item in manifest['messages']))
         self.assertTrue(manifest['attachments'][-1]['volumes'])
-        saved = mail_spool.retained_message(self.outbox, self._record()['notification_id'])
+        saved = mail_notifications.retained_message(self.outbox, self._record()['notification_id'])
         assert saved is not None
         part, = [p for p in saved.walk() if p.get_filename() == 'financial-pit-report.json.gz']
         payload_bytes = part.get_payload(decode=True)

@@ -81,7 +81,7 @@ Before project initialization/code-lock admission, use the lightweight standard-
 - `configs/automation/`: task registration, schedules, maintenance, hosts and
   `autofix.yaml`. Read `README.md` for operations and `AUTOFIX.md` for repair requests.
 
-Monitor UI, queries and output caching stay under `src/api/task_monitor`.
+Keep UI filtering and paging in `src/api/task_monitor`. Workers use `src.ops.tasks` for snapshots, output storage, remote archives and patch progress. Read status via `src.ops.patch_ledger` and execute via `src.ops.version_patch`. Manage panel processes through `src.ops.monitor_services` and `src.ops.dashboard_processes`. Do not import the UI from workers.
 Task-side handoff of closed logs lives in `src/ops/tasks/log_handoff.py`. Reuse the read-only query in `src/ops/tasks/readonly_sqlite.py` for operational evidence reads. Scheduling modules under the former monitor namespace have been removed.
 Use `src.ops.scheduling` for all commands and imports. Upgrade installed
 entrypoints in an idle maintenance window; historical installation snapshots

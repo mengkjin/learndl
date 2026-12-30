@@ -1,6 +1,8 @@
 """Persist automatic update progress, batch membership and per-model faults."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from hashlib import sha256
@@ -13,7 +15,7 @@ from src.shared.model_update_activity import MODEL_UPDATE, is_model_update
 
 from .runtime import RunStore
 
-__all__ = ['collect', 'completed_node', 'mark_phase', 'finish', 'scan_finished',
+__all__ = ['BATCH_SIZE', 'KINDS', 'MAX_BATCH_AGE', 'model_update_warnings', 'collect', 'completed_node', 'mark_phase', 'finish', 'scan_finished',
            'record_input_issues', 'resolve_inputs', 'has_success_tail', 'deliver', 'enabled_for']
 
 BATCH_SIZE = 10
@@ -250,3 +252,28 @@ def deliver(sender, store: RunStore) -> bool:
         else:
             ok = False
     return ok
+
+
+def model_update_warnings(health: dict, *, host: str, timezone: str) -> bool:
+    """Queue one operations digest per local calendar day while warnings are active."""
+    from zoneinfo import ZoneInfo
+    from src.proj.util.web.emailer import Email
+
+    cycle, drift = health.get('cycle', []), health.get('drift', [])
+    weekly_error = health.get('weekly_error')
+    if not (cycle or drift or weekly_error):
+        return False
+    today = datetime.now(ZoneInfo(timezone)).date().isoformat()
+    lines = [f'Host: {host}']
+    if weekly_error:
+        lines.append(f'Weekly model dependency verification failed and will retry: {weekly_error}')
+    if cycle:
+        lines.append('Automatic model updates are paused because of a dependency cycle.')
+        lines.extend(f"{edge['upstream']} [{edge['source_build']}] → {edge['downstream']} "
+                     f"[{edge['downstream_build']}] ({', '.join(edge['expressions'])})" for edge in cycle)
+    for item in drift:
+        nodes = ', '.join(change['node'] for change in item['changes'])
+        lines.append(f"{item['model']} [{item['build']}]: hidden inputs changed for {nodes}. "
+                     'The model can continue. Retrain and validate the affected nodes.')
+    return Email.enqueue_once('Model update warnings', '\n'.join(lines),
+                              delivery_id=f'model-update-health:{host}:{today}')

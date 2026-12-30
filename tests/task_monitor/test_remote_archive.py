@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -11,9 +13,10 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from src.api.task_monitor.core import TaskMonitorRepository
-from src.api.task_monitor.remote import publish_once
-from src.api.task_monitor.remote_archive import TaskArchive
-from src.api.task_monitor.remote_transport import Publisher, RETENTION, handoff_path, task_key
+from src.ops.tasks.remote import publish_once
+from src.ops.tasks.remote_archive import TaskArchive
+from src.ops.tasks.remote_transport import Publisher, RETENTION, handoff_path
+from src.ops.tasks.log_handoff import task_key
 from src.api.task_monitor.web_api import TaskCenter
 from src.ops.artifact_exchange.core import Config, receive
 from src.shared.file_ops import atomic_json
@@ -47,14 +50,48 @@ class TaskArchiveTest(unittest.TestCase):
         return Publisher(self.share, self.root / 'server-private', self.server, cleanup=cleanup)
 
     def receive_at(self, now):
-        with patch('src.api.task_monitor.remote_archive.time', return_value=now):
+        with patch('src.ops.tasks.remote_archive.time', return_value=now):
             return receive(self.config)
+
+    def test_plain_receiver_archives_log_evidence_without_loading_dashboard(self):
+        self.log.write_text('Updated models: nn@gru@headless\n')
+        self.task.update(script='6_production_model_update.py', status='complete', end_time=120)
+        finished, = self.publisher.tick([self.task], now=120)['tasks']
+        # Run the receiver in an interpreter in which the web app has never been imported.
+        subprocess.run([sys.executable, '-B', '-c', """
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+from src.ops.artifact_exchange.core import Config, receive
+from src.ops.debug_knowledge import shadow
+from src.ops.tasks.remote_archive import TaskArchive
+from src.ops.tasks.remote_reader import RemoteCache
+
+root = Path(sys.argv[1])
+config = Config(True, 'receiver', root / 'sync', root / '.local_resources/artifact_exchange',
+                root / 'results', source_host='mac')
+with patch('src.ops.tasks.remote_archive.time', return_value=float(sys.argv[2])):
+    result, = receive(config)
+    assert result['status'] == 'task_archived'
+    assert receive(config) == []
+entry, = TaskArchive(config).entries()
+assert entry.task['training_evidence']['model'] == 'nn@gru@headless'
+cache = RemoteCache()
+manifest = cache.document(entry.path, member='manifest.json')
+assert cache.text(entry.path, manifest, 0, manifest['offset']) == 'Updated models: nn@gru@headless\\n'
+assert not any(name == 'src.api' or name.startswith('src.api.') for name in sys.modules)
+""", str(self.root), str(finished['expires_at'] + 1)], cwd=Path(__file__).resolve().parents[2],
+                       check=True, timeout=45)
+        archived, = self.archive.entries()
+        self.assertEqual(json.loads(self.receipt.read_text()), {'manifest_sha256': archived.manifest_sha256})
+        self.assertEqual(archived.task['training_evidence']['model'], 'nn@gru@headless')
 
     def test_production_title_from_legacy_archive_without_evidence(self):
         self.log.write_text('Running test\n' * 4000 + 'Updated models: nn@gru@archive_model\n')
         self.task.update(script='6_production_model_update.py', status='complete', end_time=120)
         finished, = self.publisher.tick([self.task], now=120)['tasks']
-        predicate = 'src.api.task_monitor.training_titles.is_production_update_script'
+        predicate = 'src.ops.tasks.training_evidence.is_production_update_script'
         with patch(predicate, return_value=False):
             self.assertEqual(self.receive_at(finished['expires_at'] + 1)[0]['status'], 'task_archived')
         archived, = self.archive.entries()
@@ -83,7 +120,7 @@ class TaskArchiveTest(unittest.TestCase):
         self.assertEqual(self.receive_at(reprise), [])
         self.assertFalse(self.receipt.exists())
         temporary.rename(missing)
-        with patch('src.api.task_monitor.remote_archive._write_archive', side_effect=OSError('disk full')):
+        with patch('src.ops.tasks.remote_archive._write_archive', side_effect=OSError('disk full')):
             self.assertEqual(self.receive_at(reprise)[0]['status'], 'failed')
         self.assertFalse(self.receipt.exists())
         self.assertTrue(missing.exists())
@@ -106,7 +143,7 @@ class TaskArchiveTest(unittest.TestCase):
                 raise OSError('publisher stopped after releasing the index')
             atomic_json(path, value)
 
-        with patch('src.api.task_monitor.remote_transport.atomic_json', side_effect=interrupt):
+        with patch('src.ops.tasks.remote_transport.atomic_json', side_effect=interrupt):
             with self.assertRaises(OSError):
                 self.new_publisher().tick([], now=reprise + 2)
         self.assertEqual(self.receive_at(reprise + 2)[0]['status'], 'task_released')
@@ -180,10 +217,10 @@ class TaskArchiveTest(unittest.TestCase):
                                   self.config.results, source_host=self.server)
 
         def publish_at(now):
-            with (patch('src.api.task_monitor.remote.settings', return_value=(publisher_config, True)),
-                  patch('src.api.task_monitor.core.TaskMonitorRepository', return_value=repository),
-                  patch('src.api.task_monitor.patch_progress.publish'),
-                  patch('src.api.task_monitor.remote.time.time', return_value=now)):
+            with (patch('src.ops.tasks.remote.settings', return_value=(publisher_config, True)),
+                  patch('src.ops.tasks.remote.TaskRecords', return_value=repository),
+                  patch('src.ops.tasks.patch_progress.publish'),
+                  patch('src.ops.tasks.remote.time.time', return_value=now)):
                 self.assertEqual(publish_once(), 0)
 
         publish_at(120)

@@ -10,7 +10,8 @@ import psutil
 
 from .access import ROLE_HEADER
 from .service_code import changed_code
-from .services import ROOT, STATE, open_loopback
+from src.ops.monitor_services import open_loopback
+from src.ops.paths import ROOT, MONITOR_STATE as STATE
 
 __all__ = ['registered_request', 'service_code_changes', 'probe_service_code', 'LegacyRegistrationMissing']
 

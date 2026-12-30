@@ -5,10 +5,9 @@ from collections.abc import Callable, Iterable
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 import uuid
-from typing import Any
 import json
-import logging
 from pathlib import Path
+from src.proj.util.script.task_context import CURRENT_TASK
 from .core import ArtifactSpec, Config, publish_artifacts, sandboxed
 
 __all__ = [
@@ -34,13 +33,12 @@ __all__ = [
     'final_model_delivery',
     'model_result_specs',
     'delivered_report_paths',
-    'MODEL_ARTIFACTS', 'CURRENT_TASK',
+    'MODEL_ARTIFACTS',
 ]
 
 MODEL_ARTIFACTS: contextvars.ContextVar[list[ArtifactSpec] | None] = contextvars.ContextVar('artifact_model', default=None)
 _FINAL_MODEL_DELIVERY: contextvars.ContextVar[list[Callable[[str], None]] | None] = contextvars.ContextVar(
     'final_model_delivery', default=None)
-CURRENT_TASK: contextvars.ContextVar[Any] = contextvars.ContextVar('artifact_task', default=None)
 ANALYSIS_SUFFIXES = {'.pdf', '.xlsx', '.json', '.csv', '.html', '.md', '.txt', '.log'}
 EXCLUDED_DIRS = {'models', 'model', 'checkpoints', 'checkpoint', 'snapshots', 'data', 'dataset', 'prepared', 'mail', 'training_mail', 'bundles', 'tensorboard', 'recovery'}
 
@@ -59,9 +57,11 @@ def task_delivery(owner=None):
     owner = owner if owner is not None else CURRENT_TASK.get()
     if owner is None:
         return None
-    if getattr(owner, '_artifact_delivery', None) is None:
-        owner._artifact_delivery = TaskDelivery()
-    return owner._artifact_delivery
+    delivery = getattr(owner, '_artifact_delivery', None)
+    if delivery is None:
+        delivery = TaskDelivery()
+        owner._artifact_delivery = delivery
+    return delivery
 
 
 def delivery_log(message, *, failed=False, owner=None):
@@ -70,8 +70,8 @@ def delivery_log(message, *, failed=False, owner=None):
     if logger is not None:
         (logger.warning if failed else logger.note)('[artifacts] ' + message, vb_level=0)
     else:
-        logger = logging.getLogger(__name__)
-        (logger.warning if failed else logger.info)('[artifacts] ' + message)
+        from src.proj import Logger
+        (Logger.warning if failed else Logger.info)('[artifacts] ' + message)
 
 
 def _visible_result(record):

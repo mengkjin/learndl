@@ -19,7 +19,7 @@
 | `src/res/trading/` | 交易组合和跟踪，分析任务由 `analysis.py` 按需加载 |
 | `src/res/services/` | 研究任务共用的算力准入、让行与交付接口，见[研究服务](#研究服务) |
 | `src/ops/model_management/` | 模型工单、清单盘点、归档、恢复和显式预测列修复 |
-| `src/ops/tasks/` | 脚本发现、任务提交、状态判定、执行记录与队列 |
+| `src/ops/tasks/` | 脚本发现、任务提交、状态判定、执行记录、队列、快照和远程日志归档 |
 | `src/ops/rollback/` | 跨域数据回滚、重算和验证。调度层管理回滚期间的任务准入 |
 | `src/ops/` | 手动任务与自动调度、Watchdog、终端启动、版本维护和成果交付 |
 | `src/api/` | 公共 API、交互端点约定、CLI（`cli/`）、项目控制台（`learndl_monitor/`）和任务中心（`task_monitor/`） |
@@ -40,6 +40,19 @@
 
 完整阶段和验收条件见[分阶段架构改造计划](https://chatgpt.com/space/page_d843859317208191be2573b44f34d80d)。
 
+
+## 任务与运维边界
+
+任务中心和项目控制台调用运维服务。调度、后台采样、补丁和归档进程可以用既有命令启动独立界面进程，运维代码本身禁止导入 `src.api`。基础设施和数据层也禁止反向导入运维模块。边界由[导入及独立进程测试](../tests/infra/test_package_boundaries.py)检查，包括函数内和类型检查分支中的直接导入。
+
+| 功能 | 后台与共享实现 | 界面职责 |
+| --- | --- | --- |
+| 任务证据 | [快照](../src/ops/tasks/snapshots.py)、受管任务和训练证据在 `src.ops.tasks` | 任务中心负责筛选、分组、分页和展示 |
+| 输出与归档 | [OutputStore](../src/ops/tasks/output.py) 解析、预热和清理，远程传输、读取与[归档](../src/ops/tasks/remote_archive.py)共用原有分卷和回执 | 本地、远程输出分页分别由 `output`、`remote_output` 提供 |
+| 补丁 | [只读账本查询](../src/ops/patch_ledger.py)供[进度发布](../src/ops/tasks/patch_progress.py)和[执行器](../src/ops/version_patch.py)复用 | 任务中心展示阶段和日志，执行仍由原入口准入和持有租约 |
+| 面板进程 | [服务管理](../src/ops/monitor_services.py)、[控制台进程](../src/ops/dashboard_processes.py)和实例锁由运维层管理 | 界面按原命令启动，复用进程身份、锁和日志位置 |
+
+任务作用域通过 [CURRENT_TASK](../src/proj/util/script/task_context.py) 传递，嵌套退出时恢复上层。邮件留存与 SMTP 回执由 [proj](../src/proj/util/web/mail_notifications.py) 维护，角色和限额由 [shared](../src/shared/artifact_config.py) 提供，待发送记录的交付归运维层。手动拉取和模型更新告警分别由 `src.ops.scheduling.manual_pull`、`model_update_notifications` 实现，CLI 和通知接口复用相同逻辑。
 
 ## 研究模块与中间数据
 

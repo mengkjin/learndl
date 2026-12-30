@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from src.api.learndl_monitor.experiment_archives import unpack_experiment
+from src.ops.artifact_exchange.experiment_archives import unpack_experiment
 from src.api.learndl_monitor.experiment_mail import experiment_name
 from src.api.learndl_monitor.experiments import Instances
 

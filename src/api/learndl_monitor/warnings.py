@@ -108,8 +108,8 @@ def _upgrade(identity, host, progress, *, remote, now):
 
 
 def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
-    from src.api.task_monitor import patch_progress
-    from src.api.task_monitor.remote_transport import task_key
+    from src.ops.tasks import patch_progress
+    from src.ops.tasks.log_handoff import task_key
 
     now = time.time() if now is None else now
     result = []

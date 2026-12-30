@@ -72,7 +72,7 @@ class _AutoRestart:
             self.upgrade_lock.release()
 
     def restart(self, head: str) -> None:
-        from src.ops.patch_services import JOURNAL, read_record
+        from src.ops.monitor_lock import JOURNAL, read_record
         from src.ops.scheduling.config import runtime_dir
         from src.ops.upgrade_requests import ACTIVE, read
         from src.ops.version_patch import CodeBusy, code_lease

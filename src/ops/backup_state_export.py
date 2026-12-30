@@ -20,7 +20,7 @@ from src.ops.console import logger
 from src.ops.remote_operations.service import receipt_database
 from src.ops.scheduling.backup_service import state_dir
 from src.ops.scheduling.rollback_control import request as rollback_request
-from src.ops.version_patch import ledger_path
+from src.ops.patch_ledger import ledger_path
 from src.shared.file_ops import atomic_bytes, real_tree
 
 __all__ = ['ledger_sources', 'main']

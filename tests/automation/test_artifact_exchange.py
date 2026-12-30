@@ -9,11 +9,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock, patch
+
+from src.proj.util.script.task_context import CURRENT_TASK, TaskOwner
 from src.ops.artifact_exchange import ArtifactSpec, Config, publish_artifacts, receive
 from src.ops.artifact_exchange.core import checked_entries, retry, locked
 from src.ops.artifact_exchange.management import migration, service
 from src.ops.artifact_exchange.research import analysis_specs
-from src.api.learndl_monitor.experiment_archives import unpack_experiment
+from src.ops.artifact_exchange.experiment_archives import unpack_experiment
 
 __all__ = [
     'ExchangeTest',
@@ -278,7 +280,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_model_html_mail_requires_no_parent_report(self):
         from types import SimpleNamespace
-        from src.ops.artifact_exchange.research import CURRENT_TASK, model_run
+        from src.ops.artifact_exchange.research import model_run
         from src.proj import Proj
 
         class Catcher:
@@ -302,7 +304,7 @@ class ExchangeTest(unittest.TestCase):
             base_path=lambda *parts: self.source.joinpath(*parts),
             training_run=SimpleNamespace(run_id='model-run'), model_html_title='Test')
         owner = SimpleNamespace(_model_run_ids=[], _artifact_results=[])
-        token = CURRENT_TASK.set(owner)
+        token = CURRENT_TASK.set(cast(TaskOwner, owner))
         try:
             for parent, expected in ((None, 1), (SimpleNamespace(export_file_list=[]), 1),
                                      (SimpleNamespace(export_file_list=['task.html']), 0)):
@@ -363,8 +365,8 @@ class ExchangeTest(unittest.TestCase):
         from email.message import EmailMessage
         from types import SimpleNamespace
         from src.api.learndl_monitor.artifact_library import Library
-        from src.ops.artifact_exchange.mail_spool import deliver_pending, retain
-        from src.ops.artifact_exchange.research import CURRENT_TASK
+        from src.ops.artifact_exchange.mail_spool import deliver_pending
+        from src.proj.util.web.mail_notifications import retain
 
         message = EmailMessage()
         message['Subject'] = 'Daily run'
@@ -376,7 +378,7 @@ class ExchangeTest(unittest.TestCase):
         original.write_bytes(b'before handoff')
         owner = SimpleNamespace(task_name='daily_update', kwargs={}, execution_status='Success', source='test',
                                 init_time=datetime.now(), _mail_original=[('report.txt', original)])
-        token = CURRENT_TASK.set(owner)
+        token = CURRENT_TASK.set(cast(TaskOwner, owner))
         try:
             outbox = self.root / 'email_outbox'
             retain(outbox, message, main_task=True, notification_id='one')
@@ -462,7 +464,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_disabled_mail_override_keeps_archive_private(self):
         from types import SimpleNamespace
-        from src.ops.artifact_exchange.mail_archive import enabled
+        from src.proj.util.web.mail_notifications import enabled
 
         owner = SimpleNamespace(task_name='daily_update', kwargs={'mail_sync': 'false'})
         self.assertTrue(enabled(None))
@@ -796,7 +798,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_model_scope_batches_full_results_after_writer_close(self):
         from types import SimpleNamespace
-        from src.ops.artifact_exchange.research import model_run, register, CURRENT_TASK
+        from src.ops.artifact_exchange.research import model_run, register
         reports = self.source
         events = self.root/'events'
         events.mkdir()
@@ -809,7 +811,7 @@ class ExchangeTest(unittest.TestCase):
             config=SimpleNamespace(base_path=SimpleNamespace(full_name='nn@modelAAA',
                 rslt=lambda *parts: events if parts == ('tensorboard',) else reports)))
         owner = SimpleNamespace(_artifact_results=[], _artifacts=[])
-        token = CURRENT_TASK.set(owner)
+        token = CURRENT_TASK.set(cast(TaskOwner, owner))
         try:
             with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
                     patch('src.proj.Save.async_wait_all') as wait:
@@ -861,11 +863,10 @@ class ExchangeTest(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock
         from src.ops.tasks.autorun import AutoRunTask
-        from src.ops.artifact_exchange.research import CURRENT_TASK
         outer = object()
-        outer_token = CURRENT_TASK.set(outer)
+        outer_token = CURRENT_TASK.set(cast(TaskOwner, outer))
         inner = SimpleNamespace(_finish_task=Mock(side_effect=OSError('cleanup failed')))
-        inner._artifact_token = CURRENT_TASK.set(inner)
+        inner._artifact_token = CURRENT_TASK.set(cast(TaskOwner, inner))
         try:
             with self.assertRaisesRegex(OSError, 'cleanup failed'):
                 AutoRunTask.__exit__(cast(AutoRunTask, inner), None, None, None)
@@ -887,9 +888,9 @@ class ExchangeTest(unittest.TestCase):
     def test_queued_delivery_deduplicates_and_retries_frozen_snapshot(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from src.ops.artifact_exchange.research import CURRENT_TASK, publish_safe, finalize_task_artifacts
+        from src.ops.artifact_exchange.research import publish_safe, finalize_task_artifacts
         owner = SimpleNamespace(_artifacts=[], _artifact_results=[], logger=Mock())
-        token = CURRENT_TASK.set(owner)
+        token = CURRENT_TASK.set(cast(TaskOwner, owner))
         try:
             with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub):
                 first = publish_safe('test', 'frozen', [ArtifactSpec(self.source)])
@@ -911,10 +912,10 @@ class ExchangeTest(unittest.TestCase):
     def test_task_delivery_disabled_and_autofix_are_quiet_without_snapshots(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from src.ops.artifact_exchange.research import CURRENT_TASK, publish_safe, finalize_task_artifacts
+        from src.ops.artifact_exchange.research import publish_safe, finalize_task_artifacts
         for autofix in (False, True):
             owner = SimpleNamespace(_artifacts=[], _artifact_results=[], logger=Mock())
-            token = CURRENT_TASK.set(owner)
+            token = CURRENT_TASK.set(cast(TaskOwner, owner))
             self.pub.enabled = False
             try:
                 with patch.dict(os.environ, {'LEARNDL_AUTOFIX_ID': 'test' if autofix else ''}), \
@@ -980,7 +981,7 @@ class ExchangeTest(unittest.TestCase):
         from unittest.mock import Mock
         from src.ops.tasks.autorun import AutoRunTask
         from src.proj.env.variable.files import UniqueFileList
-        from src.ops.artifact_exchange.research import CURRENT_TASK, defer_mail
+        from src.ops.artifact_exchange.research import defer_mail
         import src.ops.tasks.autorun as autorun
         from src.ops.tasks import delivery
         for fail in (False, True):
@@ -1013,7 +1014,7 @@ class ExchangeTest(unittest.TestCase):
                 fake_proj = SimpleNamespace(exit_files=files, email_attachments=UniqueFileList('test_order_mail_'+str(fail)))
                 if fail:
                     (self.pub.shared_root/'.stfolder').rmdir()
-                token = CURRENT_TASK.set(owner)
+                token = CURRENT_TASK.set(cast(TaskOwner, owner))
                 try:
                     defer_mail(lambda: events.append('deferred_mail') or {'status': 'sent'})
                     with patch.object(autorun, 'Proj', fake_proj), patch.object(delivery, 'Proj', fake_proj), \
@@ -1031,10 +1032,10 @@ class ExchangeTest(unittest.TestCase):
     def test_training_mail_waits_for_task_publication(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from src.ops.artifact_exchange.research import CURRENT_TASK, finalize_task_artifacts, run_deferred_mail
+        from src.ops.artifact_exchange.research import finalize_task_artifacts, run_deferred_mail
         from src.ops.artifact_exchange.factor_sequence import send_training_result
         owner = SimpleNamespace(_artifact_results=[], _artifacts=[], logger=Mock())
-        token = CURRENT_TASK.set(owner)
+        token = CURRENT_TASK.set(cast(TaskOwner, owner))
         try:
             result = dict(name='attempt', model='test-model', seed=1, status='passed')
             log = self.source/'attempt.log'
@@ -1063,7 +1064,7 @@ class ExchangeTest(unittest.TestCase):
         from unittest.mock import Mock
         from src.proj.env.variable.files import UniqueFileList
         from src.res.experimental.rl.bundle import create_bundle, bundle_attachments
-        from src.ops.artifact_exchange.research import CURRENT_TASK, finalize_task_artifacts
+        from src.ops.artifact_exchange.research import finalize_task_artifacts
         from src.res.experimental.rl.bundle import handoff_result as handoff_bundle
         metadata = create_bundle(self.source, self.root/'bundles')
         originals = bundle_attachments(metadata)
@@ -1071,7 +1072,7 @@ class ExchangeTest(unittest.TestCase):
         for p in originals:
             files.append(p)
         owner = SimpleNamespace(_artifact_results=[], _artifacts=[], logger=Mock())
-        token = CURRENT_TASK.set(owner)
+        token = CURRENT_TASK.set(cast(TaskOwner, owner))
         try:
             with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
                     patch('src.proj.Proj', SimpleNamespace(email_attachments=files, exit_files=UniqueFileList('test_bundle_exit'))):

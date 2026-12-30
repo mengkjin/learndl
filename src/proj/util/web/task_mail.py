@@ -22,15 +22,7 @@ from pathlib import Path
 import portalocker
 
 from src.proj.util.web.mail_package import MAX_BYTES, prepare
-from src.shared.file_ops import atomic_json
-
-
-def _sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open('rb') as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b''):
-            digest.update(block)
-    return digest.hexdigest()
+from src.shared.file_ops import atomic_json, file_sha256
 
 
 def save_json(path, value):
@@ -64,7 +56,7 @@ class TaskResultMail:
                  project_attachments=False, confirmation_message='', mail_sync=None):
         notification_id = hashlib.sha256(str(self.directory).encode()).hexdigest()
         if _skip_disabled():
-            from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
+            from src.proj.util.web.mail_notifications import publisher_wants_mail
             from src.proj.util.web.emailer import Email
 
             if publisher_wants_mail(mail_sync):
@@ -129,7 +121,7 @@ def _retry_delivery(directory, *, transport=None):
         if item['sent']:
             continue
         path = directory/item['file']
-        if path.parent.resolve() != directory.resolve() or _sha256(path) != item['sha256']:
+        if path.parent.resolve() != directory.resolve() or file_sha256(path) != item['sha256']:
             raise ValueError(f'Mail payload checksum/path invalid: {path}')
         item['attempts'] += 1
         item['attempted_at'] = datetime.now(timezone.utc).isoformat()

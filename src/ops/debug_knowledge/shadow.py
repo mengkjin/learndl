@@ -10,9 +10,9 @@ from pathlib import Path
 import re
 import time
 
-from src.api.task_monitor.remote_archive import MANIFEST, ArchiveEntry, TaskArchive
-from src.api.task_monitor.remote_reader import RemoteCache
-from src.api.task_monitor.remote_transport import task_key
+from src.ops.tasks.remote_archive import MANIFEST, ArchiveEntry, TaskArchive
+from src.ops.tasks.remote_reader import RemoteCache
+from src.ops.tasks.log_handoff import task_key
 from src.ops.artifact_exchange.core import Config
 from src.ops.artifact_exchange.share import TASK_LOGS
 from src.ops.tasks.launch import parse_launch

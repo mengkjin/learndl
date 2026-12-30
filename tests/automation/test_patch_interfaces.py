@@ -5,12 +5,13 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from typing import cast
 from unittest.mock import Mock, patch
 
-from src.ops import cli_recovery, patch_diagnostics, patch_services
+from src.ops import cli_recovery, monitor_lock, patch_diagnostics, patch_services
 from src.ops.scheduling import git_update
 from src.ops.version_patch import AttemptRecord
 from src.shared.file_ops import atomic_json
@@ -125,14 +126,66 @@ class InterfaceLifecycleTest(unittest.TestCase):
         self.console = self.enterContext(patch.object(self.services, '_start_console'))
         self.patch_console = self.enterContext(patch.object(self.services, '_console', return_value={}))
 
+    def test_new_recovery_process_uses_original_journal_without_loading_ui(self):
+        self.snapshot['mappings'] = {str(self.source): str(self.target)}
+        atomic_json(self.services.journal, self.snapshot)
+        # A fresh interpreter must recover a journal even if the controller cannot import its UI.
+        subprocess.run([sys.executable, '-B', '-c', """
+from pathlib import Path
+import sys
+from unittest.mock import patch
+from src.ops.patch_services import PatchServices
+
+root = Path(sys.argv[1])
+services = PatchServices(root, root / 'runtime')
+workers, dashboards = services._monitor()
+assert workers.state == services.state and dashboards.state == services.state / 'experiments'
+assert workers.root == dashboards.root == root
+with (patch.object(services, '_start_console') as start_console,
+      patch.object(workers, 'discover', return_value=[]),
+      patch.object(workers, 'start') as start,
+      patch.object(dashboards, 'discover', return_value=[]),
+      patch.object(dashboards, '_act', return_value={'url': 'ready'}) as launch,
+      patch('subprocess.Popen', side_effect=AssertionError('Unexpected process launch'))):
+    result = services.restore(ready=True)
+assert not result['errors'], result
+assert result['restored'] == ['console', 'tasks', 'experiments', 'optuna:40']
+start_console.assert_called_once_with(8500)
+start.assert_any_call('tasks', port=8502)
+start.assert_any_call('experiments', port=8505)
+launch.assert_called_once_with({'action': 'start', 'kind': 'optuna', 'source': str(root / 'new.zip')},
+                               preferred_port=8081)
+assert not any(name == 'src.api' or name.startswith('src.api.') for name in sys.modules)
+""", str(self.root)], cwd=Path(__file__).resolve().parents[2], check=True, timeout=30)
+        self.assertFalse(self.services.journal.exists())
+
+    def test_worker_health_does_not_override_a_reused_pid(self):
+        recovery = patch_services.PatchServices(self.root, self.root / 'runtime')
+        workers, _ = recovery._monitor()
+        record = workers.state / 'tasks.json'
+        atomic_json(record, {'pid': 11, 'created': 1, 'port': 8502})
+        process = Mock(pid=11, info={'create_time': 2})
+        process.create_time.return_value = 2
+        process.net_connections.return_value = []
+        process.cmdline.return_value = []
+        with (patch.object(workers, 'discover', return_value=[process]),
+              patch.object(workers, 'start') as start, patch('src.ops.monitor_services.open_loopback') as probe):
+            with self.assertRaisesRegex(RuntimeError, 'unregistered'):
+                recovery._restore_service('tasks', {'pid': 11, 'created': 1, 'port': 8502})
+            probe.assert_not_called()
+            atomic_json(record, {'pid': 11, 'created': 2, 'port': 18502})
+            recovery._restore_service('tasks', {'pid': 11, 'created': 1, 'port': 8502})
+            probe.assert_called_once_with('http://127.0.0.1:18502/health', timeout=1)
+            start.assert_not_called()
+
     def test_failure_diagnostics_and_restart_from_original_journal(self):
         with self.assertRaisesRegex(ValueError, 'paused'):
-            with patch_services.interface_operation(self.services.state, key='experiments'):
+            with monitor_lock.interface_operation(self.services.state, key='experiments'):
                 self.fail('launch should be paused')
         blocked = self.services.restore(ready=False)
         self.assertEqual(blocked.get('restored'), ['console', 'tasks'])
-        self.assertFalse(patch_services.interfaces_paused(self.root, 'tasks'))
-        self.assertTrue(patch_services.interfaces_paused(self.root, 'experiments'))
+        self.assertFalse(monitor_lock.interfaces_paused(self.root, 'tasks'))
+        self.assertTrue(monitor_lock.interfaces_paused(self.root, 'experiments'))
         backup = self.root / 'backup'
         atomic_json(backup / 'experiment-results.json', {'moves': [
             dict(state='migrated', source=str(self.source), target=str(self.target)),

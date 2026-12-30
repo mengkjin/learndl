@@ -9,11 +9,11 @@ import unittest
 from unittest.mock import patch
 
 from src.api.learndl_monitor.archive import version_status, watchdog_pause, watchdog_status
-from src.api.task_monitor import patch_progress
-from src.api.task_monitor.remote_transport import task_key
+from src.ops.tasks import patch_progress
+from src.ops.tasks.log_handoff import task_key
 from src.ops.artifact_exchange.core import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
-from src.ops.version_patch import Patch
+from src.ops.patch_ledger import Patch
 
 __all__ = []
 
@@ -37,8 +37,8 @@ class ProjectStatusTest(unittest.TestCase):
                      'records': [{'patch': '0.7.23/001', 'status': 'success', 'started': 10., 'finished': 20.}],
                      'ready': False, 'failed': None}
             commit = 'f' * 40
-            with (patch.object(patch_progress.version_patch, 'ledger_path', return_value=root / 'ledger.sqlite'),
-                  patch.object(patch_progress.version_patch, 'status', return_value=state),
+            with (patch.object(patch_progress.patch_ledger, 'ledger_path', return_value=root / 'ledger.sqlite'),
+                  patch.object(patch_progress.patch_ledger, 'status', return_value=state),
                   patch.object(patch_progress.subprocess, 'check_output',
                                side_effect=[f'{commit}\0{100}\0Release', 'master', f'{commit}\0HEAD@{{101 -0500}}']),
                   patch.object(patch_progress, 'RUNTIME_STATE') as route):

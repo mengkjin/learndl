@@ -77,7 +77,7 @@ class RLBundleDelivery:
         notification_id = previous.get('notification_id')
         if archive:
             from src.proj.util.web.emailer import Email
-            from .mail_spool import publisher_wants_mail
+            from src.proj.util.web.mail_notifications import publisher_wants_mail
 
             if MACHINE.emailable or publisher_wants_mail():
                 # Use the ordered package definition as the identity even when a

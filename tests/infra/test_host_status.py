@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from src.api.learndl_monitor.archive import host_summary, version_status
-from src.api.task_monitor.patch_progress import FILENAME as VERSION_FILENAME
+from src.ops.tasks.patch_progress import FILENAME as VERSION_FILENAME
 from src.ops.artifact_exchange.core import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.scheduling import host_status
@@ -19,14 +19,14 @@ from src.shared.resource.host import GPUUsage, ResourceSnapshot
 class HostStatusTest(unittest.TestCase):
     def test_tick_failure_does_not_interrupt_accounting(self):
         from types import SimpleNamespace
-        from src.api.task_monitor import remote
+        from src.ops.tasks import remote
 
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         config = Config(enabled=True, role='publisher', state=root / 'private',
                         shared_root=root / 'share', source_host='fixture')
         with (patch.object(remote, 'settings', return_value=(config, True)),
-              patch('src.api.task_monitor.core.TaskMonitorRepository', return_value=SimpleNamespace(runtime_dir=root)),
-              patch('src.api.task_monitor.patch_progress.publish', side_effect=OSError('share full')),
+              patch('src.ops.tasks.remote.TaskRecords', return_value=SimpleNamespace(runtime_dir=root)),
+              patch('src.ops.tasks.patch_progress.publish', side_effect=OSError('share full')),
               patch.object(host_status, 'state_dir', return_value=root / 'control'),
               patch('psutil.boot_time', return_value=10),
               patch.object(host_status, 'sample_resources', return_value=ResourceSnapshot(

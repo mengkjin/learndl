@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZipFile
 import portalocker
 import yaml
 
-from src.ops.artifact_exchange.core import component
+from src.ops.artifact_exchange.share import component
 from src.ops.artifact_exchange.model_builds import load
 from src.shared.file_ops import atomic_bytes, atomic_json, fsync_dir, real_tree
 from src.shared.model_provenance import metadata_path, read_properties

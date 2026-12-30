@@ -470,7 +470,7 @@ def verify(ctx): return True
         return self.commit_upstream(origin)
 
     def test_experimental_release_rehearsal_and_forward_undo(self):
-        from src.api.task_monitor.patch_progress import project_snapshot
+        from src.ops.tasks.patch_progress import project_snapshot
         from src.shared.experimental_version import MANIFEST
         self.git_worker(self.control())
         self.release('0.8.2')
@@ -700,8 +700,8 @@ def verify(ctx):
         self.assertEqual(json.loads(enqueue.call_args.args[1])['patches'], ['0.7.2/002'])
 
     def test_monitor_publishes_while_exclusive_then_reports_failure_and_retry(self):
-        from src.api.task_monitor import patch_progress
-        from src.api.task_monitor.remote import task_key
+        from src.ops.tasks import patch_progress
+        from src.ops.tasks.log_handoff import task_key
         from src.ops.artifact_exchange import share
         from src.shared.file_ops import atomic_json
 
@@ -948,7 +948,7 @@ with (patch.object(maintenance_gate, 'ROOT', root), patch.object(maintenance_gat
         self.assertIn('exceeded its 1s', self.apply()['reason'])
         with closing(version.connect(self.runtime)) as db, db:
             db.execute("UPDATE attempts SET status='running', error=NULL, finished=NULL")
-        from src.api.task_monitor.patch_progress import snapshot
+        from src.ops.tasks.patch_progress import snapshot
         progress = snapshot(self.root, self.runtime)
         if progress is None:
             self.fail('Missing progress snapshot for unreconciled patch')
@@ -1387,7 +1387,7 @@ sys.stdin.buffer.read()
         from src.ops.scheduling import remote_upgrade
 
         revision = self.git('rev-parse', 'HEAD').decode().strip()
-        with patch.object(version, 'connect', side_effect=version.sqlite3.OperationalError('database busy')):
+        with patch('src.ops.patch_ledger.connect', side_effect=version.sqlite3.OperationalError('database busy')):
             remote_upgrade.record(self.root, self.scheduling, revision, "__version__ = '0.7.1'")
         sample = remote_upgrade.read(self.scheduling)
         assert sample is not None
@@ -1674,7 +1674,8 @@ sys.stdin.buffer.read()
             self.assertEqual(state['records'][0]['attempt'], 1)
 
     def test_interfaces_stay_available_during_patch_failure_and_retry(self):
-        from src.ops.patch_services import PatchServices, interface_operation
+        from src.ops.monitor_lock import interface_operation
+        from src.ops.patch_services import PatchServices
 
         self.release('0.7.2')
         self.patch_file('0.7.2', '001_apply', 'def apply(ctx): pass\ndef verify(ctx): return True\n')

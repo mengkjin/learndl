@@ -11,7 +11,8 @@ from pathlib import Path
 
 from src.shared.model_provenance import METADATA_PATHS
 
-from .core import ArtifactSpec, atomic_json, component, digest, real_tree
+from .core import ArtifactSpec, atomic_json, digest, real_tree
+from .share import component
 
 __all__ = [
     'DIRECTORIES',

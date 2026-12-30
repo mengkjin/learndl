@@ -1,19 +1,29 @@
 """Publication and cleanup policies for the existing Syncthing directories."""
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from src.shared.artifact_config import PACKAGE_DIRECTORY, TASK_LOG_CLEANUP
 from src.shared.file_ops import atomic_bytes, atomic_json, fsync_dir, real_tree
 
-__all__ = ['Cleanup', 'ShareRoute', 'PACKAGES', 'STORAGE_REPORTS', 'RUNTIME_STATE',
+__all__ = ['component', 'Cleanup', 'ShareRoute', 'PACKAGES', 'STORAGE_REPORTS', 'RUNTIME_STATE',
            'TASK_LOGS', 'EXPIRING_TASK_LOGS']
 
 Cleanup = Literal['keep', 'on_receive', 'publisher_expiry', 'receiver_archive']
+
+
+def component(value):
+    """Readable filesystem identity without collapsing distinct original names."""
+    value = str(value)
+    clean = re.sub(r'[^a-zA-Z0-9_.@-]+', '_', value).strip('._-')[:96] or 'unnamed'
+    return clean if clean == value else clean + '_' + hashlib.sha256(value.encode()).hexdigest()[:10]
 
 
 @dataclass(frozen=True)
@@ -72,8 +82,8 @@ class ShareRoute:
             fsync_dir(path.parent)
 
 
-PACKAGES = ShareRoute('artifact_exchange', 'on_receive')
+PACKAGES = ShareRoute(PACKAGE_DIRECTORY, 'on_receive')
 STORAGE_REPORTS = ShareRoute('persistent/storage_insights', 'keep')
 RUNTIME_STATE = ShareRoute('runtime', 'keep')
-TASK_LOGS = ShareRoute('runtime', 'receiver_archive', 7 * 24 * 3600)
+TASK_LOGS = ShareRoute('runtime', TASK_LOG_CLEANUP, 7 * 24 * 3600)
 EXPIRING_TASK_LOGS = ShareRoute('runtime', 'publisher_expiry', TASK_LOGS.retention)

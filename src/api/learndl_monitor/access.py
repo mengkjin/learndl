@@ -26,7 +26,7 @@ def role_page(page, headers):
 
 def project_origin(headers, service):
     """Return the browser origin for a project service reached via this request."""
-    from .services import SERVICES
+    from src.ops.monitor_services import SERVICES
 
     port = SERVICES[service]['port']
     if is_guest(headers):
@@ -37,7 +37,7 @@ def project_origin(headers, service):
 
 
 def _guest_can_exit(target: str) -> bool:
-    from .services import SERVICE_GROUPS
+    from src.ops.monitor_services import SERVICE_GROUPS
 
     if target not in GUEST_SERVICES:
         return False

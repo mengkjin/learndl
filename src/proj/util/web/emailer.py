@@ -24,7 +24,7 @@ from src.proj.env.variable.files import EmailAttachment, validate_attachment_fil
 from src.proj.core import strPath
 from src.proj.bases import BoundLogger , NoInstance
 
-__all__ = ['Email' , 'EmailAttachment']
+__all__ = ['Email', 'EmailAttachment', 'AttachmentSpec', 'ServerType']
 
 AttachmentSpec : TypeAlias = strPath | EmailAttachment
 
@@ -342,7 +342,7 @@ class Email(BoundLogger, metaclass=NoInstance):
         The outbox worker owns transport receipts and any size-bounded retries.
         """
         if not MACHINE.emailable and not attachments:
-            from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
+            from src.proj.util.web.mail_notifications import publisher_wants_mail
 
             if publisher_wants_mail():
                 cls.retain_notification(cls.message(title, body, local_only=True),
@@ -358,7 +358,7 @@ class Email(BoundLogger, metaclass=NoInstance):
                 if folder.is_dir():
                     return True
             if attachments:
-                from src.ops.artifact_exchange.mail_spool import retained_notification
+                from src.proj.util.web.mail_notifications import retained_notification
 
                 # Retry an interrupted handoff from the original MIME and SMTP decision.
                 saved = retained_notification(root, delivery_id)
@@ -441,13 +441,13 @@ class Email(BoundLogger, metaclass=NoInstance):
 
     @classmethod
     def retain_notification(cls, message, **options):
-        from src.ops.artifact_exchange.mail_spool import retain
+        from src.proj.util.web.mail_notifications import retain
 
         return retain(PATH.email_outbox, message, **options)
 
     @classmethod
     def record_notification_smtp(cls, notification_id, status):
-        from src.ops.artifact_exchange.mail_spool import record_smtp
+        from src.proj.util.web.mail_notifications import record_smtp
 
         record_smtp(PATH.email_outbox, notification_id, status)
 
@@ -474,7 +474,7 @@ class Email(BoundLogger, metaclass=NoInstance):
         if already_retained and not delivery_id:
             raise ValueError('An already retained notification requires its delivery ID')
         if archive_only and delivery_id:
-            from src.ops.artifact_exchange.mail_spool import retained_notification
+            from src.proj.util.web.mail_notifications import retained_notification
 
             saved = retained_notification(PATH.email_outbox, delivery_id)
             if saved is not None:
@@ -489,7 +489,7 @@ class Email(BoundLogger, metaclass=NoInstance):
             already_retained = False
         smtp = MACHINE.emailable and not archive_only
         if not smtp and not archive_only:
-            from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
+            from src.proj.util.web.mail_notifications import publisher_wants_mail
 
             if not publisher_wants_mail(mail_sync):
                 return False
@@ -503,7 +503,7 @@ class Email(BoundLogger, metaclass=NoInstance):
         if not smtp:
             return False
         if archive_metadata:
-            from src.ops.artifact_exchange.mail_spool import retained_message
+            from src.proj.util.web.mail_notifications import retained_message
 
             if not notice or (original := retained_message(PATH.email_outbox, notice)) is None:
                 return False

@@ -28,7 +28,7 @@ def load(*, automatic=False):
     from src.proj.env.schedules import schedule_stem
     from src.res.model.lifecycle.training_history import file_revision
     from src.res.model.workflow.worklist_spec import WorklistSpec
-    from src.ops.version_patch import MigrationError, version_key
+    from src.ops.patch_ledger import MigrationError, version_key
     docs, errors, sources = [], [], {}
     for path in PATH.sched_worklists.glob('*.yaml'):
         if path.name.startswith('.'):

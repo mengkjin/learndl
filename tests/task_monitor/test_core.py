@@ -13,7 +13,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from src.api.task_monitor.core import TaskFilters, TaskMonitorRepository, is_background_source, read_live_log
+from src.api.task_monitor.core import TaskFilters, TaskMonitorRepository, read_live_log
+from src.ops.tasks.snapshots import is_background_source
 from src.ops.tasks.task import TaskDatabase, TaskItem
 
 

@@ -34,6 +34,8 @@
 - 财务取证、补充及回放按 [PIT 规则](doc/workflows/financial_pit_review.md#取证与回放约束)，不得凭估算或建议自动改写、核销。[Feather 历史披露补充](doc/workflows/financial_pit_review.md#feather-历史披露补充)随逐值证据交付，纳入 v3 全量回放，核对主进程及计算进程输入指纹，不继承 v2 回执。新回放按[全历史重算与本机验收](doc/workflows/financial_pit_review.md#全历史重算与本机验收)核对冲突归档和后续更正边界，保留旧账本。v4 启动前核对[全历史区间预检](doc/workflows/financial_pit_review.md#全历史区间预检与本机分流)，不得复用旧代次准入或凭汇总自动选行。历史回放先查[同版候选与区间回执](doc/workflows/financial_pit_review.md#同版候选预检与分区验收)，保留既有进度。日更财务检查按[增量与附件流程](doc/workflows/daily_update.md#财务非首次版本附件)串行执行。独立公告下载和日更按[补抓流程](doc/workflows/daily_update.md#announcement-recovery)核验最终回执与分区。存储盘点独立执行，日更只读摘要。两项独立任务只归档不发信，公告和存储的服务器日志用英文。
 - 模型开发、训练、续跑及目录按 [learndl-models](.agents/skills/learndl-models/SKILL.md#entry-points-and-model-contracts)。非生产自动更新先查[排除项与正式 fit 凭据](doc/workflows/training_run.md#非生产模型的首次训练与更新)。仅缺测试时锁定原构建补测，禁止直接重置含训练的清单。模型管理和交付按 [learndl-artifact-exchange](.agents/skills/learndl-artifact-exchange/SKILL.md)。
 - 本机 Orca 新建或改版非空待训练清单时，由生成清单的助手在原对话运行 `.venv/bin/python -m src.ops.worklist_analysis origin 清单名`（不带 .yaml），按[整组完成分析](doc/workflows/training_run.md#整组完成分析)写入顶层 `analysis_origin`。无原对话用 `none`，旧清单自动补录。
+- 遵守[任务与运维边界](doc/architecture.md#任务与运维边界)。后台查询、日志归档和进度发布直接使用 `src.ops.tasks`，运维层禁止导入 `src.api`，基础设施和数据层禁止导入 `src.ops`。
+
 - 调度、历史修复、Watchdog、版本补丁及手动或自动升级按 [learndl-automation](.agents/skills/learndl-automation/SKILL.md)。租约、队列、账本或恢复票据变更须核对新旧进程及持久状态，破坏兼容性时更新 `configs/automation/process_contracts.json` 并提供迁移步骤。变更[手动升级行为](configs/automation/README.md#一条命令升级服务器)须有明确需求并同步回归测试和运维文档。
 - 故障分流、归档、旁路试修与任务版本取证按 [learndl-debug-knowledge](.agents/skills/learndl-debug-knowledge/SKILL.md)。仅收录自然发生的故障，历史授权不得沿用。
 - 终端、控制台和编号脚本按[脚本头与入口](doc/modules/interactive_app.md#脚本头与入口)。

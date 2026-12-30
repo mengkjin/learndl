@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from src.api.task_monitor.remote_transport import task_key
+from src.ops.tasks.log_handoff import task_key
 from src.ops.debug_knowledge.audit import audit
 from src.ops.debug_knowledge.gates import Assessment, Risk, Trial, decision, fingerprint
 from src.ops.debug_knowledge.pipeline import KnowledgeStore, write_jsonl

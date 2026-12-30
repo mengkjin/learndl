@@ -51,7 +51,7 @@ class WorklistState(WorklistRecord):
         if automatic and not continuing:
             source = worklist['_sources'].get(name)
             if source and (required := source['doc'].get('min_code_version')):
-                from src.ops.version_patch import version_key
+                from src.ops.patch_ledger import version_key
                 from src.proj import Proj
 
                 if version_key(Proj.version) < version_key(required):

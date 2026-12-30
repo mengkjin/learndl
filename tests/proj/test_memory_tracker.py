@@ -15,12 +15,33 @@ from pathlib import Path
 from src.proj.util.memory_tracker import (
     ProcessMemoryTracker,
     _add_cgroup_metrics,
+    _current_task_wants_email,
     _summarize_report,
     collect_memory_sample,
 )
 
 
 class TestProcessMemoryTracker(unittest.TestCase):
+    def test_watcher_uses_only_the_active_tasks_mail_policy(self):
+        from unittest.mock import Mock
+        from src.proj.util.script.task_context import CURRENT_TASK
+
+        outer = CURRENT_TASK.set(None)
+        self.addCleanup(CURRENT_TASK.reset, outer)
+        self.assertFalse(_current_task_wants_email())
+        active = CURRENT_TASK.set(Mock(email=True))
+        try:
+            self.assertTrue(_current_task_wants_email())
+            nested = CURRENT_TASK.set(Mock(email=False))
+            try:
+                self.assertFalse(_current_task_wants_email())
+            finally:
+                CURRENT_TASK.reset(nested)
+            self.assertTrue(_current_task_wants_email())
+        finally:
+            CURRENT_TASK.reset(active)
+        self.assertFalse(_current_task_wants_email())
+
     def test_tracker_flushes_phase_markers_and_completion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             output_dir = Path(tmp)

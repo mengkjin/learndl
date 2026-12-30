@@ -55,7 +55,7 @@ class ReconstructPreprocessedData(DirectCall):
                 confirmation = AskFor.Confirmation(title='Are you sure to reconstruct the preprocessed data?')
                 if not confirmation.valid:
                     continue
-                from src.api.task_monitor.interactive import reconstruction
+                from src.ops.tasks.interactive import reconstruction
                 for frame in (('fit', 'predict') if data_type == 'both' else (data_type,)):
                     from src.res.factor.loader.blocks import FactorCategory1Loader
                     processor = PrePros.get_processor(flag_key.result, frame=frame, factor_loader=FactorCategory1Loader)

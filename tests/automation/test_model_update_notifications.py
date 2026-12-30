@@ -184,8 +184,8 @@ class ModelUpdateNotificationsTest(unittest.TestCase):
         self.assertEqual(graph.waiting_for('a', {'b', 'c'}), {'b', 'c'})
         self.assertEqual(graph.order(['a', 'b', 'c', 'unrelated']), ['c', 'unrelated', 'b', 'a'])
         health = dict(cycle=[], drift=[dict(model='a', build='a-build', changes=[dict(node='0:20261210:best')])])
-        with (patch('src.api.pkgs.notification.datetime') as clock,
-              patch('src.api.pkgs.notification.Email.enqueue_once', return_value=True) as send):
+        with (patch('src.ops.scheduling.model_update_notifications.datetime') as clock,
+              patch('src.proj.util.web.emailer.Email.enqueue_once', return_value=True) as send):
             clock.now.side_effect = [datetime(2026, 12, 11, tzinfo=timezone.utc)] * 2 + [
                 datetime(2026, 12, 12, tzinfo=timezone.utc)]
             for _ in range(3):

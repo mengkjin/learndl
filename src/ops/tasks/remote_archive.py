@@ -12,13 +12,17 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from time import time
+from typing import TYPE_CHECKING
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
-from src.ops.artifact_exchange.core import Config, component
-from src.ops.artifact_exchange.share import TASK_LOGS
+from src.ops.artifact_exchange.share import TASK_LOGS, component
 from src.shared.file_ops import fsync_dir, real_tree
 from .remote_reader import RemoteCache, volume_segments
-from .remote_transport import handoff_path, task_key
+from .remote_transport import handoff_path
+from .log_handoff import task_key
+
+if TYPE_CHECKING:
+    from src.shared.artifact_config import Config
 
 __all__ = ['MANIFEST', 'ArchiveEntry', 'TaskArchive', 'receive_task_logs']
 
@@ -185,22 +189,22 @@ def _write_archive(target, directory, task, encoded):
 
 
 def _summary(archive, task):
-    from . import training_titles
-    from .managed import SCHEDULE_LOG_PREFIX_BYTES, captured_script
+    from . import training_evidence
 
     fields = {'task_id', 'script', 'cmd', 'status', 'start_time', 'end_time', 'key', 'phase', 'pid_alive', 'linked_ids', 'launch'}
     summary = {name: value for name, value in task.items() if name in fields}
     cache = RemoteCache()
     end = task['offset']
-    production = training_titles.is_production_update_script(task['script'])
-    if production or training_titles.is_schedule_script(task['script']):
-        head = cache.text(archive, task, 0, min(end, training_titles.HEAD_BYTES))
-        tail = (cache.text(archive, task, max(0, end - training_titles.TAIL_BYTES), end)
+    production = training_evidence.is_production_update_script(task['script'])
+    if production or training_evidence.is_schedule_script(task['script']):
+        head = cache.text(archive, task, 0, min(end, training_evidence.HEAD_BYTES))
+        tail = (cache.text(archive, task, max(0, end - training_evidence.TAIL_BYTES), end)
                 if production or task['status'] == 'paused' else '')
-        summary['training_evidence'] = training_titles.log_evidence(head, tail, production=production)
+        summary['training_evidence'] = training_evidence.log_evidence(head, tail, production=production)
     elif task['task_id'].startswith('managed:scheduler:') and not task.get('linked_ids') and (
             task.get('cmd') == 'watchdog / idle_worklist / scheduler'):
-        child = captured_script(cache.read(archive, task, 0, min(end, SCHEDULE_LOG_PREFIX_BYTES)) or b'')
+        prefix = cache.read(archive, task, 0, min(end, training_evidence.SCHEDULE_LOG_PREFIX_BYTES))
+        child = training_evidence.captured_script(prefix or b'')
         if child:
             summary['linked_ids'] = [child]
     return summary

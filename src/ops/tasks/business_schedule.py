@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from src.ops.scheduling.config import schedule_slots
 from src.ops.scheduling import data_maintenance
-from .managed import rows
+from .readonly_sqlite import read_rows as rows
 
 __all__ = ['FILENAME', 'snapshot']
 

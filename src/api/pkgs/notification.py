@@ -35,27 +35,8 @@ class TempFile:
 class NotificationAPI:
     @classmethod
     def model_update_warnings(cls, health: dict, *, host: str, timezone: str) -> bool:
-        """Queue one operations digest per local calendar day while warnings are active."""
-        from zoneinfo import ZoneInfo
-
-        cycle, drift = health.get('cycle', []), health.get('drift', [])
-        weekly_error = health.get('weekly_error')
-        if not (cycle or drift or weekly_error):
-            return False
-        today = datetime.now(ZoneInfo(timezone)).date().isoformat()
-        lines = [f'Host: {host}']
-        if weekly_error:
-            lines.append(f'Weekly model dependency verification failed and will retry: {weekly_error}')
-        if cycle:
-            lines.append('Automatic model updates are paused because of a dependency cycle.')
-            lines.extend(f"{edge['upstream']} [{edge['source_build']}] → {edge['downstream']} "
-                         f"[{edge['downstream_build']}] ({', '.join(edge['expressions'])})" for edge in cycle)
-        for item in drift:
-            nodes = ', '.join(change['node'] for change in item['changes'])
-            lines.append(f"{item['model']} [{item['build']}]: hidden inputs changed for {nodes}. "
-                         'The model can continue. Retrain and validate the affected nodes.')
-        return Email.enqueue_once('Model update warnings', '\n'.join(lines),
-                                  delivery_id=f'model-update-health:{host}:{today}')
+        from src.ops.scheduling.model_update_notifications import model_update_warnings
+        return model_update_warnings(health, host=host, timezone=timezone)
 
     @classmethod
     def update(cls):

@@ -163,7 +163,7 @@ for module in ('torch', 'pandas', 'src.res.algo.nn', 'src.ops.scheduling.model_d
             self.assertIn('identity changed', self.manager.errors['tasks'])
 
     def test_exit_stops_archive_workers_even_when_archive_is_already_closed(self):
-        from src.api.learndl_monitor.experiments import Instances
+        from src.ops.dashboard_processes import DashboardProcesses
 
         app = MagicMock(pid=10)
         dashboard = MagicMock(pid=100)
@@ -178,7 +178,7 @@ for module in ('torch', 'pandas', 'src.res.algo.nn', 'src.ops.scheduling.model_d
             with self.subTest(archive_running=bool(parents)):
                 discovered = {'experiments': parents, **{key: [process] for key, process in members.items()}}
                 with patch.object(self.manager, 'discover', side_effect=discovered.__getitem__), \
-                        patch.object(Instances, 'managed_processes', return_value=[dashboard]), \
+                        patch.object(DashboardProcesses, 'managed_processes', return_value=[dashboard]), \
                         patch.object(services.psutil, 'Process', side_effect=processes.__getitem__), \
                         patch.object(services, 'stop_processes') as stop:
                     pid, created = (app.pid, app.create_time()) if parents else (None, None)

@@ -23,7 +23,7 @@ import pyarrow as pa
 import pyarrow.feather as feather
 import pyarrow.parquet as parquet
 
-from src.api.task_monitor import patch_progress
+from src.ops.tasks import patch_progress
 from src.ops import version_patch
 from src.ops.paths import ROOT
 from src.ops.version_patch import Context, load_patch_support

@@ -195,7 +195,7 @@ class PriorityTests(unittest.TestCase):
         self.enterContext(patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.directory))
         self.enterContext(patch.object(priority, 'git_due', return_value=True))
         publish = self.enterContext(patch.object(auxiliary, 'publish'))
-        remote_publish = self.enterContext(patch('src.api.task_monitor.remote.publish_once'))
+        remote_publish = self.enterContext(patch('src.ops.tasks.remote.publish_once'))
         sender = self.enterContext(patch('src.proj.util.web.emailer.Email.send'))
         calls = []
         for name in ('task_lifecycle', 'autofix', 'idle_worklist'):
@@ -239,7 +239,7 @@ class HelperQueueTests(unittest.TestCase):
             for target in ('src.ops.scheduling.runtime.deliver_timeout_events',
                            'src.ops.scheduling.install_request.deliver',
                            'src.ops.scheduling.git_update.deliver_update_emails',
-                           'src.api.task_monitor.interactive.maintain',
+                           'src.ops.tasks.interactive.maintain',
                            'src.ops.cli_recovery.deliver'):
                 self.enterContext(patch(target, return_value=True))
             self.enterContext(patch('src.ops.scheduling.runtime.timeout_task_ids', return_value=set()))
@@ -263,7 +263,7 @@ class HelperQueueTests(unittest.TestCase):
              patch.object(priority, 'enabled', return_value=True), \
              patch.object(auxiliary, 'require_installed_config', return_value={'watchdog': {'jobs': {
                  'email_outbox': {'enabled': True, 'interval_seconds': 60}}}}), \
-             patch('src.ops.tasks.task.TaskDatabase'), patch('src.api.task_monitor.output.OutputCache'), \
+             patch('src.ops.tasks.task.TaskDatabase'), patch('src.ops.tasks.output.OutputStore'), \
              patch('src.proj.util.web.emailer.Email.retry_pending', side_effect=OSError('script outbox unavailable')), \
              patch.object(auxiliary, 'deliver') as deliver:
             self.assertEqual(auxiliary.worker('email_outbox'), 1)

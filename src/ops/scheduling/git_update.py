@@ -193,7 +193,8 @@ def _publish_verified_update(root, state, head):
             row = db.execute('SELECT data FROM git_update_mail WHERE id=?', (key,)).fetchone()
         if row is None:
             return
-        from src.ops.artifact_exchange.mail_spool import deliver_pending, publisher_wants_mail
+        from src.ops.artifact_exchange.mail_spool import deliver_pending
+        from src.proj.util.web.mail_notifications import publisher_wants_mail
         from src.proj import MACHINE, PATH
         from src.proj.util.web.emailer import Email
 

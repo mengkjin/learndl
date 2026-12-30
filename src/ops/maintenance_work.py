@@ -291,7 +291,7 @@ def _mail_body(machine, task, status, detail, created, started, source):
 
 
 def deliver(sender=None):
-    from src.ops.artifact_exchange.mail_spool import retain, retained_message
+    from src.proj.util.web.mail_notifications import retain, retained_message
     from src.ops.maintenance_logs import html_report
     from src.proj import MACHINE, PATH
     from src.proj.util.web.emailer import Email
