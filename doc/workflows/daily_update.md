@@ -28,6 +28,23 @@ Within DailyQuote, validated
 `trade/day` is published before the shared adjusted-price service runs. This
 intentional completion hook does not import or invoke CustomUpdater classes.
 
+### 复权异常
+
+日更在核心下载结束后、Custom 之前按日期去重检查本次发布的行情和已存在的目标日，包含备份导入。
+检测直接看原始报价，不使用补充值。无异常不新增日志、报告或成功回执。
+有疑点时查日志中的 `Adjfactor review`，其中含日期、原因计数、样本代码和
+`results/custom/adjfactor_governance/alerts/<年份>/<日期>-<摘要>.json` 证据路径。
+同一内容只存一份。检查自身失败会记录 `Adjfactor check incomplete` 并让其他工作继续。
+日常检查不改变行情发布的原有校验和失败行为。
+
+按同一映射证券回看至多 120 个交易日，遇新上市区间不跨越。使用最近两年报告期中
+实施公告早于除权日的分红记录。检查缺失、非法值、短暂归 1、前收不变时超过 1% 的尺度跳变、
+除权后未调、前收变化后复权连续性差异超过 0.1% 等。映射代码 920 和其他证券分组，
+前收不变且未匹配当日实施公告的因子变化中，至少 10 个大跳变且占比达到 20% 时扩查同组小变化。
+读取此前一年内无歧义的告警证据，匹配原值恢复或延迟补调时用 related_date 标出此前日期。
+possible_recovery 和 possible_catchup 仅供串联取证，不核销、不覆盖恢复日。
+报警只提供线索，没有前次有效报价时不能凭空确认断点。处置见[复权补充](../modules/data_pipeline.md#复权因子补充与隔离读取)。
+
 Announcement requests run independently by exchange. The crawler refreshes
 unfinished exchanges under the [configured retry limits](#announcement-recovery).
 Completed partitions leave the race.

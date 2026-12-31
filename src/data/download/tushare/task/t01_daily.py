@@ -18,6 +18,7 @@ class DailyQuote(DayFetcher):
     def update_dates(self , dates : Base.intDates , **kwargs) -> Dates:
         """Save day quotes then immediately rebuild ``trade/adjprice`` for each date."""
         from src.data.util.prices.adjusted import publish_day
+        from src.data.util.prices.quality import quote_published
 
         dates = Dates(dates)
         if self.check_server_down():
@@ -27,6 +28,7 @@ class DailyQuote(DayFetcher):
         try:
             for date in sorted(dates):
                 if publish_day(self.get_data(int(date)), int(date)):
+                    quote_published(int(date))
                     updated.append(int(date))
         finally:
             TRADE.clear_all()

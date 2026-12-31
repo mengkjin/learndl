@@ -309,6 +309,46 @@ and shares a per-partition writer lock with the repair. The repair records
 individual file receipts and keeps the originals in the partition backup
 directories. See the [daily verification steps](../workflows/daily_update.md).
 
+### 复权因子补充与隔离读取
+
+[存量补充](../../.resources/default_data/supplement/adjfactor/records.json)按证券、事件、交易日显式记录。首批为服务器
+20261231_v1 样本中的 303 件，涉及 302 只证券、29 个交易日、404 个证券日。
+保留 revision 1 待核原文，revision 2 为 2026 年 12 月 31 日核定版，北京时间 2027 年 1 月 1 日起可见。
+snapshot 对应该批 inventory.json 的 digest。取证文件位于本机
+`results/custom/adjfactor_governance/20261231_supplement_v3/`，按 files.sha256 核对
+cases.csv 和 observations.csv，后者另含 303 个恢复日对照。
+另取服务器同一清单的上市区间、原始报价、实施分红及送转前后股本，在本机
+`results/custom/adjfactor_governance/20261231_review_v4/` 留存 snapshot.json 和 event_checks.csv。
+review_snapshot 为前一文件的 SHA-256。逐事件核对前两次、恢复日及随后两次实际报价，逐日核对涨跌幅、
+前收连续性与原行摘要。核定仅解决所列日期的连续性，不能由此断言其他时期的绝对因子准确。
+
+- A1 单日往返 277 行、A2 换码 5 行、A3 恢复报价后归 1 共 13 行。未发现区间内实施除权或前收断点，
+  两侧因子一致。302132 以 300114 的最后一笔前序报价核验，恢复日排除。
+- B1 迟调 15 件、109 行。实施公告早于除权日，登记日与前序报价一致，仅除权日发生前收调整。
+  920300 与 430300 的同次派息按一次核对。001323、300708 用实际股本变化复核送转。
+  参考前收偏差至多半分，取供应商追上日实测因子后连续性残差绝对值最大约 1.51 基点。
+  比率只用于交叉验证，补充值均来自已观察到的供应商原值。
+
+证据最早可用日设为恢复日的下一日历日，核定还受实际审阅时间限制。
+[待证清单](../../.resources/default_data/supplement/adjfactor/review.csv)的 B2 分步调整、C 持续变化、
+D 未归因和 M 缺失跨除权只供取证。不得把日期范围、比率或检测输出直接用作覆盖。
+
+`src.data.util.prices.supplement.AdjfactorBook` 固定一份输入及其摘要。
+`read(date, asof=...)` 在内存返回映射后的行情、实际覆盖代码及待查原因。
+默认仅选择当时已核定的记录。`preview=True` 仅供隔离审阅，仍受证据可见日限制。
+保持原始行情、常规 DB 读取、adjprice 和生产下游不变。既有第一批数据约束如下。
+
+- 在 rows 中逐日列出 trade_date、original、value、digest。每个证券日同一 revision 唯一。
+  逐行核对物理代码、映射代码及来源摘要。摘要依次连接两种代码、日期和因子、前收、收盘、状态的
+  Python float.hex 表示，分隔符为竖线，使用 ASCII 字节的 SHA-256。核定版另核前序与恢复日的原码、映射与原行摘要。
+- 核对实际挂牌身份、公司行动和逐值出处后，在同一事件保留旧版并追加更高 revision。
+  confirmed 或 withdrawn 需 decision 中的 reviewer、basis、approved_from。
+  confirmed 还须提供含时区的 reviewed_at，核定可见日须晚于审阅当日。前序报价须在同一上市期。
+  决策可见日起点取 available_from 与 approved_from 的较晚者。withdrawn 终止覆盖，旧版不再接替。
+  不得按规则自动批准。原值被供应商修订、已自行恢复或代码映射变化时保留原值、返回 issues 待核。
+- 按修订时点查询和按原构建复现要分别绑定补充摘要。不得跨证券、按日期范围外推、改写原始文件或由报警直接启动重算。
+  [日更检查](../workflows/daily_update.md#复权异常)与 [v4 衔接](../workflows/financial_v4_acceptance.md#可选复权衔接)分开执行。
+
 Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.
 
 Financial accessors append reviewed JSON rows to the matching reporting-period slice in memory. Direct `DB.load()` and the source partitions retain their original rows. Point-in-time selection checks the announcement date first and uses the flag only to rank filings for the same security, period, and announcement date. Existing factor outputs require a separate replay to incorporate any changed inputs.

@@ -174,6 +174,8 @@
 
 - doc: doc/modules/data_pipeline.md
   sources:
+    - .resources/default_data/supplement/adjfactor/
+    - tests/data/test_adjfactor_quality.py
     - .resources/default_data/mapping/code/secid.json
     - .resources/default_data/supplement/financial/
     - configs/automation/nightly.yaml
@@ -236,6 +238,8 @@
 
 - doc: doc/workflows/financial_v4_acceptance.md
   sources:
+    - src/ops/maintenance_jobs/adjfactor_handoff.py
+    - tests/automation/test_adjfactor_handoff.py
     - src/ops/financial_replay_acceptance.py
     - src/ops/financial_replay_review.py
     - src/ops/financial_replay_plan.py
@@ -679,6 +683,9 @@
 
 - doc: doc/workflows/daily_update.md
   sources:
+    - src/data/util/prices/quality.py
+    - src/data/download/tushare/task/t01_daily.py
+    - src/data/download/tushare/basic/backup_data.py
     - src/api/pkgs/data_schedule.py
     - src/api/cli/data.py
     - src/res/factor/api.py

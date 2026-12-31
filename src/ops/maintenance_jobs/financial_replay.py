@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import pandas as pd
@@ -42,6 +42,9 @@ from .financial_delta import EARNINGS_FACTORS, HISTORY_CONTRACT, followup_window
 from .financial_handoff import HandoffScope, ReplayHandoff, publication_order
 from .financial_indicators import ReplayUniverseError, _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
+
+if TYPE_CHECKING:
+    from .adjfactor_handoff import AdjfactorStep
 
 __all__ = ['retired', 'run_full', 'run', 'run_history', 'run_reviewed', 'formula_carry_identity']
 
@@ -824,7 +827,8 @@ def _review_boundaries(book: Repair, stage_name: str, starts: dict[str, int]) ->
                 f'sample={unresolved[:5]}. Pending downstream acceptance.', vb_level=0)
 
 
-def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False) -> tuple[str, str]:
+def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
+                  adjfactor: AdjfactorStep | None = None) -> tuple[str, str]:
     """One pass over all financial factor partitions and each dependent publication."""
     from .financial_conflicts import audit_baseline
 
@@ -873,6 +877,11 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False) -> tuple[str,
     for phase in ('values', 'components', 'composite'):
         if not compare(phase):
             return 'waiting on data', f'{phase}: {len(pending)} pending factor dates, sample={sorted(pending)[:5]}'
+        if reviewed and phase == 'values' and adjfactor is not None:
+            from .adjfactor_handoff import after_values
+
+            if not after_values(adjfactor, through, ledger_for, run_stage):
+                return 'waiting on data', 'Incomplete adjfactor handoff'
         if not reviewed and phase == 'values' and EARNINGS_FACTORS.intersection(groups[phase]):
             book = ledger_for(phase)
             plan = book.read('scope', _EARNINGS_SCOPE)
@@ -956,7 +965,8 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False) -> tuple[str,
     return 'complete', f'Full financial replay verified {sum(map(len, values.values()))} factor dates through {through}'
 
 
-def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = None):
+def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = None,
+             adjfactor: AdjfactorStep | None = None):
     legacy = revision == _REVISION
 
     def ledger_for(name):
@@ -984,7 +994,9 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
     if revision in (_FULL_REVISION, REVIEWED_REPLAY):
         if handoff is not None:
             raise ValueError('An independent replay does not consume a handoff')
-        return _full_outputs(guard, run_stage, ledger_for, reviewed=revision == REVIEWED_REPLAY)
+        if revision == REVIEWED_REPLAY and adjfactor is None and ledger_for('adjfactor').read('scope', 'inputs'):
+            raise ValueError('Cannot drop the admitted adjfactor step on resume')
+        return _full_outputs(guard, run_stage, ledger_for, reviewed=revision == REVIEWED_REPLAY, adjfactor=adjfactor)
 
     if not run_stage('pit_review', audit_conflicts):
         return 'waiting on data', 'financial disclosure checks pending'
@@ -1259,7 +1271,7 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
     return 'complete', f'{sum(map(len, changed.values()))} corrected factor dates and dependent outputs verified'
 
 
-def _run(guard, revision):
+def _run(guard, revision, *, adjfactor: AdjfactorStep | None = None):
     root = PATH.local / MACHINE.name / revision
     root.mkdir(parents=True, exist_ok=True)
     DATAVENDOR.clear_all()
@@ -1269,6 +1281,10 @@ def _run(guard, revision):
             with closing(sqlite3.connect(f'{donor.as_uri()}?mode=ro', uri=True)) as source:
                 handoff = ReplayHandoff(source, bounds(guard, 0, 99991231))
                 return _execute(db, guard, disk_reserve_gib() * (1 << 30), revision, handoff=handoff)
+        if adjfactor is not None:
+            if revision != REVIEWED_REPLAY:
+                raise ValueError('Adjfactor handoff requires an isolated v4 replay')
+            return _execute(db, guard, disk_reserve_gib() * (1 << 30), revision, adjfactor=adjfactor)
         return _execute(db, guard, disk_reserve_gib() * (1 << 30), revision)
 
 
@@ -1300,11 +1316,13 @@ def run_full(guard, _slot: float) -> tuple[str, str]:
         return _run(guard, _FULL_REVISION)
 
 
-def run_reviewed(guard) -> tuple[str, str]:
+def run_reviewed(guard, *, adjfactor: AdjfactorStep | None = None) -> tuple[str, str]:
     """Run the reviewed policy only inside the explicit replay generation."""
     from src.ops.financial_version_replay import _IsolatedCheckpoint
 
     if not isinstance(guard, _IsolatedCheckpoint) or active_financial_versions() is None:
         raise RuntimeError('Reviewed versions require an isolated replay checkpoint')
     begin_review(guard)
-    return _run(guard, REVIEWED_REPLAY)
+    if adjfactor is None:
+        return _run(guard, REVIEWED_REPLAY)
+    return _run(guard, REVIEWED_REPLAY, adjfactor=adjfactor)

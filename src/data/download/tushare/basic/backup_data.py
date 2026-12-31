@@ -96,6 +96,8 @@ class TSBackUpDataTransform(Base.BoundLogger):
     
     def transform(self , date : int):
         """transform all data"""
+        from src.data.util.prices.quality import quote_published
+
         db_src = 'trade'
         marker = self.path_record(date)
         marker.parent.mkdir(parents=True, exist_ok=True)
@@ -103,6 +105,8 @@ class TSBackUpDataTransform(Base.BoundLogger):
         for db_key in self.DB_KEYS:
             data = getattr(self , db_key)(date)
             DB.save(data , db_src , db_key , date)
+            if db_key == 'day':
+                quote_published(date)
 
     def db_path(self , date : int , db_key : str):
         """get database path"""
