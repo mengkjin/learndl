@@ -15,6 +15,7 @@ import yaml
 from src.ops.artifact_exchange.share import component
 from src.ops.artifact_exchange.model_builds import load
 from src.shared.file_ops import atomic_bytes, atomic_json, fsync_dir, real_tree
+from src.shared.file_ops import move_no_replace as _move
 from src.shared.model_provenance import metadata_path, read_properties
 
 from .inventory import ModelManagementContext
@@ -40,27 +41,6 @@ class _Result(TypedDict):
 
 def _fingerprint(path):
     return read_properties(metadata_path(path, 'property.jsonl')).get('build', {}).get('fingerprint')
-
-
-def _move(source: Path, target: Path) -> None:
-    # Both supported source platforms have a no-replace directory rename.
-    import ctypes
-    import os
-    import sys
-
-    system = ctypes.CDLL(None, use_errno=True)
-    old, new = os.fsencode(source), os.fsencode(target)
-    if sys.platform == 'darwin':
-        status = system.renamex_np(old, new, 4)  # RENAME_EXCL
-    elif sys.platform.startswith('linux'):
-        status = system.renameat2(-100, old, -100, new, 1)  # AT_FDCWD, RENAME_NOREPLACE
-    else:
-        raise ValueError('Model tickets require an atomic no-replace rename')
-    if status:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), str(target))
-    fsync_dir(source.parent)
-    fsync_dir(target.parent)
 
 
 def _configuration_updates(target: Path, name: str) -> list[tuple[Path, bytes]]:

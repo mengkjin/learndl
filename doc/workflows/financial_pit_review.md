@@ -12,6 +12,8 @@
 
 ## 全历史重算与本机验收
 
+v4 完算后按[验收包](financial_v4_acceptance.md)核对差异、生产追赶、回退和退役清单。
+
 自 v0.8.9 起，v3 从披露预检开始，不继承 v2 完成进度或冲突归档。已发布分区留作逐日比较基线。v3 的基础、增强、综合和残差因子各自按剩余交易日分成最多四段，按预计工作量动态调整。主进程先打开冲突归档，再启动计算进程，统一校验、写入并记录回执。风险和标签完成后才分片计算残差。切换并行度时沿用同一账本，按因子和日期跳过已完成项。见[并行设置和回退方法](../../configs/automation/README.md#parallel-factor-replay)。
 
 `financial_versions` 继续负责原报与更正版本。`financial_replay` 的原标识仅保留上游依赖，`financial_history_replay` 切换为独立修订 `financial_history_replay_v3`。新任务在同名目录下使用全新的 `progress.sqlite`，中断只恢复本次回执。下文涉及旧版的 `handoff`、`pit_focus` 和增量回放步骤用于核对旧账。

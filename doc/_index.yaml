@@ -234,6 +234,17 @@
     - src/res/algo/nn/model/factor_sequence/
     - src/res/factor/defs/market/level0/market/event.py
 
+- doc: doc/workflows/financial_v4_acceptance.md
+  sources:
+    - src/ops/financial_replay_acceptance.py
+    - src/ops/financial_replay_review.py
+    - src/ops/financial_replay_plan.py
+    - src/ops/financial_replay_archive.py
+    - src/ops/financial_version_replay.py
+    - src/ops/baidu_backup/
+    - .resources/default_data/maintenance/v4_legacy_archive.tsv
+    - tests/automation/test_financial_replay_acceptance.py
+    - tests/automation/test_financial_replay_archive.py
 - doc: doc/workflows/financial_pit_review.md
   sources:
     - src/ops/financial_replay_admission.py

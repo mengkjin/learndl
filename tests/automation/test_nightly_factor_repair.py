@@ -191,3 +191,6 @@ class NightlyFormulaRepairTest(unittest.TestCase):
         self.assertIn('btop_augment', intermediate)
         self.assertEqual(last, ('valuation_augment',))
         self.assertNotIn('dtop_rank1y', roots)
+        self.assertIn('calc_valuation', nightly.valuation_static.__all__)
+        self.assertNotIn('calc_valuation', roots)
+        self.assertNotIn('DenominatorType', roots)

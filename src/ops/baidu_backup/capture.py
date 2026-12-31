@@ -16,11 +16,12 @@ from typing import Iterator
 from zipfile import ZIP_DEFLATED, ZipFile
 
 __all__ = ['Changed', 'capture', 'fingerprint', 'excluded', 'group', 'model_base', 'model_node', 'open_source', 'quiet_model',
-           'source_fingerprint', 'source_io', 'node_manifest', 'PART', 'MAX_BYTES']
+           'source_fingerprint', 'source_io', 'node_manifest', 'PART', 'MAX_BYTES', 'DATA_ARCHIVE', 'CHUNK', 'DAY']
 
 PART = 256 * 1024**2 - 1024 * 1024
 MAX_BYTES = 20_000_000_000
 CHUNK = 1024**2
+DATA_ARCHIVE = 'data/archive'
 DAY = re.compile(r'(?<!\d)(20\d{2})(0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)')
 
 
@@ -33,6 +34,8 @@ class Changed(RuntimeError):
 
 
 def excluded(path: str) -> bool:
+    if path == DATA_ARCHIVE or path.startswith(DATA_ARCHIVE + '/'):
+        return True
     parts = PurePosixPath(path).parts
     name = parts[-1]
     if parts[:2] == ('data', 'Interim') or parts[:2] == ('data', 'interim'):

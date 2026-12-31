@@ -21,6 +21,7 @@
 - [真实故障经验库与历史盲测](debug/README.md)、[每日自动 Debug 计划](debug/plan.md)、[旁路观察和隔离试修](debug/shadow.md)和[财务 PIT 取证手册](debug/pit.md)
 - [每日更新](workflows/daily_update.md)、[训练运行](workflows/training_run.md)与 [策略开发](workflows/strategy_dev.md)
 - [财务数据冲突处理与 PIT 补充](workflows/financial_pit_review.md)
+- [v4 完算、生产切换与退役归档](workflows/financial_v4_acceptance.md)
 - [v4 前的 ST、Universe 与重要下游历史修复](workflows/st_repair_plan.md)
 - [百度网盘备份与恢复](../runs/baidu_backup/README.md)
 - [东方分钟与 L2 字段字典](references/dongfang_ms_l2_chars.md)与 [RCQuant 数据接入说明](references/rcquant_readme.md)

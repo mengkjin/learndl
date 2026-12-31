@@ -68,6 +68,105 @@ class Cloud(Baidu):
 
 
 class BackupTest(unittest.TestCase):
+    def test_installed_preview_cannot_select_local_archive(self):
+        from src.ops.scheduling import backup_service
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            paths = {key: str(root / key) for key in ('state', 'runtime', 'models', 'data')}
+            for path in paths.values():
+                Path(path).mkdir()
+            for name in ('archive', 'archive_old'):
+                directory = root / 'data' / name
+                directory.mkdir()
+                (directory / 'snapshot').write_bytes(b'test')
+            worker = root / 'worker.pyz'
+            with patch.object(backup_service, 'state_dir', return_value=root):
+                worker.write_bytes(bytes.fromhex(backup_service.backup_targets()[worker]))
+            config = root / 'worker.json'
+            config.write_text(json.dumps(dict(paths, bridge=str(root / 'unused'))))
+            for selection, count in (('data/archive', 0), ('data/archive_old', 1)):
+                result = subprocess.run([sys.executable, '-I', str(worker), '--config', str(config),
+                                         'preview', '--only', selection], capture_output=True, text=True, check=True)
+                summary = json.loads(result.stdout)
+                self.assertIn('data/archive', summary['excluded'])
+                self.assertEqual((summary['files'], summary['source_bytes'], summary['gaps']), (count, 4 * count, 0))
+
+    def test_only_root_data_archive_excluded_across_scans_and_legacy_queue(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            paths = {key: str(root / key) for key in ('state', 'runtime', 'models', 'data')}
+            for path in paths.values():
+                Path(path).mkdir()
+            archived = 'data/archive/v4/previous.feather'
+            kept = {'data/archive_old/previous.feather', 'data/industry/archive/previous.feather',
+                    'models/nn/reference/archive/readme'}
+            for name in kept | {archived}:
+                source = root / name
+                source.parent.mkdir(parents=True)
+                source.write_bytes(b'snapshot')
+            self.assertTrue(excluded('data/archive'))
+            self.assertTrue(excluded(archived))
+            cloud = Cloud()
+            worker = Worker(dict(paths, reserve_bytes=0), cloud)
+            self.addCleanup(worker.db.close)
+            worker.tick()
+            self.assertEqual({row['path'] for row in worker.candidates()}, kept)
+
+            # Resume with a directory and a retry candidate inventoried before the upgrade.
+            with worker.db:
+                worker.set('phase', 'scan')
+                worker.db.execute("INSERT INTO directories VALUES ('data/archive/retired')")
+                worker.db.execute('INSERT INTO inventory(path,bucket,fp,seen) VALUES (?,?,?,?)',
+                                  (archived, group(archived), json.dumps(fingerprint((root / archived).stat())),
+                                   worker.get('scan')))
+            worker.tick()
+            self.assertEqual(worker.status()['gaps'], 0)
+            self.assertEqual(worker.status()['queued'], len(kept))
+            self.assertEqual({row['path'] for row in worker.candidates()}, kept)
+            for _ in range(12):
+                worker.tick()
+            self.assertEqual(worker.get('phase'), 'idle')
+            self.assertEqual(set(catalog(cloud)['files']), kept)
+            (root / archived).write_bytes(b'new snapshot')
+            worker.start('weekly', weekly_slot(datetime.now().timestamp()))
+            worker.tick()
+            self.assertEqual(worker.status()['queued'], 0)
+            self.assertFalse(worker.candidates())
+            self.assertTrue((root / archived).exists())
+
+    def test_old_pending_manifest_retries_exactly_then_new_scan_excludes_archive(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            paths = {key: str(root / key) for key in ('state', 'runtime', 'models', 'data')}
+            for path in paths.values():
+                Path(path).mkdir()
+            cloud = Cloud()
+            worker = Worker(dict(paths, reserve_bytes=0), cloud)
+            self.addCleanup(worker.db.close)
+            archived = 'data/archive/v4/old'
+            worker.start('weekly', 'old')
+            with worker.db:
+                worker.set('pending', dict(seq=1, id='a' * 32, created_ns=1))
+                worker.db.execute('INSERT INTO head VALUES (?, ?, ?)', (archived, 'fp', '{}'))
+                worker.db.execute('INSERT INTO inventory(path,bucket,fp,seen) VALUES (?,?,?,?)',
+                                  (archived, 'archive', 'fp', worker.get('scan')))
+            worker.submit([], final=True)
+            self.assertIn(archived, catalog(cloud)['files'])
+            worker.start('weekly', 'new')
+            with worker.db:
+                worker.db.execute('UPDATE inventory SET seen=?', (worker.get('scan'),))
+                worker.gap(archived + '-missing', 'Old read error')
+            cloud.fail_commit = True
+            with self.assertRaisesRegex(RemoteError, 'simulated interruption'):
+                worker.submit([], final=True)
+            worker.submit([], final=True)
+            self.assertNotIn(archived, catalog(cloud)['files'])
+            self.assertIn(archived, catalog(cloud, 1)['files'])
+            self.assertFalse(worker.status()['gaps'])
+            self.assertIsNone(worker.get('retry_scan_at'))
+            self.assertFalse(worker.db.execute('SELECT path FROM inventory').fetchall())
+
     def test_packaged_backup_obeys_business_pause_even_without_credentials(self):
         from src.ops.scheduling import autofix_store, backup_service
         from src.ops.scheduling.task_pause import control

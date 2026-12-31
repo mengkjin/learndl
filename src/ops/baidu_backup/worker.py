@@ -16,10 +16,10 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from .capture import Changed, MAX_BYTES, PART, capture, excluded, group, model_base, model_node, node_manifest, open_source, quiet_model, source_fingerprint, source_io
+from .capture import Changed, DATA_ARCHIVE, MAX_BYTES, PART, capture, excluded, group, model_base, model_node, node_manifest, open_source, quiet_model, source_fingerprint, source_io
 from .remote import Baidu, RemoteError, atomic_json, digest, sync_dir
 
-__all__ = ['Worker', 'weekly_slot', 'safe_key']
+__all__ = ['Worker', 'weekly_slot', 'safe_key', 'NODE_LIMIT', 'SCHEMA', 'PackingStopped']
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -40,6 +40,8 @@ class PackingStopped(RuntimeError):
 
 
 NODE_LIMIT = 2 * 1024**3
+# An older worker may already have inventoried these paths. Keep sealed batches intact.
+_ARCHIVE_KEYS = (DATA_ARCHIVE, DATA_ARCHIVE + '/*')
 
 
 def safe_key(key: str) -> PurePosixPath:
@@ -90,7 +92,8 @@ class Worker:
         queued = self.db.execute("""
             SELECT count(*) FROM inventory i LEFT JOIN head h ON i.path=h.path AND i.fp=h.fp
             WHERE i.seen=? AND h.path IS NULL
-            """, (self.get('scan'),)).fetchone()[0]
+              AND i.path<>? AND i.path NOT GLOB ?
+            """, (self.get('scan'), *_ARCHIVE_KEYS)).fetchone()[0]
         now = datetime.now(ZoneInfo('Asia/Shanghai'))
         next_scan = (datetime.fromisoformat(weekly_slot(now.timestamp())).replace(
             hour=3, tzinfo=now.tzinfo) + timedelta(days=7)).isoformat()
@@ -141,6 +144,10 @@ class Worker:
                     self.set('phase', 'pack')
                 return
             key = row[0]
+            if excluded(key):
+                with self.db:
+                    self.db.execute('DELETE FROM directories WHERE path=?', (key,))
+                continue
             directory = self.source(key) if '/' in key else self.roots[key]
             try:
                 if not stat.S_ISDIR(directory.lstat().st_mode):
@@ -242,9 +249,10 @@ class Worker:
         return self.db.execute("""
             SELECT i.* FROM inventory i LEFT JOIN head h ON i.path=h.path AND i.fp=h.fp
             WHERE i.seen=? AND i.retry<=? AND (h.path IS NULL OR i.problem='Revalidate node')
+            AND i.path<>? AND i.path NOT GLOB ?
             AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.path=i.path AND c.fp=i.fp AND c.offset=i.offset)
             ORDER BY i.bucket,i.path LIMIT 10000
-            """, (self.get('scan'), time.time())).fetchall()
+            """, (self.get('scan'), time.time(), *_ARCHIVE_KEYS)).fetchall()
 
     def pack(self, deadline: float) -> None:
         packages = self.db.execute('SELECT name FROM packages ORDER BY rowid').fetchall()
@@ -440,6 +448,10 @@ class Worker:
             batch = {'seq': self.get('seq', 0) + 1, 'id': uuid4().hex, 'created_ns': time.time_ns()}
             with self.db:
                 self.set('pending', batch)
+                if final:
+                    # Keep the exact manifest of pre-upgrade pending transactions on retry.
+                    self.set('archive_exclusion_batch', batch['id'])
+        exclude_archive = final and self.get('archive_exclusion_batch') == batch['id']
         document = self.spool / 'manifest.json.gz'
         marker = self.spool / 'commit.json'
         changes: dict[str, dict] = {}
@@ -478,6 +490,11 @@ class Worker:
                 if (not model_node(row[0]) or group(row[0]) in retired)
                 and not any(row[0] == p or row[0].startswith(p + '/') for p in errors)]
         gaps = dict(self.db.execute('SELECT path,reason FROM gaps ORDER BY path'))
+        if exclude_archive:
+            archived = self.db.execute('SELECT path FROM head WHERE path=? OR path GLOB ?', _ARCHIVE_KEYS)
+            deletions = sorted(set(deletions).union(row[0] for row in archived))
+            gaps = {key: reason for key, reason in gaps.items()
+                    if key != DATA_ARCHIVE and not key.startswith(DATA_ARCHIVE + '/')}
         for path in changes:
             gaps.pop(path, None)
         for path in deletions:
@@ -514,6 +531,9 @@ class Worker:
             self.set('commit', batch)
             self.set('pending', None)
             self.db.execute('DELETE FROM packages')
+            if exclude_archive:
+                self.db.execute('DELETE FROM gaps WHERE path=? OR path GLOB ?', _ARCHIVE_KEYS)
+                self.db.execute('DELETE FROM inventory WHERE path=? OR path GLOB ?', _ARCHIVE_KEYS)
             if final:
                 self.set('runtime_base_point', {'sequence': batch['seq'], 'batch_id': batch['id'],
                                                 'manifest_sha256': ref['sha256']})

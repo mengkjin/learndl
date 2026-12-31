@@ -1,6 +1,7 @@
 """Persist isolated numerical deltas before publication and gate v4 acceptance on their review."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from hashlib import sha256
 import json
 import math
@@ -8,6 +9,7 @@ from numbers import Integral
 import os
 from pathlib import Path
 import sqlite3
+from typing import TypedDict
 
 import pandas as pd
 
@@ -18,7 +20,7 @@ from src.ops.financial_version_replay import (
 from src.proj import Logger
 from src.shared.file_ops import atomic_bytes
 
-__all__ = ['begin_review', 'compare_values', 'require_review']
+__all__ = ['begin_review', 'compare_values', 'require_review', 'ReviewSummary', 'verify_review']
 
 
 def _active(guard: object) -> bool:
@@ -36,10 +38,9 @@ def _digest(value: object) -> str:
     return sha256(json.dumps(value, allow_nan=False, separators=(',', ':'), sort_keys=True).encode()).hexdigest()
 
 
-def _check_scope(guard: _IsolatedCheckpoint) -> str:
-    db = guard.admission
+def _check_scope(root: Path, db: sqlite3.Connection) -> str:
     scope = _frozen_admission(db)
-    if scope['policy'] != sha256((guard.root / 'comparison.json').read_bytes()).hexdigest():
+    if scope['policy'] != sha256((root / 'comparison.json').read_bytes()).hexdigest():
         raise ReplayDifference('Financial comparison policy changed')
     return _digest(scope)
 
@@ -49,7 +50,7 @@ def begin_review(guard: _IsolatedCheckpoint) -> None:
     if not _active(guard):
         return
     db = guard.admission
-    scope = _check_scope(guard)
+    scope = _check_scope(guard.root, db)
     marker = guard.root / 'value-review-scope'
     if marker.is_symlink() or (marker.exists() and marker.read_text() != scope):
         raise ReplayDifference('Invalid numerical review scope')
@@ -129,23 +130,28 @@ def _approvals(root: Path, scope: str) -> dict:
     return record['decisions']
 
 
-def require_review(guard: object) -> None:
-    """After all isolated calculations, withhold computed.json until every batch is explained."""
-    if not isinstance(guard, _IsolatedCheckpoint) or not _active(guard):
-        return
-    db = guard.admission
-    scope = _check_scope(guard)
-    marker = guard.root / 'value-review-scope'
+class ReviewSummary(TypedDict):
+    scope: str
+    batches: int
+    rows: int
+    pending: dict[str, dict]
+
+
+def verify_review(root: Path, db: sqlite3.Connection, *, progress: Callable[[str], None] | None = None) -> ReviewSummary:
+    """Reconcile approvals and individual security values without publishing a decision."""
+    scope = _check_scope(root, db)
+    marker = root / 'value-review-scope'
     if marker.is_symlink() or marker.read_text() != scope:
         raise ReplayDifference('Missing numerical review scope')
     batches, total = _counts(db, scope)
     if db.execute('SELECT count(*) FROM value_changes').fetchone() != (total,):
         raise ReplayDifference('Numerical evidence count changed')
-    decisions = _approvals(guard.root, scope)
+    decisions = _approvals(root, scope)
     pending = {}
     for name, day, size, digest in db.execute('SELECT factor,day,size,digest FROM value_batches ORDER BY factor,day'):
         item = f'{name}/{day}'
-        guard(item=f'value-review/{item}')
+        if progress is not None:
+            progress(item)
         rows = db.execute('SELECT secid,old_value,new_value FROM value_changes '
                           'WHERE factor=? AND day=? ORDER BY secid', (name, day)).fetchall()
         if len(rows) != size or _digest([name, day, rows]) != digest:
@@ -159,7 +165,15 @@ def require_review(guard: object) -> None:
             raise ReplayDifference(f'Unverified numerical decision at {item}')
     if decisions:
         raise ReplayDifference('Numerical decisions include unknown factor dates')
-    summary = dict(scope=scope, batches=batches, rows=total, pending=pending)
+    return ReviewSummary(scope=scope, batches=batches, rows=total, pending=pending)
+
+
+def require_review(guard: object) -> None:
+    """After all isolated calculations, withhold computed.json until every batch is explained."""
+    if not isinstance(guard, _IsolatedCheckpoint) or not _active(guard):
+        return
+    summary = verify_review(guard.root, guard.admission, progress=lambda item: guard(item=f'value-review/{item}'))
+    pending = summary['pending']
     atomic_bytes(guard.root / 'value-review.json', json.dumps(summary, sort_keys=True).encode())
     if pending:
         raise ReplayDifference(f'Isolated calculation finished with {len(pending)} factor dates pending value review')

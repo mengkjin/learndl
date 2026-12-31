@@ -57,7 +57,11 @@ _INTRADAY = (
 
 def _factor_groups() -> tuple[tuple[str, ...], ...]:
     # Dividend yield and its one-year rank only read unchanged daily trade data.
-    valuation = (n for n in valuation_static.__all__ if n not in ('dtop', 'dtop_rank1y'))
+    valuation = (
+        name for name in valuation_static.__all__
+        if name not in ('dtop', 'dtop_rank1y') and isinstance(cls := getattr(valuation_static, name), type)
+        and issubclass(cls, FactorCalculator)
+    )
     formulas = (
         *valuation, *valuation_dynamic.__all__, *earning_classic.__all__, *earning_sue.__all__, *earning_tsreg.__all__,
         *growth_acc.__all__, *growth_classic.__all__, *growth_long.__all__, *growth_rankdelta.__all__,

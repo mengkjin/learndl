@@ -18,6 +18,7 @@ from typing import TextIO
 
 from src.ops.scheduling.pause_state import contract_cutover, read_pauses
 
+from .capture import DATA_ARCHIVE
 from .remote import Baidu, RemoteError, atomic_json
 from .restore import catalog, restore
 from .worker import NODE_LIMIT, PackingStopped, Worker
@@ -132,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
                 _emit(worker.status() | {'files': totals[0], 'source_bytes': totals[1],
                       'oversized_model_nodes': [dict(row) for row in oversized_nodes],
                       'sample_months': [dict(row) for row in sample_months],
-                      'excluded': ['data/Interim', 'models/*/*/snapshot', 'lock files and temporary files']}, sys.stdout)
+                      'excluded': ['data/Interim', DATA_ARCHIVE, 'models/*/*/snapshot', 'lock files and temporary files']}, sys.stdout)
         return 0
     if args.command == 'status':
         path = state / 'status.json'

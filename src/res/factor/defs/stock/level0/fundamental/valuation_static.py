@@ -33,6 +33,9 @@ __all__ = [
     'stop' , 'stop_rank1y' , 'stop_rank3y' , 
     'cfev' , 'cfev_rank1y' , 'cfev_rank3y' , 
     'cfev_ttm' , 'cfev_ttm_rank1y' , 'cfev_ttm_rank3y' , 
+    'ReindexLike', 'DenominatorType', 'calc_valuation',
+    'get_ev', 'get_ev_hist', 'get_denominator', 'get_denominator_hist', 'valuation_latest',
+    'valuation_rank1y', 'valuation_rank3y',
 ]
 
 ReindexLike : TypeAlias = Literal['numerator' , 'denominator']

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-__all__ = ['atomic_bytes', 'atomic_json', 'fsync_dir', 'real_tree', 'file_stat_fingerprint', 'file_sha256']
+__all__ = ['atomic_bytes', 'atomic_json', 'fsync_dir', 'real_tree', 'file_stat_fingerprint', 'file_sha256', 'move_no_replace']
 
 
 @contextmanager
@@ -51,6 +51,26 @@ def fsync_dir(path):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def move_no_replace(source: Path, target: Path) -> None:
+    """Move a file or directory atomically on one volume, refusing existing destinations."""
+    import ctypes
+    import sys
+
+    system = ctypes.CDLL(None, use_errno=True)
+    old, new = os.fsencode(source), os.fsencode(target)
+    if sys.platform == 'darwin':
+        status = system.renamex_np(old, new, 4)  # RENAME_EXCL
+    elif sys.platform.startswith('linux'):
+        status = system.renameat2(-100, old, -100, new, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        raise ValueError('This move requires an atomic no-replace rename')
+    if status:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(target))
+    fsync_dir(source.parent)
+    fsync_dir(target.parent)
 
 
 def real_tree(path):

@@ -46,6 +46,10 @@ Before project initialization/code-lock admission, use the lightweight standard-
   Reuse a confirmed PIT scan on resume and keep post-admission pauses for review.
   Keep CNE5 estimation eligibility in the existing risk pass and preserve the
   original pause and admission records. Exclude portfolio and backtest repairs.
+  Follow the [v4 acceptance package](../../../doc/workflows/financial_v4_acceptance.md)
+  after computation. Reconcile live changes before separately approved cutover.
+  Require verified rollback and installed Baidu exclusions for `PATH.data/archive`
+  before relocating the exact legacy inventory. Keep the evidence outside that tree.
   For v0.8.17 and later inspect the [serial PIT scan](../../../doc/workflows/financial_pit_review.md#全历史区间预检与本机分流)
   before admitting workers. Keep paused generations intact during diagnostics.
   Verify the same frozen financial inputs on the coordinator and workers.
