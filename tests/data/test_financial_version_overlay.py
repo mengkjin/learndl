@@ -288,6 +288,33 @@ class FinancialVersionOverlayTest(unittest.TestCase):
         self.assertTrue(conflicts.empty)
         self.assertEqual(after_newer.bps.tolist(), [4.])
 
+    def test_expired_selection_does_not_warn_on_a_late_original_after_restatement(self):
+        expiry = 20230701
+        correction = dict(self.entry('select', self.early, self.early, bps=2.), eligible_until=expiry)
+        late = self.raw.iloc[[0]].assign(ann_date=20200830, bps=3.)
+        restated = self.raw.iloc[[0]].assign(ann_date=20230630, bps=4.)
+        rows = version_columns(pd.concat([self.raw, late, restated], ignore_index=True))
+        rows[AVAILABLE_FROM] = pd.array([None, None, expiry, expiry], dtype='Int64')
+        with patch.object(fin.Logger, 'only_once') as notice:
+            original, conflicts = self.resolve(rows, [correction], 20230630)
+            self.assertTrue(conflicts.empty)
+            self.assertEqual(original.bps.tolist(), [2.])
+            successor, conflicts = self.resolve(rows, [correction], expiry)
+            self.assertTrue(conflicts.empty)
+            self.assertEqual(successor.bps.tolist(), [4.])
+            notice.assert_not_called()
+
+    def test_expired_selection_still_identifies_the_original_for_a_provisional_move(self):
+        expiry = 20200904
+        original, moved = map(source_row_digest, self.raw.to_dict('records'))
+        correction = dict(self.entry('select', self.early, self.early, bps=1.),
+                          selected=original, eligible_until=expiry)
+        move = dict(self.entry('move', self.early, 20200908), status='provisional', selected=moved,
+                    candidates='|'.join((original, moved, 'f' * 64)))
+        selected, conflicts = self.resolve(self.raw, [correction, move], expiry)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(selected.bps.tolist(), [1.])
+
     def test_delayed_provisional_combination_preserves_the_earlier_field_protection(self):
         listing = 20200904
         original, selected = map(source_row_digest, self.raw.to_dict('records'))

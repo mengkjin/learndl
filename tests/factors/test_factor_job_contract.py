@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -12,11 +13,14 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pandas as pd
 
-from src.proj import Dates
+from src.proj import Base, Dates
 from src.res.factor.calculator.factor_calc import FactorCalculator, StockFactorCalculator
 from src.res.factor.calculator.update_jobs import (
     BaseUpdateJobList, JobResultEntry, UpdateJobAll, UpdateJobStats, _job_from_spec,
 )
+from src.res.factor.calculator.updater import FactorStatsUpdater, MarketFactorUpdater
+
+__all__ = []
 
 
 class FactorJobContractTest(TestCase):
@@ -36,7 +40,51 @@ class FactorJobContractTest(TestCase):
         args, kwargs = calc.update_planned_factors.call_args
         self.assertEqual(list(args[0]), [20240102, 20240103])
         self.assertEqual(kwargs, {'start': 20240102, 'end': 20240104, 'overwrite': False})
+        self.assertIn('targets=2, dates=20240102..20240103, search=20240102..20240104', repr(rebuilt))
         self.assertFalse(rebuilt.done)
+
+    def test_stage_logs_the_collected_days_and_each_statistics_maturity_cutoff(self):
+        calc = Mock(factor_name='fixture', level='level0')
+        calc.target_dates.return_value = Dates([20240102, 20240109])
+        calc.stats_target_dates.return_value = {
+            'daily': Dates([20240102, 20240108]), 'weekly': Dates([20240101, 20240102]),
+        }
+        cases = (
+            (MarketFactorUpdater, 1, {'values': {'cutoff': 20240109, 'current': 1, 'earlier': 1,
+                                                 'dates': {'20240102': 1, '20240109': 1}}}),
+            (FactorStatsUpdater, 2, {'daily': {'cutoff': 20240108, 'current': 1, 'earlier': 1,
+                                              'dates': {'20240102': 1, '20240108': 1}},
+                                     'weekly': {'cutoff': 20240102, 'current': 1, 'earlier': 1,
+                                                'dates': {'20240101': 1, '20240102': 1}}}),
+        )
+        for updater, count, expected in cases:
+            worker = updater()
+            with (self.subTest(updater=updater.__name__),
+                  patch.object(worker, 'calculators', return_value=[calc]),
+                  patch.object(worker, 'logger') as logger,
+                  patch.object(worker, 'process_collected_jobs', return_value=Base.UpdateFlag.SUCCESS),
+                  patch('src.res.factor.calculator.updater.CALENDAR.updated', return_value=np.int64(20240109)),
+                  patch('src.res.factor.calculator.updater.stats_mature_dates',
+                        return_value={'daily': 20240108, 'weekly': 20240102})):
+                self.assertEqual(worker.process_jobs(start=20240101), Base.UpdateFlag.SUCCESS)
+                plan, timings = [entry.args[0] for entry in logger.stdout.call_args_list]
+                self.assertIn(f'search=20240101..20240109 | jobs={count}', plan)
+                self.assertEqual(json.loads(plan.split('targets=')[1]), expected)
+                self.assertIn('discovery_s=', timings)
+                self.assertIn('processing_s=', timings)
+                self.assertIn('status=success', timings)
+
+    def test_stage_logs_discovery_failure_without_starting_processing(self):
+        worker = MarketFactorUpdater()
+        with (patch.object(worker, 'collect_jobs', side_effect=OSError('unreadable partition')),
+              patch.object(worker, 'process_collected_jobs') as process,
+              patch.object(worker, 'logger') as logger):
+            with self.assertRaisesRegex(OSError, 'unreadable partition'):
+                worker.process_jobs(start=20240101, end=20240109)
+            process.assert_not_called()
+            timings = logger.stdout.call_args.args[0]
+            self.assertIn('discovery_s=', timings)
+            self.assertIn('processing_s=0.00 | status=error', timings)
 
     def test_stats_job_does_not_claim_completion_for_a_missing_planned_date(self):
         calc = Mock()

@@ -30,10 +30,10 @@ def remove_dated_factor(factor_type: type[FactorCalculator] , date : int) -> boo
         return True
 
 
-def stats_dates(factor_type: type[FactorCalculator]) -> dict[str , Dates]:
+def stats_dates(factor_type: type[FactorCalculator]) -> dict[Base.lit.FactorStatsPeriod, Dates]:
     """return dates of factor stats"""
     stats_types: tuple[Base.lit.FactorStatsPeriod, ...] = ('daily', 'weekly')
-    dates : dict[str , Dates] = {}
+    dates: dict[Base.lit.FactorStatsPeriod, Dates] = {}
     for stats_type in stats_types:
         df = load_stats(stats_type, factor_type.db_key)
         dates[stats_type] = Dates(None if df.empty else df['date'].to_numpy(int))

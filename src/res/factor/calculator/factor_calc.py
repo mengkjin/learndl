@@ -39,6 +39,7 @@ __all__ = [
     'StyleFactor' , 'SellsideFactor' , 'MarketEventFactor' , 'WeightedPoolingCalculator' , 'NonlinearPoolingCalculator',
     'existing_factor_inputs',
     'FactorPropertyType', 'FactorDBSrcType', 'FactorCalendarType', 'FactorStoredDatesType', 'AlternativeDBs', 'PoolingCalculator',
+    'stats_mature_dates',
 ]
 
 FactorPropertyType : TypeAlias = Literal['is_pooling' , 'is_market']
@@ -50,6 +51,13 @@ AlternativeDBs : TypeAlias = Sequence[dict[Literal['src' , 'key' , 'col'] , str]
 
 
 _require_existing_inputs = ContextVar('require_existing_factor_inputs', default=False)
+
+
+def stats_mature_dates() -> dict[Base.lit.FactorStatsPeriod, int]:
+    """Return the latest factor date with complete forward returns per period."""
+    updated = CALENDAR.updated()
+    return {'daily': CALENDAR.td(updated, -1).as_int(),
+            'weekly': CALENDAR.td(updated, -5).as_int()}
 
 
 @contextmanager
@@ -654,7 +662,7 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
         return factor_storage.load_stats('weekly', cls.db_key)
 
     @classmethod
-    def stats_stored_dates(cls) -> dict[str , Dates]:
+    def stats_stored_dates(cls) -> dict[Base.lit.FactorStatsPeriod, Dates]:
         """return dates of factor stats"""
         return factor_storage.stats_dates(cls)
 
@@ -665,13 +673,9 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
         factor_stored_dates = self.stored_dates(start , end)
         stats_stored_dates = self.stats_stored_dates()
         target_dates = {}
-        skip_days = {
-            'daily' : 1,
-            'weekly' : 5,
-        }
+        mature = stats_mature_dates()
         for key , dates in stats_stored_dates.items():
-            max_date = CALENDAR.td(CALENDAR.updated() , -skip_days[key]).as_int()
-            target = factor_stored_dates.slice(end = max_date)
+            target = factor_stored_dates.slice(end=mature[key])
             target_dates[key] = target if overwrite else target.diff(dates)
         return target_dates
 

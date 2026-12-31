@@ -172,6 +172,17 @@ Standalone factor updates use `scripts/3_factor/.0_update_factors.py`; data bloc
 preparation uses `scripts/2_data/0_train_data.py`. The source-to-model rollback starts
 from a frozen input revision. See [数据与因子回滚](#数据与因子回滚).
 
+### Factor plans and stage times
+
+The archived HTML includes `Factor plan` and `Factor stage` lines. The plan
+records the search window, actual factor-date counts and job count. Daily and
+weekly statistics have separate maturity cutoffs. Within each group,
+`current` counts targets on its cutoff and `earlier` counts targets before it.
+Market and pooling jobs show their selected dates separately from the search
+window. The stage reports discovery and processing seconds and the outcome.
+Compare runs with the same update cadence and planned dates. Existing stock
+worker timings show how processing time was distributed.
+
 ## Maintenance and release
 
 Explicit data repairs live under `src/data/maintenance`, with task-specific entry points. Do not run production rebuilds as an import or deployment step.

@@ -438,7 +438,9 @@ class UpdateJobAll(BaseUpdateJob):
         self.end = end
 
     def __repr__(self):
-        return f'{self.factor_name}({self.start}-{self.end})'
+        dates = self.target_dates
+        span = f'{dates[0]}..{dates[-1]}' if dates else 'none'
+        return f'{self.factor_name}(targets={len(dates)}, dates={span}, search={self.start}..{self.end})'
 
     def dates(self) -> Dates:
         return self.target_dates
@@ -467,7 +469,7 @@ class UpdateJobAll(BaseUpdateJob):
                                                      overwrite=self.overwrite)
 
     def preview(self) -> None:
-        Logger.stdout(f'Updating {self.level} : {self.factor_name} from {self.start} to {self.end}' , indent = self.indent , vb_level = self.vb_level)
+        Logger.stdout(f'Updating {self.level}: {self}', indent=self.indent, vb_level=self.vb_level)
 
 
 class UpdateJobStats(BaseUpdateJob):

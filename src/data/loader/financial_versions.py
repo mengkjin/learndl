@@ -311,6 +311,11 @@ class FinancialVersions:
             vendor_day, available = int(entry['vendor_date']), int(entry['available_date'])
             starts = int(entry['eligible_from'])
             operation = entry['operation']
+            until = entry.get('eligible_until')
+            expired = pd.notna(until) and asof >= int(until)
+            # Expired selections are still evidence of the original line for moves.
+            if expired and operation in ('select', 'combine'):
+                continue
             matching = rows.loc[rows['_version_issuer'].eq(issuer) & rows['_vendor_digest'].notna()]
             history = matching.loc[matching['_vendor_day'].le(vendor_day)]
             expected = set(str(entry['candidates']).split('|')) if entry['candidates'] else set()
@@ -337,7 +342,6 @@ class FinancialVersions:
             if operation in {'add', 'replace', 'move', 'withdraw'} and matching['_vendor_day'].between(
                     vendor_day, available, inclusive='right').any():
                 continue
-            until = entry.get('eligible_until')
             # Block only the matching competing template on disclosure day.
             # Never expose the reviewed payload before its eligibility date.
             if (asof == vendor_day == entry['published_date'] and asof < starts
@@ -347,7 +351,7 @@ class FinancialVersions:
                 self._validate_payload(entry, {str(k): v for k, v in entry.items()
                                                if k not in _NON_PAYLOAD and pd.notna(v)}, vendor_rows)
                 disclosure_veto.update(vendor_rows.index)
-            if asof < starts or (pd.notna(until) and asof >= int(until)):
+            if asof < starts or expired:
                 continue
             applied.add((issuer, period, vendor_day, available))
             if operation != 'exclude':

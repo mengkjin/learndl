@@ -6,7 +6,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from collections import defaultdict
+from collections import Counter, defaultdict
+import json
 from time import monotonic
 from functools import cached_property
 from typing import Any
@@ -17,7 +18,7 @@ from src.proj.util.functional.parallel import parallel, parallel_method
 from src.proj.util.filesys.ttl_cache import DiskTTLCache
 from src.data import DATAVENDOR
 
-from .factor_calc import FactorCalculator
+from .factor_calc import FactorCalculator, stats_mature_dates
 from .factor_families import factor_family, group_factor_families
 from .family_timings import ExecutionMode, FamilyTimings, TimingEstimates
 from .update_jobs import (
@@ -168,6 +169,23 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
             flag = Base.UpdateFlag.SKIPPED
         return flag
 
+    def _log_target_dates(self, start: int | None, end: int | None, overwrite: bool) -> None:
+        cutoff = int(end if end is not None else min(CALENDAR.updated(), Const.Factor.UPDATE.end))
+        if self.update_type == 'stats':
+            periods = {str(name): min(day, cutoff) for name, day in stats_mature_dates().items()}
+        else:
+            periods = {'values': cutoff}
+        targets: dict[str, Counter[int]] = {name: Counter() for name in periods}
+        for job in self.jobs:
+            kind = job.stats_type if isinstance(job, UpdateJobStats) else 'values'
+            targets[kind].update(int(day) for day in job.dates())
+        summary = {name: dict(cutoff=day, current=targets[name][day],
+                              earlier=sum(count for date, count in targets[name].items() if date < day),
+                              dates=dict(sorted(targets[name].items()))) for name, day in periods.items()}
+        mode = 'overwrite' if overwrite else 'missing'
+        self.logger.stdout(f'Factor plan | stage={self.update_type} | mode={mode} | search={start}..{cutoff} | '
+                           f'jobs={len(self.jobs)} | targets={json.dumps(summary, separators=(",", ":"))}', idt=1, vb=1)
+
     def process_jobs(self , start : int | None = None , end : int | None = None , 
                      all = True , selected_factors : Base.alias.NamesType = None ,
                      overwrite = False , timeout : float = -1 , **kwargs) -> Base.UpdateFlag:
@@ -177,11 +195,25 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
         timeout : timeout for processing jobs in hours , if <= 0 , no timeout
         """
         started = monotonic()
-        self.collect_jobs(start, end, all, selected_factors, overwrite)
-        if self.update_type == 'stock':
-            self.logger.stdout(f'Stock factor task discovery took {monotonic() - started:.2f}s', idt=1, vb=1)
-
-        return self.process_collected_jobs(timeout)
+        discovered_at: float | None = None
+        processing_at: float | None = None
+        result: Base.UpdateFlag | None = None
+        try:
+            self.collect_jobs(start, end, all, selected_factors, overwrite)
+            discovered_at = monotonic()
+            if self.update_type == 'stock':
+                self.logger.stdout(f'Stock factor task discovery took {discovered_at - started:.2f}s', idt=1, vb=1)
+            self._log_target_dates(start, end, overwrite)
+            processing_at = monotonic()
+            result = self.process_collected_jobs(timeout)
+            return result
+        finally:
+            finished = monotonic()
+            discovery = (finished if discovered_at is None else discovered_at) - started
+            elapsed = 0.0 if processing_at is None else finished - processing_at
+            status = result.value if result is not None else 'error'
+            self.logger.stdout(f'Factor stage | stage={self.update_type} | discovery_s={discovery:.2f} | '
+                               f'processing_s={elapsed:.2f} | status={status}', idt=1, vb=1)
 
     def process_collected_jobs(self, timeout: float = -1) -> Base.UpdateFlag:
         """Execute the already collected inventory without discovering other jobs."""
