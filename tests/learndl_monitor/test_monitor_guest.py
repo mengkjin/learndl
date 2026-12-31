@@ -241,6 +241,29 @@ class GuestAccessTest(unittest.TestCase):
             self.assertTrue(options['guest'])
             self.assertEqual(request('/api/tasks/remote/unknown')[0], 404)
 
+    def test_watchdog_terminal_requires_direct_same_origin_admin(self):
+        from src.api.learndl_monitor.archive import remote_install
+
+        instances = MagicMock(state=self.state / 'experiments')
+        instances.state.mkdir()
+        with (patch.object(experiments, 'Instances', return_value=instances),
+              patch.object(experiments, 'STATE', self.state)):
+            request = self.handler(experiments, 8505, experiments.main)
+        api = '/api/watchdog-authorize'
+        pins = {'revision': 'a' * 40, 'digest': 'b' * 64}
+        with patch.object(remote_install, 'open_terminal') as launch:
+            self.assertEqual(request(api, pins)[0], 403)
+            for headers in ({'Authorization': ''}, {'Origin': ''}, {'Origin': 'https://other.test'},
+                            {'Host': 'other.test'}, {'Forwarded': 'for=other'}, {'X-Forwarded-Host': 'mobile'}):
+                self.assertEqual(request(api, pins, guest=False, extra_headers=headers)[0], 403)
+            launch.assert_not_called()
+            self.assertEqual(request(api, pins, guest=False)[0], 200)
+            launch.assert_called_once_with(pins)
+            launch.side_effect = RuntimeError('sensitive internal details')
+            status, payload = request(api, pins, guest=False)
+            self.assertEqual(status, 409)
+            self.assertNotIn(b'sensitive', payload)
+
     def test_watchdog_pause_requires_local_server_admin_for_changes(self):
         from src.api.learndl_monitor.archive import watchdog_pause
         from src.ops.scheduling.autofix_store import initialize
@@ -370,6 +393,7 @@ class GuestAccessTest(unittest.TestCase):
             for key, pid in [('tasks', 11), ('mail_archive', 12)]
         ]
         with (patch.object(experiments, 'warning_response', return_value=({'warnings': []}, 200)),
+              patch('src.api.learndl_monitor.archive.remote_install.installation_warning', return_value=None),
               patch.object(experiments, 'registered_request',
                            side_effect=lambda *a, **kw: BytesIO(b'{"reason":"dirty","workers":{}}')),
               patch.object(experiments, 'project_code', return_value=['archive.py']),

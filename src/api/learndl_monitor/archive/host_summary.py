@@ -70,5 +70,6 @@ def summary(shared: Path, host: str, *, now: float, guest: bool) -> VisibleSumma
     freshness: Literal['current', 'waiting', 'stale'] = 'stale' if age > _STALE_SECONDS or age < -10 else 'waiting' if age > _FRESH_SECONDS else 'current'
     if guest:
         status = status.copy()
+        status['installation'] = {key: status['installation'].get(key) for key in ('state', 'checked_at')}
         status['rollback'] = {**status['rollback'], 'request_id': None}
     return {'freshness': freshness, 'received_at': received_at, 'status': status}

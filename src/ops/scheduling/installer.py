@@ -34,8 +34,10 @@ import socket
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import TypedDict
 from zoneinfo import ZoneInfo
 
 import portalocker
@@ -644,15 +646,15 @@ def _apply_plan(plan: dict, directory: Path) -> None:
         atomic_json(directory / 'transaction.json', {'phase': 'complete'})
 
 
-def _upgrade(host: str, config_dir: Path | None) -> int:
-    """Clear-pull incoming code and check Watchdog installation from the pinned checkout."""
+@contextmanager
+def _upgrade_guard():
+    """Serialize both interactive authorization paths with the Git worker."""
     if sys.platform != 'linux' or os.getuid() == 0:
         raise ValueError('Run upgrade as the ordinary service user on Linux')
     if Path.cwd().resolve() != ROOT.resolve():
         raise ValueError(f'Run upgrade from the project checkout: {ROOT}')
 
     from .maintenance_gate import MaintenanceBusy
-    from src.ops.scheduling.manual_pull import ManualPull
 
     directory = runtime_dir()
     directory.mkdir(parents=True, exist_ok=True)
@@ -662,6 +664,30 @@ def _upgrade(host: str, config_dir: Path | None) -> int:
             from .pause_state import contract_cutover
             if contract_cutover(state_dir())[1]:
                 raise ValueError('A contract migration is in progress. Continue with the pinned migration script.')
+            yield
+    except portalocker.LockException:
+        raise MaintenanceBusy('Another Git operation is in progress. Retry after it finishes.') from None
+
+
+def _authorize_install(head: str, digest: str) -> int:
+    """Authorize the server's checked installation without changing the checkout."""
+    from .install_check import context
+    from .install_flow import run_interactive
+
+    if not all(stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr)):
+        raise RuntimeError('Watchdog authorization requires an interactive SSH terminal.')
+    with _upgrade_guard():
+        location = context()
+        return run_interactive(deferred=True, host=location['host'], config_dir=Path(location['config_dir']),
+                               approved_head=head, expected_digest=digest)
+
+
+def _upgrade(host: str, config_dir: Path | None) -> int:
+    """Clear-pull incoming code and check Watchdog installation from the pinned checkout."""
+    from src.ops.scheduling.manual_pull import ManualPull
+
+    try:
+        with _upgrade_guard():
             logger.info('Checking the current branch for upstream updates...')
             target = ManualPull.incoming_head()
             if target is None:
@@ -676,20 +702,25 @@ def _upgrade(host: str, config_dir: Path | None) -> int:
             if config_dir is not None:
                 argv.extend(['--config-dir', str(config_dir)])
             return subprocess.run(argv).returncode
-    except portalocker.LockException:
-        raise MaintenanceBusy('Another Git operation is in progress. Retry after it finishes.') from None
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f'Upgrade failed: {(exc.stderr or exc.stdout or str(exc)).strip()}') from None
+
+
+class _MigrationOptions(TypedDict, total=False):
+    calendar_reconciliation_only: bool
 
 
 def main() -> int:
     from .task_pause import DEFAULT_MINUTES, MAX_MINUTES
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['plan', 'apply', 'defer', 'upgrade', 'force', 'pending', 'cancel', 'status', 'rollback', 'authorize-retiming', 'revoke-retiming', 'pause-tasks', 'resume-tasks', 'task-pause-status'],
-                        help='upgrade clears local Git changes, pulls and starts deferred installation')
-    parser.add_argument('--host', default=socket.gethostname().split('.')[0])
+    parser.add_argument('action', choices=['plan', 'apply', 'defer', 'upgrade', 'authorize-install', 'force', 'pending', 'cancel', 'status', 'rollback', 'authorize-retiming', 'revoke-retiming', 'pause-tasks', 'resume-tasks', 'task-pause-status'],
+                        help='upgrade clears local Git changes and pulls before authorization. '
+                             'authorize-install checks the current installation without pulling.')
+    parser.add_argument('--host')
     parser.add_argument('--config-dir', type=Path)
+    parser.add_argument('--expected-head', help='Full server Git commit from the installation check')
+    parser.add_argument('--expected-digest', help='Installation difference digest from the same check')
     parser.add_argument('--approved-head', help=argparse.SUPPRESS)
     parser.add_argument('--contract-migration', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--diff', action='store_true', help='Show exact installation changes in plan output')
@@ -706,6 +737,18 @@ def main() -> int:
         parser.error('--minutes is only valid with pause-tasks')
     if args.scope is not None and args.action not in {'pause-tasks', 'resume-tasks', 'task-pause-status'}:
         parser.error('--scope is only valid with a pause or resume operation')
+    if args.action == 'authorize-install':
+        if args.host is not None or args.config_dir is not None or args.diff:
+            parser.error('authorize-install uses only the existing server installation context')
+        if not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', args.expected_head or ''):
+            parser.error('authorize-install requires --expected-head with a full Git commit ID')
+        if not re.fullmatch(r'[0-9a-f]{64}', args.expected_digest or ''):
+            parser.error('authorize-install requires --expected-digest with a full installation difference digest')
+        return _authorize_install(args.expected_head, args.expected_digest)
+    if args.expected_head is not None or args.expected_digest is not None:
+        parser.error('--expected-head and --expected-digest require authorize-install')
+    if args.host is None:
+        args.host = socket.gethostname().split('.')[0]
     if args.action == 'upgrade':
         if args.diff:
             parser.error('Use plan --diff to preview installation changes')
@@ -725,7 +768,7 @@ def main() -> int:
         if args.action in {'pending', 'cancel'}:
             logger.info(json.dumps(install_request.cancel() if args.action == 'cancel' else install_request.reconcile(), indent=2))
             return 0
-        options = {'calendar_reconciliation_only': True} if args.contract_migration else {}
+        options: _MigrationOptions = {'calendar_reconciliation_only': True} if args.contract_migration else {}
         return run_interactive(deferred=args.action == 'defer', force=args.action == 'force', host=args.host,
                                config_dir=args.config_dir, approved_head=args.approved_head, **options)
     from src.proj import PATH

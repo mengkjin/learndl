@@ -285,12 +285,15 @@ def register(approval: dict) -> str:
 
 
 def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None, force: bool = False,
-                    approved_head: str | None = None, calendar_reconciliation_only: bool = False) -> int:
+                    approved_head: str | None = None, calendar_reconciliation_only: bool = False,
+                    expected_digest: str | None = None) -> int:
     from src.proj import PATH
     if sys.platform != 'linux' or os.getuid() == 0:
         raise RuntimeError('Run installation as the ordinary service user on Linux')
     if approved_head is not None and (not deferred or force):
         raise ValueError('Upgrade authorization is valid only for deferred installation')
+    if expected_digest is not None and (not approved_head or calendar_reconciliation_only):
+        raise ValueError('Watchdog authorization requires a pinned server checkout outside contract migration.')
     if calendar_reconciliation_only and not approved_head:
         raise ValueError('Calendar reconciliation requires a pinned contract migration')
     from .pause_state import contract_cutover
@@ -302,6 +305,9 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
         raise ValueError('A contract migration is in progress. Continue with the pinned migration script.')
     existing = requests.reconcile()
     if existing.get('phase') in requests.ACTIVE:
+        if expected_digest is not None:
+            logger.info(f'Existing Watchdog installation: {existing["phase"]}. No new authorization requested.')
+            return int(existing['phase'] == 'repair_required')
         logger.info(json.dumps(existing, indent=2))
         return 1
     root = PATH.main
@@ -309,16 +315,26 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
     plan = install.build_plan(load_config(config_dir, host), root, Path(sys.executable))
     if calendar_reconciliation_only:
         plan['calendar_reconciliation_only'] = True
-    if not calendar_reconciliation_only and not plan['differences'] and not (plan['conflicts'] or plan['global_conflicts']):
+    current = not calendar_reconciliation_only and not (plan['differences'] or plan['conflicts'] or plan['global_conflicts'])
+    if current or expected_digest is not None:
         transaction = runtime_dir() / 'transaction.json'
         if transaction.exists() and json.loads(transaction.read_text()).get('phase') != 'complete':
             raise ValueError('An unfinished installation transaction requires explicit rollback first')
+    if current:
         install.verify_ledgers(plan['config'], runtime_dir())
         logger.info('Already up to date. No installation required.')
         return 0
     snapshot = baseline(root, config_dir, plan)
     if approved_head is not None and snapshot['head'] != approved_head:
+        if expected_digest is not None:
+            raise ValueError('Git HEAD changed. Refresh the server check and review again.')
         raise ValueError('Git HEAD changed since upgrade authorization. Inspect the checkout and run defer.')
+    if expected_digest is not None:
+        from .install_check import change_digest
+        from .install_state import render_changes
+        if change_digest(render_changes(plan['differences'])) != expected_digest:
+            raise ValueError('Watchdog installation differences changed. Refresh the server check and review again.')
+        logger.info(f'Watchdog authorization on {host} at {approved_head}')
     helper_path = Path(__file__).with_name('install_privileged.py').resolve()
     helper_source = helper_path.read_bytes().decode('utf-8')
     if hashlib.sha256(helper_source.encode()).hexdigest() != snapshot['files'].get(str(helper_path)):
@@ -348,9 +364,13 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
         if sys.stdin.isatty():
             subprocess.run(['sudo', '-k'], check=True)
             sudo = ['sudo', '-v']
+        elif expected_digest is not None:
+            raise RuntimeError('Watchdog authorization requires an interactive SSH terminal.')
         else:
             sudo = ['sudo', '-n', '-v']
         if subprocess.run(sudo).returncode:
+            if expected_digest is not None:
+                raise RuntimeError('Could not authorize Watchdog installation. Retry from Project Console.')
             if calendar_reconciliation_only:
                 raise RuntimeError('Could not authorize Watchdog installation. Check pending and retry the '
                                    'same pinned migration command from the server or via ssh -t.')
@@ -389,6 +409,8 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
                     helper_source=helper_source, force=force, force_targets=force_targets,
                     created_at=time.time(), expires_at=time.time() + 86400)
     if approved_head is not None or (force and plan.get('impact', {}).get('mode', 'exclusive') == 'exclusive'):
+        if expected_digest is not None:
+            verify(approval)
         if approved_head is not None:
             logger.info('Registering Watchdog installation in the background...')
         register(approval)

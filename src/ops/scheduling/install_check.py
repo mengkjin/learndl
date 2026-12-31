@@ -29,7 +29,7 @@ from .install_state import render_changes
 from . import retiming_privileged as privileged
 from .upgrade_mail_store import UpgradeMailStore
 
-__all__ = ['RETIMING', 'privileged_command', 'check', 'authorize', 'installation_summary',
+__all__ = ['RETIMING', 'privileged_command', 'check', 'authorize', 'installation_summary', 'change_digest',
            'authorized', 'clear_episode', 'context', 'notify', 'online_parameters', 'permission',
            'permission_directory', 'publish_parameters', 'retiming_tasks', 'snapshot']
 
@@ -137,11 +137,17 @@ def authorized(snapshot_data, grant):
     return True
 
 
+def _head() -> str:
+    return subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
+                          text=True, capture_output=True, timeout=10).stdout.strip()
+
+
 def clear_episode():
     with UpgradeMailStore().connect() as db:
         db.execute('CREATE TABLE IF NOT EXISTS installation_check_state (id INTEGER PRIMARY KEY, digest TEXT)')
         db.execute('DELETE FROM installation_check_state')
-    atomic_json(runtime_dir() / 'installation-check.json', {'event': 'current'})
+    atomic_json(runtime_dir() / 'installation-check.json',
+                {'event': 'current', 'revision': _head(), 'checked_at': time.time()})
 
 
 def notify(event, changes, location, *, applied=False, checked_at=None):
@@ -151,7 +157,7 @@ def notify(event, changes, location, *, applied=False, checked_at=None):
     digest = hashlib.sha256(json.dumps([event, changes], sort_keys=True).encode()).hexdigest()
     command = 'bash runs/install_schedules.sh '
     host = ' --host ' + shlex.quote(location['host']) + ' --config-dir ' + shlex.quote(location['config_dir'])
-    head = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True, capture_output=True, timeout=10).stdout.strip()
+    head = _head()
     body = (f'Host: {location["host"]}\nCommit: {head}\nStatus: {event}\n'
             f'Timezone: {(installed_config() or {}).get("timezone", "unknown")}\n\n' +
             '\n\n'.join(f'{name}\n{diff}' for name, diff in sorted(changes.items())))
@@ -165,7 +171,9 @@ def notify(event, changes, location, *, applied=False, checked_at=None):
             body += '\nRestore the saved installation after inspection:\n' + command + 'rollback' + host
     key = 'installation-check-' + uuid.uuid4().hex
     data = {'kind': 'installation_check', 'subject': f'Watchdog installation - {event} - {location["host"]}', 'body': body}
-    observation = {'digest': digest, 'event': event, 'checked_at': time.time() if checked_at is None else checked_at}
+    # The mail deduplication key includes the event. Authorization binds the actual changes separately.
+    observation = {'digest': digest, 'event': event, 'checked_at': time.time() if checked_at is None else checked_at,
+                   'revision': head, 'change_digest': change_digest(changes), 'changes': sorted(changes)}
     with UpgradeMailStore().connect() as db:
         db.execute('CREATE TABLE IF NOT EXISTS installation_check_state (id INTEGER PRIMARY KEY, digest TEXT)')
         db.execute('BEGIN IMMEDIATE')
@@ -224,12 +232,13 @@ def _decision(data, directory):
     failure_path = directory / 'automatic-retiming-failure.json'
     if failure_path.exists():
         failure = json.loads(failure_path.read_text())
-        if failure.get('fingerprint') == _change_digest(data[-1]):
+        if failure.get('fingerprint') == change_digest(data[-1]):
             return 'automatic retiming failed; manual recovery required', {}, failure['error']
     return ('automatic parameter publication' if parameters else 'authorized retiming'), parameters, None
 
 
-def _change_digest(changes):
+def change_digest(changes: dict[str, str]) -> str:
+    """Identify the same rendered installation differences at inspection and authorization."""
     return hashlib.sha256(json.dumps(changes, sort_keys=True).encode()).hexdigest()
 
 
@@ -286,7 +295,7 @@ def check():
                     except Exception as exc:
                         error = f'{type(exc).__name__}: {exc}'
                         atomic_json(directory / 'automatic-retiming-failure.json',
-                                    {'fingerprint': _change_digest(changes), 'error': error})
+                                    {'fingerprint': change_digest(changes), 'error': error})
                         report('automatic retiming failed; manual recovery required', dict(changes, error=error), location)
                         return
                     finally:

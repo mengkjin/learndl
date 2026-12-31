@@ -1052,6 +1052,15 @@ The Git maintenance timer also reconciles [version patches](../../scripts/.versi
 for local data and models after verified updates and manual pulls. Install the updated
 managed bootstrap to enable migration checks before new business work.
 
+### 仅授权远程 Watchdog 安装
+
+服务器已完成 Git 更新、仍需安装 Watchdog 时，在登记的管理员 Mac 本机打开 Project Console，展开 **Watchdog 安装需要授权**。核对服务器、提交、核验时间和变更摘要，点击 **在终端授权安装**。旧版服务器没有发布完整核验信息时不会提供此按钮。两端更新后等待下一轮 Git 维护核验与远程监视同步，Mac 需重新加载新版控制台。无需配对远程科研。
+
+1. Mac 通过系统 `open` 在 Terminal.app 中运行私有的一次性启动文件。文件在 SSH 启动前删除，窗口退出行为跟随终端偏好。仅连接既有的 `mengkjin-server`，要求 SSH 主机密钥已受信任。主机密钥异常时先独立核实，勿关闭校验。手机、转发请求和其他主机没有启动权限。
+2. 只在独立终端中核对目标与实际差异，在服务器 `sudo` 提示下输入密码。网页不提供密码框，项目不转发或保存密码。新入口不授予免密权限，不需要 macOS 自动化控制 Terminal。终端启动失败、取消或断线时先看原窗口及服务器状态，避免重复授权。
+3. 服务器执行 `bash runs/install_schedules.sh authorize-install --expected-head <完整提交> --expected-digest <差异指纹>`。使用既有安装上下文，和 Git worker 互斥，不拉取或清理文件。提交或差异变化时刷新警告后重新核对。无差异或已有进行中的安装请求时不会重复索取密码。登记前复核安装输入，登记成功后按原后台准入等待，授权最长 24 小时。
+4. 警告栏显示登记中、等待、安装、失败或取消等状态。打开终端只表示发起交互。只有核验成功回执才会短暂显示成功。超过 60 秒的快照、超过 180 秒的差异核验或提交不匹配时暂停授权。失败时可在服务器运行 `bash runs/install_schedules.sh pending` 核实，未完成的安装事务需按原流程检查恢复。仍需拉取代码时使用原 **Project Upgrade (Remote)**。
+
 ### 一条命令升级服务器
 
 Watchdog 的 Git 定时轮询先更新私有远端引用，再处理本机补丁账本和 checkout 准入。远端发现无需业务独占锁，工作目录有改动或本机已有待应用补丁时也可查看。项目管理的版本页分别显示本机代码、已应用数据版本、远端版本和从本机账本推算的远端补丁清单。抓取失败时保留上一次成功采样和采样时间。账本不可读时仍显示远端版本，补丁清单标为不可用。远端清单供查看，实际 checkout 和补丁继续使用原有锁、兼容性和校验流程。

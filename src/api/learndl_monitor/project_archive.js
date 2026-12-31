@@ -834,6 +834,14 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     addEventListener('resize', hideTooltip);
     addEventListener('keydown', event => { if (event.key === 'Escape') hideTooltip(); });
     const bindWarnings = () => {
+      if (!guest) window.monitorWarnings.registerAction('remote_install', async ({revision, digest}) => {
+        try {
+          await api('watchdog-authorize', {revision, digest}, false);
+        } catch {
+          throw Error(tr('未能确认终端已打开。请检查已有的终端窗口，刷新警告后再试。',
+            'Could not confirm Terminal opened. Check existing windows and refresh the warning before retrying.'));
+        }
+      });
       window.monitorWarnings.registerAction('rescan_storage', finishedAt => {
         if (selected === 'storage') return pages.get('storage')?.catalog?.rescanReport(finishedAt);
       });

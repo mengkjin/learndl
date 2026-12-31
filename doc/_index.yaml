@@ -576,6 +576,11 @@
 
 - doc: configs/automation/README.md
   sources:
+    - src/api/learndl_monitor/archive/remote_install.py
+    - tests/automation/test_watchdog_terminal.py
+    - tests/automation/test_authorize_install.py
+    - tests/automation/test_install_publication.py
+    - tests/learndl_monitor/test_remote_install.py
     - src/ops/scheduling/idle_queue.py
     - src/ops/scheduling/upgrade_mail_store.py
     - src/ops/scheduling/upgrade_notifications.py

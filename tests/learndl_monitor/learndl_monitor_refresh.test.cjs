@@ -248,3 +248,39 @@ test('maintenance requests explain old console HTML responses and preserve JSON 
  context.fetch=async()=>new Response('{"error":"The plan changed."}',{status:409});
  await assert.rejects(request('/api/upgrade','en'),/The plan changed/);
 });
+
+test('Watchdog approval opens a local terminal once and waits for server evidence', async () => {
+ const elements=[];
+ const context=vm.createContext({
+  clearTimeout, setTimeout(fn){context.retry=fn;},
+  document:{getElementById:()=>null,createDocumentFragment:()=>({append(e){elements.push(e);}}),
+   createElement:tag=>({tag,setAttribute(){}})}
+ });
+ vm.runInContext(fs.readFileSync('src/api/web/warning_bar.js','utf8'),context);
+ const bar=vm.runInContext('Object.create(MonitorWarningBar.prototype)',context);
+ const target={revision:'a'.repeat(40),digest:'b'.repeat(64)};
+ const solution={operation:'remote_install',target,label:['在终端授权安装','Authorize in Terminal']};
+ const item={id:'installation:remote',solutions:[solution]};
+ let calls=0;
+ let finish;
+ Object.assign(bar,{lang:'zh',localOperations:new Map([['remote_install',async pins=>{
+  assert.deepEqual(pins,target);
+  calls++;
+  await new Promise(resolve=>{finish=resolve;});
+ }]]),solutions:{dataset:{},querySelector:()=>({})},options:{replaceChildren(){}},
+ render(){this.renderSolutions(item);}});
+ bar.render();
+ assert.equal(elements.at(-1).textContent,'在终端授权安装');
+ const pending=elements.at(-1).onclick();
+ await bar.handleOperation(solution,item.id);
+ assert.equal(calls,1);
+ finish();
+ await pending;
+ assert.match(elements.at(-1).textContent,/等待服务器回执/);
+ assert.equal(bar.submitted,undefined);
+ context.retry();
+ assert.equal(elements.at(-1).tag,'button');
+ item.solutions=[];
+ bar.render();
+ assert.equal(bar.solutions.hidden,true);
+});

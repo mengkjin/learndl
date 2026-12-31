@@ -1,5 +1,6 @@
 /* Warning presentation for the Project Console toolbar. */
-const warningOperations = new Set(['version_patch', 'installation_preview', 'restart_dependency', 'restart_dependencies', 'rescan_storage', 'open_task_host', 'open_mail_issue']);
+const warningOperations = new Set(['version_patch', 'installation_preview', 'remote_install', 'restart_dependency',
+  'restart_dependencies', 'rescan_storage', 'open_task_host', 'open_mail_issue']);
 
 // Compatibility with warning feeds from service processes that have yet to reload.
 const legacyWarningSolutions = new Map([
@@ -254,7 +255,9 @@ class MonitorWarningBar {
       (en ? 'Queued' : '已排队')) : '';
     this.solutions.hidden = !actions.length && !status && !localOnly;
     if (this.solutions.hidden) return;
-    const key = JSON.stringify([item.id, this.lang, actions, status, localOnly, Boolean(this.operationBusy)]);
+    const inTerminal = this.terminalTarget && actions.some(action =>
+      action.operation === 'remote_install' && JSON.stringify(action.target) === this.terminalTarget);
+    const key = JSON.stringify([item.id, this.lang, actions, status, localOnly, Boolean(this.operationBusy), inTerminal]);
     if (this.solutions.dataset.content === key) return;
     this.solutions.dataset.content = key;
     this.solutions.querySelector('h3').textContent = en ? 'Solutions' : '解决方案';
@@ -272,6 +275,13 @@ class MonitorWarningBar {
       options.append(message);
     }
     for (const solution of actions) {
+      if (inTerminal && solution.operation === 'remote_install') {
+        const note = document.createElement('span');
+        note.setAttribute('role', 'status');
+        note.textContent = en ? 'Check Mac Terminal. Waiting for server confirmation.' : '请查看 Mac 终端，等待服务器回执。';
+        options.append(note);
+        continue;
+      }
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = solution.label[en ? 1 : 0];
@@ -303,8 +313,17 @@ class MonitorWarningBar {
       this.render();
       try {
         await operation(solution.target);
+        if (solution.operation === 'remote_install') {
+          this.terminalTarget = JSON.stringify(solution.target);
+          clearTimeout(this.terminalTimer);
+          this.terminalTimer = setTimeout(() => {
+            this.terminalTarget = null;
+            this.render();
+          }, 30000);
+        }
         this.refreshFeed?.();
       } catch (error) {
+        this.refreshFeed?.();
         await this.showDialog(this.lang === 'en' ? 'Operation failed' : '操作失败', error.message);
       } finally {
         this.operationBusy = false;

@@ -38,7 +38,7 @@
 - 项目控制台与任务中心不互相导入。共享 Web 组件放在 `src.api.web`，业务查询放在相应运维模块。脚本头和参数声明使用 `src.ops.tasks.script_header` 或 `src.ops.tasks` 公共入口。
 - 遵守[任务与运维边界](doc/architecture.md#任务与运维边界)。后台查询、日志归档和进度发布直接使用 `src.ops.tasks`，运维层禁止导入 `src.api`，基础设施和数据层禁止导入 `src.ops`。
 
-- 调度、历史修复、Watchdog、版本补丁及手动或自动升级按 [learndl-automation](.agents/skills/learndl-automation/SKILL.md)。租约、队列、账本或恢复票据变更须核对新旧进程及持久状态，破坏兼容性时更新 `configs/automation/process_contracts.json` 并提供迁移步骤。变更[手动升级行为](configs/automation/README.md#一条命令升级服务器)须有明确需求并同步回归测试和运维文档。
+- 调度、历史修复、Watchdog、版本补丁及手动或自动升级按 [learndl-automation](.agents/skills/learndl-automation/SKILL.md)。租约、队列、账本或恢复票据变更须核对新旧进程及持久状态，破坏兼容性时更新 `configs/automation/process_contracts.json` 并提供迁移步骤。变更[手动升级行为](configs/automation/README.md#一条命令升级服务器)须有明确需求并同步回归测试和运维文档。[仅授权远程安装](configs/automation/README.md#仅授权远程-watchdog-安装)使用独立原生终端，不拉取代码，项目不接收密码。
 - 故障分流、归档、旁路试修与任务版本取证按 [learndl-debug-knowledge](.agents/skills/learndl-debug-knowledge/SKILL.md)。仅收录自然发生的故障，历史授权不得沿用。
 - 终端、控制台和编号脚本按[脚本头与入口](doc/modules/interactive_app.md#脚本头与入口)。
 

@@ -80,6 +80,8 @@ Project Console includes Task Center, Mail Archive, Model Preview, Model Managem
 
 In Project Management, use Server overview to switch between synced servers. The overview shows the checkout and upstream commits, installation evidence, queue counts, GPU observations and the last backup report. Each source carries its own timestamp. A snapshot older than 60 seconds is marked as waiting, and one older than 180 seconds is marked as expired. The queue and GPU displays describe the recorded time. Task Center and the version panel provide the corresponding details. Mobile guests can view the overview with restricted fields. When a remote publisher advertises inspection and matches the administrator's local pairing, **Inspect server** can request a signed summary. If a receipt is pending, the same control checks the original request. A newer signed observation updates that server's overview.
 
+When the server has pulled the code and needs a Watchdog installation, expand **Watchdog installation needs approval** in the warning bar. On the registered Mac, choose **Authorize in Terminal** to review the pinned changes and authenticate in a separate Terminal.app SSH session. The page never requests a password. The warning follows the server receipt through registration, waiting, installation and verification. Guests see status only. See the [Watchdog authorization guide](../../configs/automation/README.md#仅授权远程-watchdog-安装) for prerequisites and recovery.
+
 Task Center uses the same category keys in both languages. Non-production
 updates use `non_production_model_update` and RL experiments and their resumes
 use `rl_experiment`. The browser adds the RL keyword once to saved lists with

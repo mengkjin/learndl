@@ -34,6 +34,15 @@ _BACKUP_PHASES = {'initial', 'scan', 'upload', 'pack', 'commit', 'catchup', 'idl
 _SERVICE_NAMES = ('daily_update', 'weekly_update', 'production_model_update',
                   'nightly_maintenance', 'continuous_maintenance', 'announcement_update', 'storage_insights')
 _SERVICE_STATES = {'idle', 'disabled', 'waiting', 'running'}
+_INSTALL_PHASES = {'current', 'authorization_required', 'blocked', 'registering', 'waiting',
+                   'installing', 'failed', 'cancelled', 'success'}
+_INSTALL_REASONS = {'busy', 'draining', 'expired', 'repair_required', 'patch', 'transaction',
+                    'check_failed', 'conflicts', 'unverified'}
+_INSTALL_NAME = re.compile(
+    r'(?:manifest: )?(?:learndl-[a-z0-9_-]{1,64}\.(?:service|timer)(?: state)?|desktop-autostart)'
+    r'|installed\.json|install_protocol|configuration-conflicts|worker_bootstrap\.py|policy\.py'
+    r'|worker-settings\.json|worker\.pyz|worker\.json'
+)
 
 
 class HostStatus(TypedDict):
@@ -94,6 +103,91 @@ def _enum(value: object, choices: set[str]) -> str:
     return value if isinstance(value, str) and value in choices else 'unknown'
 
 
+def _installation_fields(data: Mapping[str, object]) -> dict[str, object]:
+    fields: dict[str, object] = {'state': _enum(data.get('state'), {'current', 'drift', 'pending'}),
+                                 'checked_at': _number(data.get('checked_at'))}
+    if 'phase' not in data:
+        return fields
+    changes = data.get('changes')
+    digest = data.get('digest')
+    fields.update(phase=_enum(data.get('phase'), _INSTALL_PHASES),
+                  reason=_enum(data.get('reason'), _INSTALL_REASONS),
+                  revision=_revision(data.get('revision')),
+                  digest=digest if isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest) else None,
+                  expires_at=_number(data.get('expires_at')), updated_at=_number(data.get('updated_at')),
+                  change_count=_integer(data.get('change_count')),
+                  changes=[name for name in changes[:10] if isinstance(name, str) and _INSTALL_NAME.fullmatch(name)]
+                  if isinstance(changes, list) else [])
+    return fields
+
+
+def _installation(root: Path, runtime: Path, now: float) -> dict[str, object]:
+    """Combine the last periodic check with the read-only installer receipt. Never reconcile here."""
+    check = _read(runtime / 'scheduling' / 'installation-check.json')
+    path = state_dir(root).parent / 'installation' / 'current.json'
+    request = _read(path, limit=8 * 1024 * 1024)
+    checked = _number(check.get('checked_at'))
+    updated = _number(request.get('updated_at'))
+    expires = _number(request.get('expires_at'))
+    event = check.get('event')
+    phase = request.get('phase')
+    verification = _mapping(request.get('verification'))
+    changes = check.get('changes')
+    names = [Path(key).name for key in changes if isinstance(key, str)] if isinstance(changes, list) else []
+    fields: dict[str, object] = {'checked_at': checked, 'revision': check.get('revision'),
+                                 'change_count': len(names), 'changes': names,
+                                 'digest': check.get('change_digest')}
+
+    def result(state: str, stage: str, reason: str = 'unknown') -> dict[str, object]:
+        return dict(fields, state=state, phase=stage, reason=reason)
+
+    if phase == 'repair_required':
+        return result('drift', 'blocked', 'repair_required')
+    if phase in ('registering', 'waiting', 'draining', 'installing'):
+        fields.update(expires_at=expires, updated_at=updated or request.get('created_at'))
+        if phase == 'installing':
+            return result('pending', 'installing')
+        if expires and expires <= now:
+            return result('drift', 'cancelled', 'expired')
+        if phase == 'draining':
+            return result('pending', 'waiting', 'draining')
+        return result('pending', str(phase), 'busy' if request.get('last_failure') else 'unknown')
+    if path.exists() and phase not in ('success', 'failed', 'cancelled'):
+        return result('unknown', 'blocked', 'check_failed')
+
+    # A terminal receipt cannot dismiss a later observation of drift.
+    # A fast install may finish and be rechecked between two publisher samples.
+    verified = verification.get('result') == 'verified'
+    confirmed = (event == 'current' and phase == 'success' and verified
+                 and check.get('revision') == verification.get('approved_head'))
+    if updated and (updated >= (checked or 0) or (confirmed and now - updated <= 90)):
+        fields.update(updated_at=updated, expires_at=expires)
+        if phase == 'success':
+            if not verified:
+                return result('unknown', 'blocked', 'unverified')
+            fields.update(revision=verification.get('approved_head'), changes=[], change_count=0, digest=None,
+                          checked_at=max(updated, checked or 0))
+            return result('current', 'success')
+        if phase in ('failed', 'cancelled'):
+            reason = 'expired' if phase == 'cancelled' and expires and updated >= expires else 'unknown'
+            return result('drift', str(phase), reason)
+    if event in ('current', 'retiming completed') and checked:
+        return result('current', 'current')
+    if event == 'authorization required':
+        if 'configuration-conflicts' in names:
+            return result('drift', 'blocked', 'conflicts')
+        return result('drift', 'authorization_required')
+    if event == 'blocked by version patch':
+        return result('drift', 'blocked', 'patch')
+    if event == 'blocked by installation transaction':
+        return result('drift', 'blocked', 'transaction')
+    if event in ('automatic retiming failed; manual recovery required', 'check or retiming failed'):
+        return result('unknown', 'blocked', 'check_failed')
+    # Older checks lack a timestamp or a bound revision. Preserve their display-only format.
+    return {'state': 'drift' if event in ('changed', 'required', 'approval_required') else 'unknown',
+            'checked_at': checked}
+
+
 def decode_status(data: Mapping[str, object], *, host: str, now: float) -> HostStatus | None:
     """Validate the host provenance, schema and timestamp, and project safe fields."""
     sampled_at = _number(data.get('sampled_at'))
@@ -133,8 +227,7 @@ def decode_status(data: Mapping[str, object], *, host: str, now: float) -> HostS
     return {
         'schema': 1, 'source_host': host, 'sampled_at': sampled_at, 'generation': generation,
         'capabilities': capabilities,
-        'installation': {'state': _enum(installation.get('state'), {'current', 'drift', 'pending'}),
-                         'checked_at': _number(installation.get('checked_at'))},
+        'installation': _installation_fields(installation),
         'git': {'checkout': _revision(git.get('checkout')), 'upstream': _revision(git.get('upstream')),
                 'upstream_sampled_at': _number(git.get('upstream_sampled_at')),
                 'running_revision': _revision(git.get('running_revision'))},
@@ -243,8 +336,6 @@ def publish_host_status(config: Config, root: Path, runtime: Path, private: Path
         patch = _read(folder / 'version-patch.json') if folder is not None else {}
         checkout = _mapping(patch.get('git'))
         upstream = _mapping(patch.get('upstream'))
-        status = _read(runtime / 'scheduling' / 'installation-check.json')
-        event = status.get('event')
         capabilities = ['host_summary']
         try:
             if publisher_pairings(config):
@@ -256,9 +347,7 @@ def publish_host_status(config: Config, root: Path, runtime: Path, private: Path
             'schema': 1, 'source_host': config.source_host, 'sampled_at': now, 'generation': psutil.boot_time(),
             'git': {'checkout': checkout.get('revision'), 'upstream': upstream.get('revision'),
                     'upstream_sampled_at': upstream.get('sampled_at')},
-            'installation': {'state': ('current' if event == 'current' and status.get('checked_at') else
-                                       'drift' if event in ('changed', 'required', 'approval_required') else 'unknown'),
-                             'checked_at': status.get('checked_at')},
+            'installation': _installation(root, runtime, now),
             'queue': _queue(business, runtime), 'services': business.get('services'),
             'rollback': _rollback(root), 'backup': _backup(runtime),
         }

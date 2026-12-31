@@ -182,6 +182,8 @@ def main():
                 pass
 
         def archive_warnings(self):
+            from .archive.remote_install import installation_warning
+
             warnings, code = warning_response()
             common = warnings.get('warnings')
             entries: list[dict] = list(common) if isinstance(common, list) else []
@@ -198,6 +200,8 @@ def main():
             add(('项目控制台', 'Project Console'), project_code(archive_started),
                 id='experiments', pid=archive_process.pid, created=archive_started)
             guest = is_guest(self.headers)
+            if installation := installation_warning(guest=guest):
+                entries.insert(0, installation.payload())
             services = [service for view, service in ARCHIVE_SERVICES.items() if view != 'manage' or not guest]
             for row in preview_services.snapshots(services):
                 if row['state'] != 'running':
@@ -384,7 +388,7 @@ def main():
                 'preferences', 'restart-services', 'restart', 'action')
             if (not self.local() or not (task_write or control_write or self.path in (
                     '/api/action', '/api/storage/scan', '/api/storage/email', '/api/watchdog-pause', '/api/remote-inspect',
-                    '/api/remote-research', *model_actions))
+                    '/api/remote-research', '/api/watchdog-authorize', *model_actions))
                     or self.headers.get('Authorization') != 'Bearer ' + token):
                 self.reply({'error': 'Forbidden'}, 403)
                 return
@@ -397,6 +401,18 @@ def main():
                 if not isinstance(data, dict):
                     raise ValueError('Expected object')
                 guest = is_guest(self.headers)
+                if self.path == '/api/watchdog-authorize':
+                    if guest or self.headers.get('Origin') != origin or 'Forwarded' in self.headers:
+                        return self.reply({'error': ADMIN_REQUIRED}, 403)
+                    from .archive.remote_install import open_terminal
+
+                    try:
+                        open_terminal(data)
+                    except PermissionError:
+                        return self.reply({'error': ADMIN_REQUIRED}, 403)
+                    except (RuntimeError, ValueError, OSError):
+                        return self.reply({'error': 'Check Terminal and refresh the installation status.'}, 409)
+                    return self.reply({'terminal_requested': True})
                 if self.path == '/api/remote-inspect':
                     if guest:
                         return self.reply({'error': ADMIN_REQUIRED}, 403)
