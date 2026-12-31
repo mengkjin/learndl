@@ -7,7 +7,7 @@ Pipeline headers declare a string parameter and an optional dynamic choice sourc
 ### Calling services without a menu
 
 The CLI and console share [create_storage_report](../../src/api/pkgs/storage.py). Callers supply the output and mail options. Scanning does not import CLI commands.
-[DashboardAPI](../../src/api/pkgs/dashboard.py) accepts `optuna_dashboard(db_path=...)` and `tensorboard(log_dir=...)`. Omit the path to use the existing chooser. Reusable prompts and session state live in [interaction](../../src/api/interaction/). Script forms remain in [cli/script_params.py](../../src/api/cli/script_params.py).
+[DashboardAPI](../../src/api/pkgs/dashboard.py) accepts `optuna_dashboard(db_path=...)` and `tensorboard(log_dir=...)`. Omit the path to use the existing chooser. Optuna requires an existing SQLite file. Missing files, invalid headers and unsuccessful launcher exits raise errors. The launcher does not create a new database. Reusable prompts and session state live in [interaction](../../src/api/interaction/). Script forms remain in [cli/script_params.py](../../src/api/cli/script_params.py).
 
 The console reads [experiment sources](../../src/api/learndl_monitor/experiment_sources.py) and manages [instances](../../src/api/learndl_monitor/instances.py) independently of the HTTP handler. Its desktop upgrade command still runs in a fresh process. The [worker](../../src/ops/scheduling/desktop_upgrade.py) rechecks the live preference before changing the checkout.
 

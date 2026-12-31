@@ -11,9 +11,8 @@ import time
 import psutil
 
 from src.ops.mail_policy import routine_run
-from src.shared.model_update_activity import has_model_update_identity
 
-from .run_store import OPERATOR_STOP_EVENT, RunStore
+from .run_store import OPERATOR_STOP_EVENT, RunStore, has_model_update_identity
 
 __all__ = ['deliver_timeout_events']
 

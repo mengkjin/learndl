@@ -11,13 +11,15 @@ import re
 import time
 from typing import Iterator, Literal
 
-from src.shared.model_update_activity import MODEL_UPDATE, has_model_update_identity, is_model_update
+from src.shared.model_update_activity import MODEL_UPDATE, is_model_update
 
-from .run_store import RunStore
+from .run_store import RunStore, has_model_update_identity
 
 __all__ = ['BATCH_SIZE', 'KINDS', 'MAX_BATCH_AGE', 'model_update_warnings', 'collect', 'completed_node', 'mark_phase', 'finish', 'scan_finished',
-           'record_input_issues', 'resolve_inputs', 'has_success_tail', 'deliver']
+           'record_input_issues', 'resolve_inputs', 'has_success_tail', 'deliver', 'enabled_for']
 
+# Existing runtime workers resolve this name lazily at terminal events.
+enabled_for = has_model_update_identity
 BATCH_SIZE = 10
 MAX_BATCH_AGE = 86400
 KINDS = {'model_update_success', 'model_update_error'}

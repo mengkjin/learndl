@@ -18,7 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from src.shared.artifact_config import Config, sandboxed
+from src.shared.artifact_config import Config
+from src.shared.artifact_sandbox import sandboxed
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree, file_sha256 as digest
 from .manifest import PAYLOAD, finished_report, production_members, safe_path, validate_model_members
 from .share import PACKAGES, component, copy_frozen as _copy

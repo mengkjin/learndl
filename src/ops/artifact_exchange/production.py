@@ -18,16 +18,19 @@ from tempfile import TemporaryDirectory
 from . import member_delta, production_delta
 from .manifest import PAYLOAD, finished_report, production_members, relative_path
 from .core import ArtifactSpec, locked, publish_artifacts, retry
-from src.shared.artifact_config import Config, sandboxed
+from src.shared.artifact_config import Config
+from src.shared.artifact_sandbox import sandboxed
 from .share import copy_frozen as _copy
 from src.shared.file_ops import atomic_json, file_sha256 as digest, fsync_dir, real_tree
 
 __all__ = [
-    'CATEGORY',
+    'CATEGORY', 'PAYLOAD', 'finished_report', 'members',
     'install', 'publisher', 'publish', 'batch_outputs', 'batched', 'saved', 'model_files',
     'publish_approved_model_safe', 'reconcile', 'package_ids',
 ]
 
+# A pre-split publisher imports this name when preparing its first production package.
+members = production_members
 CATEGORY = 'production'
 _SaveResult = bool | Future[bool]
 _SAVES: ContextVar[tuple[tuple[Config, Path], list[tuple[Path, _SaveResult]], dict[Path, bool]] | None] = ContextVar(

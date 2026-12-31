@@ -16,7 +16,8 @@ import psutil
 
 import portalocker
 
-from src.shared.artifact_config import Config, sandboxed
+from src.shared.artifact_config import Config
+from src.shared.artifact_sandbox import sandboxed
 from src.ops.console import logger
 from src.ops.scheduling.operator_stop import prepare, stop, store_for
 from src.ops.scheduling.research_pause import installed_compatible, is_research_run

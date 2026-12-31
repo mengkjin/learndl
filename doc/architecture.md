@@ -56,13 +56,15 @@
 | 运行记录 | [RunStore](../src/ops/scheduling/run_store.py) 保存运行记录、任务关联、超时与通知回执。查询活动任务用 `active_runs`，不创建账本 | 进程归属与信号由 [process_scope](../src/ops/scheduling/process_scope.py) 处理。[runtime](../src/ops/scheduling/runtime.py) 编排监督和恢复，[run_notifications](../src/ops/scheduling/run_notifications.py) 负责通知重试 |
 | 维护 | [maintenance_activity](../src/ops/scheduling/maintenance_activity.py) 汇总训练锁、受管任务和训练进程证据，[patch_admission](../src/ops/patch_admission.py) 管理补丁准入和代码租约 | 日常查询不启动维护、Git 或补丁执行器 |
 | 桌面升级 | [desktop_status](../src/ops/scheduling/desktop_status.py) 读取状态，[desktop_upgrade](../src/ops/scheduling/desktop_upgrade.py) 在独立进程里检查上游并快进。与 Watchdog 共用 [checkout](../src/ops/scheduling/checkout.py) | 控制台提供开关、进程入口和展示。快进后的补丁由下一进程处理 |
-| 产物交换 | [core](../src/ops/artifact_exchange/core.py) 负责发布和共享归档查询，[manifest](../src/ops/artifact_exchange/manifest.py) 校验成员，[receiver](../src/ops/artifact_exchange/receiver.py) 处理收件和回执 | 发布端不依赖接收流程，双方沿用原有协议 |
+| 产物交换 | [core](../src/ops/artifact_exchange/core.py) 负责发布和共享归档查询，[manifest](../src/ops/artifact_exchange/manifest.py) 校验成员，[receiver](../src/ops/artifact_exchange/receiver.py) 处理收件和回执 | 发布和重试命令按需加载，只有接收命令加载收件流程。双方沿用原有协议 |
 | 补丁 | [只读账本查询](../src/ops/patch_ledger.py)供[进度发布](../src/ops/tasks/patch_progress.py)和[执行器](../src/ops/version_patch.py)复用 | 任务中心展示阶段和日志，执行仍由原入口准入和持有租约 |
 | 面板进程 | [服务管理](../src/ops/monitor_services.py)、[控制台进程](../src/ops/dashboard_processes.py)和实例锁由运维层管理 | 界面按原命令启动，复用进程身份、锁和日志位置 |
 
 项目控制台和任务中心分别引用 [web](../src/api/web/) 的权限、警告、重启、服务活动锁、源码检测和公共页面资源。两个应用不互相导入，公共组件也不依赖应用入口。历史模型更新的分类和任务证据索引归 [model_update_history](../src/ops/tasks/model_update_history.py)。邮件档案在同一次列表请求中复用索引，下次请求重新读取。
 
 终端命令调用 `src.api.pkgs`。命令和业务入口从 [interaction](../src/api/interaction/) 复用询问、确认和历史记录。共享交互不导入命令或业务入口。控制台和 CLI 共用[存储扫描](../src/api/pkgs/storage.py)。实验归档从 [instances](../src/api/learndl_monitor/instances.py) 使用实例管理，从 [experiment_sources](../src/api/learndl_monitor/experiment_sources.py) 获取数据源。HTTP 入口保留在 [experiments](../src/api/learndl_monitor/experiments.py)。
+
+[交付沙箱检查](../src/shared/artifact_sandbox.py)独立于配置模块，保证手动拉取前已加载配置的任务仍能完成交付。拆分前启动的进程在收尾时仍会导入 `model_builds.validate_model_members`、`production.members`、`model_update_notifications.enabled_for` 和 `idle_worklist.settings`。保留这四个名称供在途进程使用，新调用直接从 `manifest`、`run_store` 和 `idle_queue` 导入。
 
 任务作用域通过 [CURRENT_TASK](../src/proj/util/script/task_context.py) 传递，嵌套退出时恢复上层。邮件留存与 SMTP 回执由 [proj](../src/proj/util/web/mail_notifications.py) 维护，角色和限额由 [shared](../src/shared/artifact_config.py) 提供，待发送记录的交付归运维层。手动拉取和模型更新告警分别由 `src.ops.scheduling.manual_pull`、`model_update_notifications` 实现，CLI 和通知接口复用相同逻辑。
 

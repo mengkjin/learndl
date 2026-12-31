@@ -29,6 +29,51 @@ assert 'src.ops.artifact_exchange.core' not in sys.modules
 assert 'src.ops.artifact_exchange.receiver' not in sys.modules
 """], cwd=Path(__file__).resolve().parents[2], check=True, timeout=30)
 
+    def test_old_publisher_lazy_imports_and_cached_configuration(self):
+        subprocess.run([sys.executable, '-B', '-c', """
+import os
+import sys
+from unittest.mock import patch
+from src.shared import artifact_config
+
+# A running publisher has the pre-split Config cached before a manual checkout.
+vars(artifact_config).pop('sandboxed', None)
+from src.ops.artifact_exchange import manifest, research
+from src.ops.artifact_exchange.model_builds import validate_model_members
+from src.ops.artifact_exchange.production import PAYLOAD, finished_report, members
+assert validate_model_members is manifest.validate_model_members
+assert members is manifest.production_members
+assert PAYLOAD == manifest.PAYLOAD and finished_report is manifest.finished_report
+with patch.dict(os.environ, LEARNDL_AUTOFIX_ID='test'):
+    assert research.sandboxed()
+    assert research.publish_artifacts('test', 'one', []) == [{'status': 'skipped', 'reason': 'autofix'}]
+assert 'src.ops.artifact_exchange.receiver' not in sys.modules
+"""], cwd=Path(__file__).resolve().parents[2], check=True, timeout=30)
+
+    def test_cli_publish_and_retry_do_not_import_receiver(self):
+        subprocess.run([sys.executable, '-B', '-c', """
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from src.ops.artifact_exchange.__main__ import main
+from src.shared.artifact_config import Config
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    (root / 'share/.stfolder').mkdir(parents=True)
+    config = Config(True, 'publisher', root / 'share', root / 'state', root / 'results', source_host='source')
+    path = root / 'report.csv'
+    path.write_bytes(b'column\\n1\\n')
+    with patch.object(Config, 'load', return_value=config):
+        assert main(['publish', str(path), '--task', 'test', '--run-id', 'one', '--experiment', 'test']) == 0
+        assert main(['retry']) == 0
+    assert len(list(config.inbox.rglob('*.transfer.zip'))) == 1
+    assert 'src.ops.artifact_exchange.receiver' not in sys.modules
+    assert 'src.ops.artifact_exchange.management' not in sys.modules
+"""], cwd=Path(__file__).resolve().parents[2], check=True, timeout=30)
+
     def test_publish_and_retry_leave_receiver_and_business_handlers_unloaded(self):
         subprocess.run([sys.executable, '-B', '-c', """
 import sys

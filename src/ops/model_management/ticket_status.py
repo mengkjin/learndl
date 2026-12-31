@@ -6,7 +6,8 @@ import hmac
 import json
 import re
 
-from src.shared.artifact_config import Config, sandboxed
+from src.shared.artifact_config import Config
+from src.shared.artifact_sandbox import sandboxed
 from src.ops.artifact_exchange.model_builds import load
 from src.shared.file_ops import real_tree
 

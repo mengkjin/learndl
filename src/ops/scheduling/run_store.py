@@ -9,14 +9,19 @@ import sqlite3
 import time
 from typing import TypedDict
 
-from src.shared.model_update_activity import has_model_update_identity
+from src.shared.model_update_activity import is_model_update
 
 from .config import runtime_dir
 
 __all__ = [
-    'RunStore', 'active_runs', 'OPERATOR_STOP_EVENT', 'OPERATOR_TASK_PREFIX', 'register_task', 'record_script_email',
+    'has_model_update_identity', 'RunStore', 'active_runs', 'OPERATOR_STOP_EVENT', 'OPERATOR_TASK_PREFIX', 'register_task', 'record_script_email',
     'timeout_override', 'timeout_task_ids', 'operator_task_stop_ids', 'timeout_message', 'nightly_hard_deadline',
 ]
+
+
+def has_model_update_identity(run: dict) -> bool:
+    """Only identified automatic runs use per-model receipts instead of generic run events."""
+    return bool(run.get('model_update_work_id') and is_model_update(run))
 
 
 class _TimeoutOverride(TypedDict, total=False):

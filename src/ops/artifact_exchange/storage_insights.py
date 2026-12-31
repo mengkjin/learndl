@@ -12,7 +12,8 @@ from pathlib import Path
 
 import portalocker
 
-from src.shared.artifact_config import Config, sandboxed
+from src.shared.artifact_config import Config
+from src.shared.artifact_sandbox import sandboxed
 from src.shared.file_ops import atomic_json
 from .share import STORAGE_REPORTS, component
 

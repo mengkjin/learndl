@@ -13,10 +13,8 @@ from typing import TYPE_CHECKING
 
 import psutil
 
-from src.shared.model_update_activity import has_model_update_identity
-
 from . import process_scope
-from .run_store import OPERATOR_STOP_EVENT, RunStore, nightly_hard_deadline, timeout_message
+from .run_store import OPERATOR_STOP_EVENT, RunStore, has_model_update_identity, nightly_hard_deadline, timeout_message
 
 if TYPE_CHECKING:
     from src.ops.tasks.task import TaskItem

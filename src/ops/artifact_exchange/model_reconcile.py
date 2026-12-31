@@ -12,7 +12,8 @@ from src.proj import Logger, PATH
 from src.shared.file_ops import real_tree
 from src.shared.model_provenance import METADATA_PATHS, metadata_path, read_properties, validate_build
 from src.shared.model_report import REPORT_NAMES
-from src.shared.artifact_config import Config, sandboxed
+from src.shared.artifact_config import Config
+from src.shared.artifact_sandbox import sandboxed
 from src.shared.file_ops import atomic_json, file_sha256 as digest
 from .core import locked, publish_artifacts
 from .manifest import safe_path

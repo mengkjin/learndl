@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 __all__ = [
-    'DEFERRED',
+    'DEFERRED', 'settings',
     'gpu_memory_percent',
     'idle_reason',
     'worklist_schedules',
@@ -38,6 +38,8 @@ from src.ops import patch_admission
 from src.ops.console import logger
 from src.shared.model_update_activity import AutomaticUpdateWaiting, MODEL_UPDATE, is_model_update
 
+# Pre-split notification workers import settings while draining existing events.
+settings = idle_queue.settings
 DEFERRED = 75
 
 

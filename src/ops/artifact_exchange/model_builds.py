@@ -12,7 +12,8 @@ from src.shared.model_report import REPORT_NAMES
 from .archive_paths import update_state
 from .share import copy_frozen as _copy
 from src.shared.file_ops import atomic_json, file_sha256 as digest, fsync_dir, real_tree
-from .manifest import safe_path
+# Publishers running before the checkout import the validator here during finalization.
+from .manifest import safe_path, validate_model_members
 from src.shared.model_provenance import LOG_PHASES, METADATA_PATHS, validate_build
 from .model_metadata import INVENTORY, canonical_member, received_capture_path
 
@@ -34,7 +35,7 @@ __all__ = [
     'merge_legacy_log',
     'apply_update',
     'archived_builds',
-    'deletion_record',
+    'validate_model_members', 'deletion_record',
 ]
 
 INDEX = 'build.json'

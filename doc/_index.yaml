@@ -80,6 +80,8 @@
     - tests/infra/test_package_boundaries.py
     - src/proj/util/script/task_context.py
     - src/shared/artifact_config.py
+    - src/shared/artifact_sandbox.py
+    - tests/automation/test_exchange_isolation.py
     - src/ops/patch_ledger.py
     - src/ops/patch_admission.py
     - src/api/interaction/

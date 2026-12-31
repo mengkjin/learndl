@@ -17,7 +17,8 @@ def task_key(task_id: str) -> str:
 
 def settings(runtime: Path | None = None):
     """Read the installed remote log publication setting."""
-    from src.shared.artifact_config import Config, sandboxed
+    from src.shared.artifact_config import Config
+    from src.shared.artifact_sandbox import sandboxed
     config = Config.load()
     if runtime is None:
         from src.proj import PATH

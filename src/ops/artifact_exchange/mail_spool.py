@@ -9,7 +9,8 @@ import time
 
 from src.proj.util.web.mail_notifications import notification_directory, read_record
 from src.shared.file_ops import atomic_json, real_tree
-from src.shared.artifact_config import Config, sandboxed
+from src.shared.artifact_config import Config
+from src.shared.artifact_sandbox import sandboxed
 from src.shared.file_ops import file_sha256 as digest
 from .core import locked
 from .mail_archive import publish_archive

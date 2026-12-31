@@ -10,7 +10,8 @@ from pathlib import Path
 from src.proj.util.script.task_context import CURRENT_TASK
 from .delivery_log import delivery_log
 from .core import ArtifactSpec, publish_artifacts
-from src.shared.artifact_config import Config, sandboxed
+from src.shared.artifact_config import Config
+from src.shared.artifact_sandbox import sandboxed
 
 __all__ = [
     'ANALYSIS_SUFFIXES',

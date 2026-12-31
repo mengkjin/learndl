@@ -95,16 +95,21 @@ class OptunaDBAPI:
         Args:
             db_path: Path to the SQLite database file.
         """
-        if isinstance(db_path , str):
-            db_path = Path(db_path)
-        db_path = f'sqlite:///{db_path.resolve().as_posix()}'
+        database = Path(db_path).resolve(strict=True)
+        if not database.is_file():
+            raise ValueError(f'Expected an SQLite database file: {database}')
+        with database.open('rb') as stream:
+            if stream.read(16) != b'SQLite format 3\x00':
+                raise ValueError(f'Invalid SQLite header: {database}')
+        # SQLite must not create a replacement if the study disappears after validation.
+        storage = f'sqlite:///{database.as_uri()}?mode=rw&uri=true'
         try:
             port = get_free_port(8080)
             Logger.stdout(f"Optuna Dashboard will be launched on http://127.0.0.1:{port}/")
             if open_browser:
                 import threading
                 threading.Thread(target=open_url, args=("127.0.0.1",port)).start()
-            subprocess.run(['optuna-dashboard' , db_path , '--port' , str(port)])
+            subprocess.run(['optuna-dashboard', storage, '--port', str(port)], check=True)
         except KeyboardInterrupt:
             Logger.alert1("Optuna Dashboard stopped.")
         except Exception as e:

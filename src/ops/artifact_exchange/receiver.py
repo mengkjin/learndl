@@ -10,7 +10,8 @@ import shutil
 import tempfile
 import zipfile
 
-from src.shared.artifact_config import Config, ROOT, sandboxed
+from src.shared.artifact_config import Config, ROOT
+from src.shared.artifact_sandbox import sandboxed
 from src.shared.file_ops import atomic_json, file_sha256 as digest, fsync_dir, real_tree
 from . import member_delta
 from .core import (

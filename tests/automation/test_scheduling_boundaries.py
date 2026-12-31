@@ -20,6 +20,21 @@ __all__ = ['SchedulingBoundariesTest']
 
 
 class SchedulingBoundariesTest(unittest.TestCase):
+    def test_pre_split_runtime_can_finish_with_cached_activity_module(self):
+        subprocess.run([sys.executable, '-B', '-c', """
+from src.shared import model_update_activity as activity
+vars(activity).pop('has_model_update_identity', None)
+from src.ops.scheduling.idle_worklist import settings
+from src.ops.scheduling.idle_queue import settings as queue_settings
+from src.ops.scheduling.model_update_notifications import enabled_for
+from src.ops.scheduling.run_store import has_model_update_identity
+assert settings is queue_settings
+assert enabled_for is has_model_update_identity
+run = dict(owner='idle_worklist', task_kind=activity.MODEL_UPDATE)
+assert not enabled_for(run)
+assert enabled_for(dict(run, model_update_work_id='present'))
+"""], cwd=Path(__file__).resolve().parents[2], check=True, timeout=30)
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.enterContext(patch.object(idle_queue, 'runtime_dir', return_value=self.root))

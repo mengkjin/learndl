@@ -13,7 +13,8 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, time
 
-from src.shared.artifact_config import Config, sandboxed
+from src.shared.artifact_config import Config
+from src.shared.artifact_sandbox import sandboxed
 from src.ops.baidu_backup.state_bundle import BasePoint, StateSource, capture_state, inspect_state
 from src.ops.baidu_backup.state_crypto import seal_state, sealing_keys
 from src.ops.console import logger

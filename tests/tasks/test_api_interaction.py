@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -37,6 +39,49 @@ assert 'src.api.interaction' not in sys.modules
 """
         subprocess.run([sys.executable, '-B', '-c', script], cwd=Path(__file__).resolve().parents[2],
                        check=True, timeout=60)
+
+    def test_optuna_rejects_missing_and_invalid_files_before_opening_browser(self):
+        from src.api.pkgs import dashboard
+
+        with (
+            TemporaryDirectory() as root,
+            patch.object(dashboard, 'get_free_port') as port,
+            patch.object(dashboard.subprocess, 'run') as launch,
+        ):
+            path = Path(root) / 'missing.db'
+            with self.assertRaises(FileNotFoundError):
+                dashboard.DashboardAPI.optuna_dashboard(str(path))
+            self.assertFalse(path.exists())
+            path.write_bytes(b'not a study')
+            for invalid in (path, Path(root)):
+                with self.assertRaises(ValueError):
+                    dashboard.DashboardAPI.optuna_dashboard(invalid)
+            port.assert_not_called()
+            launch.assert_not_called()
+
+    def test_optuna_uses_existing_sqlite_uri_and_propagates_failure(self):
+        from src.api.pkgs import dashboard
+
+        with TemporaryDirectory() as root:
+            path = Path(root).resolve() / 'study #1.sqlite3'
+            db = sqlite3.connect(path)
+            try:
+                db.execute('CREATE TABLE example (id INTEGER)')
+            finally:
+                db.close()
+            with (
+                patch.object(dashboard, 'get_free_port', return_value=8081),
+                patch.object(dashboard.subprocess, 'run',
+                             side_effect=subprocess.CalledProcessError(1, 'optuna-dashboard')) as launch,
+                patch.object(dashboard.Logger, 'error'),
+                patch.object(dashboard.Logger, 'print_exc'),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                dashboard.DashboardAPI.optuna_dashboard(path, open_browser=False)
+            launch.assert_called_once_with(
+                ['optuna-dashboard', f'sqlite:///{path.as_uri()}?mode=rw&uri=true', '--port', '8081'],
+                check=True,
+            )
 
     def test_no_arguments_preserves_dashboard_selection(self):
         from src.api.interaction.ask import AskFlag, AskFor, LoopFlag

@@ -8,10 +8,9 @@ from logging.handlers import RotatingFileHandler
 import sys
 from pathlib import Path
 from .core import ArtifactSpec, publish_artifacts, retry
-from src.shared.artifact_config import Config, DEFAULT_CONFIG, sandboxed
+from src.shared.artifact_config import Config, DEFAULT_CONFIG
+from src.shared.artifact_sandbox import sandboxed
 from src.shared.file_ops import atomic_json
-from .receiver import receive
-from .management import migration, service
 
 from src.ops.console import logger as console_logger
 
@@ -63,6 +62,7 @@ def main(argv=None):
     elif args.command == 'publish':
         output = publish_artifacts(args.task, args.run_id, [ArtifactSpec(args.source, args.kind, args.category, args.name, experiment=args.experiment, destination=args.destination)], args.status, config=config)
     elif args.command == 'receive':
+        from .receiver import receive
         config.state.mkdir(parents=True, exist_ok=True)
         logger = logging.getLogger('artifact_exchange')
         handler = RotatingFileHandler(config.state / 'receiver.log', maxBytes=2_000_000, backupCount=3)
@@ -86,8 +86,10 @@ def main(argv=None):
         from .production_sync import sync_current
         output = sync_current(config)
     elif args.command == 'migrate-results':
+        from .management import migration
         output = migration(args.action, config)
     elif args.command == 'service':
+        from .management import service
         output = service(args.action, args.config, config)
     else:
         output = {'enabled': config.enabled, 'role': config.role, 'shared_root': str(config.shared_root),
