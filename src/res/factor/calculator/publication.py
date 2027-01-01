@@ -11,7 +11,7 @@ from src.proj import Base, DB, Dates
 from src.proj.db.io.output_lock import output_lock
 from src.shared.numeric.return_version import RETURN_VERSION, check_stats_history, require_current_returns
 
-from .validation import validate_cross_section, validate_factor_dates
+from .validation import validate_cross_section, validate_factor_dates, validate_listed_cross_section
 
 if TYPE_CHECKING:
     from .factor_calc import FactorCalculator, MarketFactorCalculator
@@ -76,12 +76,12 @@ def publish_cross_section(factor: FactorCalculator , date : int , strict_validat
     validate_cross_section(df, factor.factor_name, date)
     df = factor.validate_value(df , date , strict = strict_validation)
 
-    factor._df = df
-    factor._date = date
-
     with output_lock(lock_path(date)):
         if not overwrite and lock_path(date).exists():
             return False
+        validate_listed_cross_section(df, factor.factor_name, date)
+        factor._df = df
+        factor._date = date
         return DB.save(df , factor.db_src , factor.db_key , date , indent = factor.indent + 1 , vb_level = 'max')
 
 

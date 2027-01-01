@@ -14,6 +14,10 @@ The factor engine lives under `src/res/factor/`. Calculate and validate factors 
 
 The five former per-category rollback methods and the unrestricted all-factor recalculation method have been removed. Use `UpdateAPI.rollback(last_trusted_date, source_bundle=...)` or the [unified rollback workflow](../workflows/daily_update.md#数据与因子回滚) to rebuild dependencies. Use `FactorUpdaterAPI.fix([...], start=..., end=...)` for explicitly selected factor repairs, or the market calculator's `recalculate(date)` for one market history.
 
+### Daily listing coverage
+
+A Tushare description refresh invalidates the listing source and the dated and undated security caches, including after a partial failure. Before saving a stock or pooling cross-section, the writer checks the complete key set against the description visible to its read snapshot, independently of the calculator's cached roster. The check uses SSE, SZSE and BSE membership from the listing day up to, but excluding, delisting. A skipped partition must pass the same check when verified. Missing, additional, duplicate or null keys block publication. A security may have a missing factor value under the calculator's usual coverage rules. This check does not reschedule historical dates.
+
 ### Batch and rollback validation
 
 The updater selects the calculators and freezes each job's dates before dispatch. Worker payloads carry the planned dates. Reports must account for every job exactly once, with matching identity and counts, before the parent accepts the result. The empty-plan cache is used for unrestricted discovery. Explicit ranges and factor selections are resolved against the current inventory.

@@ -257,6 +257,8 @@
 
 - doc: doc/workflows/financial_v4_acceptance.md
   sources:
+    - src/ops/financial_listing_recovery.py
+    - tests/automation/test_financial_listing_recovery.py
     - src/ops/maintenance_jobs/financial_returns.py
     - src/ops/maintenance_jobs/financial_replay.py
     - src/ops/factor_replay_worker.py

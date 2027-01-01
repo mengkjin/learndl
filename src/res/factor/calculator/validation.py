@@ -6,7 +6,7 @@ from collections.abc import Iterable
 import numpy as np
 import pandas as pd
 
-__all__ = ['validate_cross_section', 'validate_factor_dates', 'validate_pooling_weights']
+__all__ = ['validate_cross_section', 'validate_listed_cross_section', 'validate_factor_dates', 'validate_pooling_weights']
 
 
 def validate_cross_section(frame: pd.DataFrame, factor: str, date: int) -> None:
@@ -16,6 +16,19 @@ def validate_cross_section(frame: pd.DataFrame, factor: str, date: int) -> None:
         raise ValueError(f'Incomplete cross-section for {factor} at {date}')
     if 'date' in frame and not frame['date'].eq(date).all():
         raise ValueError(f'Unexpected cross-section dates for {factor} at {date}')
+
+
+def validate_listed_cross_section(frame: pd.DataFrame, factor: str, date: int) -> None:
+    """Require exact membership even when individual factor values are missing."""
+    from src.data.util.stock_info import INFO
+
+    validate_cross_section(frame, factor, date)
+    expected = INFO.publication_members(date)
+    actual = set(frame['secid'])
+    if expected != actual:
+        missing, extra = expected - actual, actual - expected
+        raise ValueError(f'Listing mismatch for {factor} at {date}: missing={len(missing)} {sorted(missing)[:8]}, '
+                         f'extra={len(extra)} {sorted(extra)[:8]}')
 
 
 def validate_factor_dates(

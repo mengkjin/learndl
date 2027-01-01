@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from . import factor_storage, pooling_weights, publication
-from .validation import validate_cross_section, validate_factor_dates
+from .validation import validate_factor_dates, validate_listed_cross_section
 import numpy as np
 import pandas as pd
 import re
@@ -477,7 +477,7 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
                 validate_factor_dates(frame, (date,), label, exact=False)
                 frame = frame.loc[frame['date'].eq(date)]
             else:
-                validate_cross_section(frame, self.factor_name, date)
+                validate_listed_cross_section(frame, self.factor_name, date)
             self.validate_value(frame, date, strict=True)
         except (TypeError, ValueError, KeyError) as exc:
             self.logger.error(f'{label}: {exc}')

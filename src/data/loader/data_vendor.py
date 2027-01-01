@@ -109,9 +109,18 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
         table = self.list_day_price
         return table.loc[table.list_dt.between(int(start), int(end))].copy()
 
+    def clear_listing_cache(self) -> None:
+        """Invalidate both the listing source and the universes derived from it."""
+        with self._lock:
+            self.INFO.clear_all()
+            self.day_secids.clear()
+            for attr in ('all_stocks', 'st_stocks'):
+                if attr in self.__dict__:
+                    delattr(self, attr)
+
     def clear_all(self) -> None:
         """clear all the data in the collection"""
-        self.INFO.clear_all()
+        self.clear_listing_cache()
         self.TRADE.clear_all()
         self.RISK.clear_all()
         self.INDI.clear_all()
@@ -128,11 +137,6 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
             self._list_day_price = None
         self.blocks_cache.clear()
         self.day_quotes.clear()
-        self.day_secids.clear()
-        for _attr in ('all_stocks' , 'st_stocks'):
-            if _attr in self.__dict__:
-                delattr(self , _attr)
-
         self.initiated = False
 
     def data_storage_control(self) -> None:

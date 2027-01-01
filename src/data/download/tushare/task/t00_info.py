@@ -34,6 +34,16 @@ class Calendar(InfoFetcher):
 class Description(InfoFetcher):
     """A share description"""
     DB_KEY = 'description'
+
+    def update_dates(self, dates: Base.intDates, **kwargs) -> Dates:
+        """Drop pre-download membership even after a partially completed refresh."""
+        from src.data.loader import DATAVENDOR
+
+        try:
+            return super().update_dates(dates, **kwargs)
+        finally:
+            DATAVENDOR.clear_listing_cache()
+
     def get_data(self , date = None):
         renamer = {
             'ts_code' : 'ts_code' ,

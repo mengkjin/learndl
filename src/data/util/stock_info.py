@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -21,10 +22,44 @@ import pandas as pd
 from src.data.util.industry import industry_labels
 from src.data.util.st_history import STHistory
 from src.proj import CALENDAR , DB , Base , Logger
+from src.proj.db.io.snapshot import snapshot_read_path
 
 __all__ = ['INFO', 'InfoDataAccess', 'use_st_history']
 
 _ST_SOURCE: ContextVar[Callable[[int], pd.DataFrame] | None] = ContextVar('st_source', default=None)
+_EXCHANGES = ('SZSE', 'SSE', 'BSE')
+
+
+def _description() -> pd.DataFrame:
+    frame = DB.load('information', 'description', missing_ok=False)
+    dates = frame['list_dt']
+    frame['list_dt'] = dates.where(~dates.gt(0), dates.clip(lower=CALENDAR.calendar_start()))
+    return frame
+
+
+def _listed(frame: pd.DataFrame, date: int | None, listed: bool, exchange: Iterable[str] | None) -> pd.DataFrame:
+    if date is not None:
+        frame = frame.loc[frame['list_dt'].le(date) & frame['delist_dt'].gt(date)]
+    if listed:
+        frame = frame.loc[frame['list_dt'].gt(0)]
+    if exchange:
+        frame = frame.loc[frame['exchange_name'].isin(exchange)]
+    return frame
+
+
+def _listing_version() -> tuple[Path, int, int, int]:
+    path = Path(snapshot_read_path(DB.path('information', 'description')))
+    stat = path.stat()
+    return path, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+@lru_cache(maxsize=8)
+def _publication_members(date: int, version: tuple[Path, int, int, int]) -> frozenset[int]:
+    """Read membership independently of the calculation cache, once per date and file version."""
+    frame = _listed(_description(), date, True, _EXCHANGES)
+    if _listing_version() != version:
+        raise ValueError('Listing description changed during publication check')
+    return frozenset(map(int, frame['secid']))
 
 
 @contextmanager
@@ -74,8 +109,7 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
         """ensure the data is initiated"""
         if self.initiated:
             return
-        self._desc : pd.DataFrame | Any = DB.load('information' , 'description')
-        self._desc['list_dt'] = np.maximum(self._desc['list_dt'] , CALENDAR.calendar_start())
+        self._desc = _description()
 
         self._cname : pd.DataFrame | Any = DB.load('information' , 'change_name').query('secid >= 0').rename(columns={'ann_date':'ann_dt'})
         self._cname['entry_dt'] = self._cname['entry_dt'].where(self._cname['entry_dt'] > 0 , self._cname['start_date'])
@@ -95,12 +129,18 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
 
     def clear_all(self):
         """clear all the data"""
+        _publication_members.cache_clear()
         self._desc = None
         self._cname = None
         self._indus_data = pd.DataFrame()
         self.initiated = False
 
-    def get_desc(self , date : Base.intDateNone = None , set_index : bool = True , listed = True , exchange = ['SZSE', 'SSE', 'BSE']):
+    def publication_members(self, date: int) -> frozenset[int]:
+        """Expected listed security keys for a complete dated factor partition."""
+        return _publication_members(int(date), _listing_version())
+
+    def get_desc(self , date : Base.intDateNone = None , set_index : bool = True , listed = True ,
+                 exchange: Iterable[str] | None = _EXCHANGES):
         """
         Return the listing description table, optionally filtered to securities
         that were listed on ``date``.
@@ -117,22 +157,14 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
             Keep only these exchange codes.
         """
         self.ensure_initiation()
-        if date is None:
-            desc = self._desc.copy()
-        else:
-            date = int(date)
-            desc = self._desc.query('list_dt <= @date & delist_dt > @date')
-        if listed: 
-            desc = desc.query('list_dt > 0')
-        if exchange: 
-            desc = desc.query('exchange_name.isin(@exchange)')
+        assert self._desc is not None
+        desc = _listed(self._desc, None if date is None else int(date), listed, exchange)
         if set_index: 
             desc = desc.set_index('secid')
-        return desc
+        return desc.copy() if desc is self._desc else desc
 
     def get_secid(self , date : int | None = None) -> np.ndarray:
         """Return a sorted unique array of integer ``secid`` values listed on ``date``."""
-        self.ensure_initiation()
         return np.unique(self.get_desc(date , set_index=False)['secid'].to_numpy(int))
     
     def get_list_dt(self , date : Base.intDateNone = None , offset = 0 , keep_columns : list[str] = ['list_dt']):
@@ -334,6 +366,8 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
 
     def secname(self , secid : Base.alias.SecidType):
         """Return a numpy array of security names (``sec_name``) for the given secids."""
+        self.ensure_initiation()
+        assert self._desc is not None
         secid = Base.ensure_secid(secid)
         return self._desc.drop_duplicates('secid').set_index('secid').reindex(secid)['sec_name'].to_numpy()
     
