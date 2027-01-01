@@ -8,6 +8,7 @@ import pandas as pd
 
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM
 from .financial_pit import FinancialPIT, _live, _raw, _valid_days, _without_preliminary, statement_history
+from .financial_versions import REVIEW_EVENT_COLUMNS, review_candidates
 from .free_cash_flow import FREE_CASH_FLOW_START
 
 __all__ = ['StatementInterval', 'statement_intervals', 'invalid_observations']
@@ -56,7 +57,7 @@ def _events(view: FinancialPIT, table: str, period: int, prepared: pd.DataFrame,
                     parts.append(pd.DataFrame({'code': keys[ok].astype(int), 'start': days[ok].astype(int)}))
 
     include(prepared, ('available_date', REPLACED_FROM, '_until'))
-    include(view.versions.period(table, period), ('vendor_date', 'available_date', 'eligible_from', 'eligible_until'))
+    include(view.versions.period(table, period), REVIEW_EVENT_COLUMNS)
     for code, _, _, day in prepared.attrs.get('confirmed_exclusions', ()):
         include(pd.DataFrame({'secid': [code], 'available_date': [day]}), ('available_date',))
     if view.supplements is not None:
@@ -115,6 +116,9 @@ def statement_intervals(view: FinancialPIT, table: str, period: int, through: in
             day = int(str(points.at[issuer, 'start']))
             observed = rows.loc[owners.eq(issuer)]
             live = view.apply_reviews(prepared, observed, table, period, day, only_issuer=issuer)
+            premature = live.attrs.get('premature_versions', ())
+            if premature:
+                evidence[issuer] = prepared.loc[list(premature)].to_dict('records')
             if not entries.empty:
                 active = entries.loc[entries.secid.eq(issuer) & entries.eligible_from.le(day)]
                 if 'eligible_until' in active:
@@ -122,9 +126,10 @@ def statement_intervals(view: FinancialPIT, table: str, period: int, through: in
                 for record in active.to_dict('records'):
                     key = (issuer, period, int(record['vendor_date']), int(record['available_date']))
                     if key not in live.attrs.get('applied_versions', ()):
+                        record['candidates'] = '|'.join(review_candidates(record, day))
                         evidence.setdefault(issuer, []).append(record)
                 if issuer in evidence:
-                    evidence[issuer].extend(observed.to_dict('records'))
+                    evidence[issuer].extend(observed.drop(index=list(premature), errors='ignore').to_dict('records'))
             if not live.empty:
                 pieces.append(live)
         visible = [piece for piece in pieces if not piece.empty]

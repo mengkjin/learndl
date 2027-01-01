@@ -17,6 +17,8 @@ from src.data.loader.financial_supplements import FinancialSupplements
 from src.data.loader.financial_versions import (
     FinancialVersions, active_financial_versions, canonical_dates, exclude_vendor_versions, source_row_digest,
 )
+from src.ops.financial_pit_scan import audit_period
+from src.ops.financial_pit_triage import _local_evidence
 from src.ops.financial_version_replay import ReplayDifference, verify_disclosure_boundaries
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, version_columns
 
@@ -163,6 +165,85 @@ class FinancialVersionOverlayTest(unittest.TestCase):
         later, _ = self.resolve(self.raw, corrections, 20230701)
         self.assertEqual(later.eps.tolist(), [.1132])
         self.assertNotIn('bps', later.dropna(axis=1).columns)
+
+    def test_late_evidence_keeps_original_dates_and_requires_exact_live_rows(self):
+        day = 20200910
+        late = self.raw.iloc[[0]].assign(ann_date=20200830, bps=8.)
+        digest = source_row_digest(late.iloc[0].to_dict())
+        entry = self.entry('select', self.early, self.early, bps=2.)
+        pd.DataFrame([dict(entry, late_from=day, late_candidate=digest)]).to_feather(self.file)
+        view = FinancialPIT(FinancialVersions(self.file), None)
+        self.assertIn(day, view.versions.events('indicator', (self.period,)))
+        history = version_columns(pd.concat([self.raw, late], ignore_index=True))
+        history.loc[2, AVAILABLE_FROM] = day
+        raw = history
+        with patch.object(financial_pit, '_read', side_effect=lambda table, _: (
+                raw if table == 'indicator' else pd.DataFrame())):
+            issues, counts = audit_period(view, 'indicator', self.period, day)
+            self.assertEqual(issues, [])
+            self.assertEqual(counts['standard_unique'], 2)
+            for at in (self.early, day - 1, day, day + 1):
+                rows, conflicts = view.statement('indicator', self.period, at)
+                self.assertTrue(conflicts.empty)
+                self.assertEqual(rows.bps.tolist(), [2.])
+                self.assertEqual(rows.available_date.tolist(), [self.early])
+                self.assertNotIn('late_from', rows)
+                self.assertNotIn('late_candidate', rows)
+            for raw in (history.iloc[:2], history.assign(bps=[1., 2., 9.]),
+                        history.assign(**{AVAILABLE_FROM: [None, None, day - 1]}),
+                        pd.concat([history, history.iloc[[2]].assign(bps=9.)], ignore_index=True)):
+                rows, conflicts = view.statement('indicator', self.period, day)
+                self.assertFalse(conflicts.empty)
+                self.assertTrue(rows['_whole_blocked'].all())
+            raw = history.iloc[:2]
+            issues, _ = audit_period(view, 'indicator', self.period, day)
+            self.assertEqual({(i['from'], i['kind']) for i in issues}, {(day, 'evidence'), (day, 'conflict')})
+            raw = history.iloc[:1]
+            issues, _ = audit_period(view, 'indicator', self.period, day)
+            evidence = [i for i in issues if i['kind'] == 'evidence']
+            self.assertEqual([(i['from'], i['through']) for i in evidence], [(self.early, day - 1), (day, day)])
+            with patch('src.ops.financial_pit_triage._source_rows', return_value={976: {digest}}):
+                matches = [m for _, _, m, _ in _local_evidence(evidence, view.versions, [])]
+            self.assertEqual(matches, [[], [digest]])
+            raw = pd.concat([history, self.raw.iloc[[0]].assign(ann_date=self.revision, bps=3.)], ignore_index=True)
+            self.assertEqual(view.statement('indicator', self.period, self.revision)[0].bps.tolist(), [3.])
+
+    def test_late_evidence_requires_a_distinct_digest_and_later_date(self):
+        entry = self.entry('select', self.early, self.early, bps=2.)
+        for fields in (dict(late_from=20200910), dict(late_candidate='a' * 64),
+                       dict(late_from=20200910, late_candidate=entry['selected']),
+                       dict(late_from=self.early, late_candidate='a' * 64)):
+            pd.DataFrame([{**entry, **fields}]).to_feather(self.file)
+            with self.assertRaisesRegex(ValueError, 'Invalid late indicator evidence'):
+                FinancialVersions(self.file)
+
+    def test_reappearing_late_digest_cannot_hide_premature_history(self):
+        day = 20200910
+        late = self.raw.iloc[[0]].assign(ann_date=20200830, bps=8.)
+        digest = source_row_digest(late.iloc[0].to_dict())
+        entry = self.entry('select', self.early, self.early, bps=2.)
+        pd.DataFrame([dict(entry, late_from=day, late_candidate=digest)]).to_feather(self.file)
+        view = FinancialPIT(FinancialVersions(self.file), None)
+        history = version_columns(pd.concat([self.raw, late, late], ignore_index=True))
+        history.loc[2, REPLACED_FROM] = self.early
+        history.loc[3, AVAILABLE_FROM] = day
+        with patch.object(financial_pit, '_read', side_effect=lambda table, _: (
+                history if table == 'indicator' else pd.DataFrame())):
+            before, _ = audit_period(view, 'indicator', self.period, 20200829)
+            self.assertEqual(before, [])
+            self.assertTrue(view.statement('indicator', self.period, 20200830)[0].empty)
+            self.assertTrue(view.observations('indicator', self.period, day, include_superseded=True).bps.ne(8.).all())
+            for at in (self.early, day - 1, day):
+                rows, conflicts = view.statement('indicator', self.period, at)
+                self.assertFalse(conflicts.empty)
+                self.assertTrue(rows['_whole_blocked'].all())
+            issues, _ = audit_period(view, 'indicator', self.period, day)
+            self.assertIn((20200830, 'evidence', True), {(i['from'], i['kind'], i['blocking']) for i in issues})
+            # Moving the bad episode into the future must not invalidate the prior selection.
+            history.loc[2, AVAILABLE_FROM] = day - 1
+            history.loc[2, REPLACED_FROM] = day
+            self.assertEqual(view.statement('indicator', self.period, day - 2)[0].bps.tolist(), [2.])
+            self.assertTrue(view.statement('indicator', self.period, day)[0]['_whole_blocked'].all())
 
     def test_full_row_and_candidate_guard_cover_all_fields(self):
         correction = self.entry('select', self.early, self.early, bps=2.)

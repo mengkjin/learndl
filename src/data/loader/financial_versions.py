@@ -21,14 +21,15 @@ from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, versio
 __all__ = [
     'FinancialVersions', 'active_financial_versions', 'canonical_dates', 'source_row_digest',
     'verified_replay_mounts', 'without_financial_versions', 'exclude_vendor_versions', 'vendor_exclusions',
-    'vendor_availability_floors', 'apply_vendor_availability_floors',
+    'vendor_availability_floors', 'apply_vendor_availability_floors', 'REVIEW_EVENT_COLUMNS', 'review_candidates',
 ]
 
 _TABLES = frozenset(('income', 'balance', 'cashflow', 'indicator'))
 _DATE_COLUMNS = ('published_date', 'available_date')
 _SCOPE = ('table', 'secid', 'end_date', 'vendor_date')
 _METADATA = (*_SCOPE, *_DATE_COLUMNS, 'eligible_from', 'operation', 'candidates', 'selected', 'fields', 'status', 'evidence')
-_NON_PAYLOAD = frozenset((*_METADATA, 'eligible_until', 'exclude_general'))
+REVIEW_EVENT_COLUMNS = ('vendor_date', 'available_date', 'eligible_from', 'eligible_until', 'late_from')
+_NON_PAYLOAD = frozenset((*_METADATA, 'eligible_until', 'exclude_general', 'late_candidate', 'late_from'))
 _ACTIONS = frozenset(('select', 'combine', 'move', 'replace', 'add', 'exclude', 'withdraw'))
 # Only these reviewed versions veto a competing general template on disclosure day.
 # The row digests are checked separately when applying the supplement.
@@ -46,6 +47,15 @@ _DISCLOSURE_DAY_TEMPLATES = {
 }
 _DIGEST = re.compile(r'[a-f0-9]{64}')
 _BASELINE: ContextVar[bool] = ContextVar('financial_version_baseline', default=False)
+
+
+def review_candidates(entry: dict, asof: int) -> tuple[str, ...]:
+    """Use the same dated evidence for selection, audit boundaries and local reconciliation."""
+    original = tuple(str(entry['candidates']).split('|')) if entry['candidates'] else ()
+    late_from = entry.get('late_from')
+    if pd.notna(late_from) and asof >= int(late_from):
+        return (*original, entry['late_candidate'])
+    return original
 
 
 def source_row_digest(row: dict) -> str:
@@ -201,11 +211,13 @@ class FinancialVersions:
             raise ValueError(f'Invalid financial version columns: {path}')
         if self.records.duplicated(['table', 'secid', 'end_date', 'available_date']).any():
             raise ValueError(f'Duplicate financial version correction: {path}')
-        if 'eligible_until' in self.records:
+        for field, label in (('eligible_until', 'expiry'), ('late_from', 'late evidence')):
+            if field not in self.records:
+                continue
             try:
-                self.records['eligible_until'] = self.records.eligible_until.astype('Int64')
+                self.records[field] = self.records[field].astype('Int64')
             except (TypeError, ValueError, OverflowError) as exc:
-                raise ValueError(f'Invalid financial version expiry dates: {path}') from exc
+                raise ValueError(f'Invalid financial version {label} dates: {path}') from exc
         self._periods: dict[tuple[str, int], pd.DataFrame] = {}
         for (table, period), group in self.records.groupby(['table', 'end_date'], dropna=False):
             if table not in _TABLES:
@@ -215,6 +227,13 @@ class FinancialVersions:
                 fields = str(entry['fields']).split('|') if entry['fields'] else []
                 expected = str(entry['candidates']).split('|') if entry['candidates'] else []
                 until = entry.get('eligible_until')
+                late, observed = entry.get('late_candidate'), entry.get('late_from')
+                if pd.notna(late) or pd.notna(observed):
+                    if (table != 'indicator' or entry['status'] != 'confirmed' or operation not in ('select', 'combine')
+                            or not _DIGEST.fullmatch(str(late)) or late in expected or pd.isna(observed)
+                            or _day(observed) <= _day(entry['eligible_from'])
+                            or (pd.notna(until) and _day(observed) >= _day(until))):
+                        raise ValueError(f'Invalid late indicator evidence: {table}/{period}/{entry["secid"]}')
                 exclusion = entry.get('exclude_general')
                 if pd.notna(exclusion):
                     template = str(entry.get('comp_type'))
@@ -261,10 +280,7 @@ class FinancialVersions:
 
     def events(self, table: str, quarters: tuple[int, ...]) -> set[int]:
         rows = self.records.loc[self.records.table.eq(table) & self.records.end_date.isin(quarters)]
-        days = set(rows.available_date) | set(rows.eligible_from) | set(rows.vendor_date)
-        if 'eligible_until' in rows:
-            days.update(rows.eligible_until.dropna().astype(int))
-        return days
+        return {int(day) for field in REVIEW_EVENT_COLUMNS if field in rows for day in rows[field].dropna()}
 
     @staticmethod
     def _validate_payload(entry: dict, payload: dict[str, object], candidates: pd.DataFrame) -> None:
@@ -290,14 +306,19 @@ class FinancialVersions:
         raise ValueError(f'Financial supplement payload differs from its evidence: '
                          f'{entry["table"]}/{entry["secid"]}/{entry["end_date"]}/{entry["vendor_date"]}')
 
-    def apply(self, rows: pd.DataFrame, table: str, period: int, asof: int, *,
+    def apply(self, rows: pd.DataFrame, table: str, period: int, asof: int, *, prepared: pd.DataFrame,
               only_issuer: int | None = None) -> pd.DataFrame:
         """Apply one guarded record per scope, including exclusions before a moved date."""
         entries = self.period(table, period)
-        if entries.empty or asof < entries.vendor_date.min():
+        if entries.empty:
             return rows
         if only_issuer is not None:
             entries = entries.loc[entries.secid.eq(only_issuer)]
+        due = entries.vendor_date.le(asof)
+        if 'late_from' in entries:
+            due |= entries.late_from.notna()
+        if not due.any():
+            return rows
         original_rows = entries.loc[entries.status.eq('confirmed') & entries.operation.isin(('select', 'move'))
                                     & entries.available_date.eq(entries.vendor_date) & entries.eligible_from.le(asof)]
         originals = {(entry['secid'], entry['vendor_date']): entry['selected'] for entry in original_rows.to_dict('records')}
@@ -306,19 +327,37 @@ class FinancialVersions:
         quarantine_rows = []
         additions = []
         applied = set()
-        for entry in entries.loc[entries.vendor_date.le(asof)].to_dict('records'):
+        premature = set()
+        for entry in entries.loc[due].to_dict('records'):
             issuer = entry['secid']
             vendor_day, available = int(entry['vendor_date']), int(entry['available_date'])
             starts = int(entry['eligible_from'])
             operation = entry['operation']
             until = entry.get('eligible_until')
             expired = pd.notna(until) and asof >= int(until)
+            # A replaced episode remains evidence. A later copy cannot reset the first known day.
+            observed = entry.get('late_from')
+            late_matches = True
+            if pd.notna(observed):
+                digest = entry['late_candidate']
+                seen = prepared.loc[prepared.available_date.le(asof) & prepared['_version_issuer'].eq(issuer)
+                                    & prepared['_vendor_digest'].eq(digest)]
+                early = seen.loc[seen.available_date.lt(observed)]
+                if not early.empty:
+                    premature.update(early.index)
+                    removed.update(rows.index[rows['_version_issuer'].eq(issuer) & rows['_vendor_digest'].eq(digest)])
+                    late_matches = False
+                elif asof >= observed:
+                    late_matches = (not seen.empty and seen.available_date.min() == observed
+                                    and seen['_vendor_day'].lt(vendor_day).all())
+                if asof < vendor_day:
+                    continue
             # Expired selections are still evidence of the original line for moves.
             if expired and operation in ('select', 'combine'):
                 continue
             matching = rows.loc[rows['_version_issuer'].eq(issuer) & rows['_vendor_digest'].notna()]
             history = matching.loc[matching['_vendor_day'].le(vendor_day)]
-            expected = set(str(entry['candidates']).split('|')) if entry['candidates'] else set()
+            expected = set(review_candidates(entry, asof))
             known = set(history['_vendor_digest'])
             vendor_rows = history.loc[history['_vendor_day'].eq(vendor_day)]
             if operation in {'replace', 'exclude'} or (operation == 'move' and available > vendor_day):
@@ -333,7 +372,7 @@ class FinancialVersions:
                 if not misdated.empty:
                     removed.update(misdated.index)
                     quarantine_rows.append((issuer, period, vendor_day, int(misdated.available_date.min())))
-            guard = known == expected
+            guard = late_matches and known == expected
             if not guard:
                 if asof >= starts and only_issuer is None:
                     Logger.only_once(f'Financial supplement evidence changed {table} secid={issuer} '
@@ -377,6 +416,7 @@ class FinancialVersions:
                 result = pd.concat([result, extra], ignore_index=True)
         result.attrs['applied_versions'] = frozenset(applied)
         result.attrs['quarantined_versions'] = tuple(quarantine_rows)
+        result.attrs['premature_versions'] = tuple(sorted(premature))
         return result
 
 

@@ -15,7 +15,8 @@ from src.proj import CALENDAR, DB, Logger, PATH
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, VERSION_COLUMNS
 
 from .financial_versions import (
-    FinancialVersions, apply_vendor_availability_floors, canonical_dates, exclude_vendor_versions, source_row_digest,
+    REVIEW_EVENT_COLUMNS, FinancialVersions, apply_vendor_availability_floors, canonical_dates, exclude_vendor_versions,
+    source_row_digest,
 )
 from .free_cash_flow import FREE_CASH_FLOW_START
 
@@ -267,11 +268,11 @@ def _reviewed_history(table: str, period: int, versions: FinancialVersions,
         source = prepared.loc[prepared['_version_issuer'].eq(code) & prepared['_vendor_digest'].notna()].copy()
         source['_history_row'] = source.index
         dates = _event_days(source, ('available_date', REPLACED_FROM, '_until'))
-        dates.update(_event_days(group, ('vendor_date', 'available_date', 'eligible_from', 'eligible_until')))
+        dates.update(_event_days(group, REVIEW_EVENT_COLUMNS))
         dates.update(_filing_event_days(period, issuers={code, *map(int, source.secid)}))
         for day in sorted(dates):
             observed = _without_preliminary(_live(source, day), period, day)
-            reviewed = versions.apply(observed, table, period, day, only_issuer=code)
+            reviewed = versions.apply(observed, table, period, day, prepared=source, only_issuer=code)
             for row in reviewed.to_dict('records'):
                 identity = _history_identity(row)
                 if identity in availability:
@@ -489,7 +490,7 @@ class FinancialPIT:
         """Apply the identical version policy to a full cutoff or an isolated issuer in the audit."""
         if not self.versions.period(table, period).empty:
             observed = observed.assign(_history_row=observed.index)
-        approved = self.versions.apply(observed, table, period, asof, only_issuer=only_issuer)
+        approved = self.versions.apply(observed, table, period, asof, prepared=prepared, only_issuer=only_issuer)
         live = _live(approved, asof)
         reviewed = live['_vendor_digest'].notna() | live.get('_review_vendor_date', pd.Series(pd.NA, index=live.index)).notna()
         if reviewed.any():
