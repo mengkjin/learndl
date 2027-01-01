@@ -9,7 +9,7 @@ from typing import Any , Literal , TypeAlias, TYPE_CHECKING
 from contextlib import ExitStack
 from pathlib import Path
 from src.shared.model_report import DETAIL_REPORT, report_name, replace_sheets
-from src.shared.numeric.return_version import RETURN_VERSION, require_current_report
+from src.shared.numeric.return_version import MIXED_RETURN_VERSION, resume_report_version
 
 from src.data.loader.trade_data import delisted_price_grace
 from src.proj import Proj , Const
@@ -278,9 +278,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
                     if Proj.verbose(vb_level):
                         self.logger.display(self.test_figures[name], title=f'Figure: {name.title()}:')
 
-        if self.path_result_data.is_file():
-            require_current_report(self.path_result_data)
-        frames = {**self.test_results, 'return_version': pd.DataFrame({'return_version': [RETURN_VERSION]})}
+        frames = self._versioned_results()
         self.trainer.test_report_futures.append(save_report(self.path_result_data, frames, prefix='Detailed Alpha Analysis Datas'))
         reports = [self.path_result_data]
         if self.plot_enabled and self.test_figures:
@@ -301,14 +299,22 @@ class DetailedAlphaAnalysis(BaseCallBack):
                 filename = self.training_report_attachment_name(report , self.config.model_name , html_filename) ,
             )
 
+    def _versioned_results(self) -> dict[str, pd.DataFrame]:
+        """Flag the entire report conservatively when it can contain historical metrics."""
+        version = resume_report_version(
+            self.path_result_data, self.snap_folder, strict=bool(self.config.Param.get('input.factor_sequence.dataset'))
+        ) or MIXED_RETURN_VERSION
+        return {**self.test_results, 'return_version': pd.DataFrame({'return_version': [version]})}
+
     def repair_factor_metrics(self, dates: np.ndarray):
         """Refresh only factor sheets when forward returns for saved scores mature."""
-        require_current_report(self.path_result_data)
+        resume_report_version(self.path_result_data, self.snap_folder,
+                              strict=bool(self.config.Param.get('input.factor_sequence.dataset')))
         self.repair_dates = dates
         self.plot_enabled = False
         with self.analysis_scope():
             self.factor_test()
-        replace_sheets(self.path_result_data, self.test_results)
+        replace_sheets(self.path_result_data, self._versioned_results())
 
     def analysis_scope(self):
         from src.res.factor.core.classes.analysis_inputs import return_label_scope

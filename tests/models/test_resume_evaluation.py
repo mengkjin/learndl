@@ -272,7 +272,7 @@ class ResumeEvaluationTest(TestCase):
         self.pred_path.unlink()
         self.assertEqual(self.plan().route, 'full')
 
-    def test_detail_requires_current_report_and_receipt_before_skipping(self):
+    def test_detail_requires_matching_report_and_receipt_before_skipping(self):
         from src.shared.model_report import write_report
         from src.shared.numeric.return_version import RETURN_VERSION
 
@@ -286,9 +286,23 @@ class ResumeEvaluationTest(TestCase):
         self.trainer.record.folder_avg_preds = root / 'snapshot/pred_recorder/avg_preds'
         self.trainer.record.folder_avg_preds.mkdir()
         curve = {'factor@ic_curve': pd.DataFrame({'date': [self.date], 'ic': [.1]})}
+        legacy_cache = root / 'snapshot/detailed_alpha/factor_perf_test/factor_stats/ic'
+        legacy_cache.mkdir(parents=True)
+        missing = EvaluationResume(self.trainer)
+        from src.shared.numeric.return_version import MIXED_RETURN_VERSION
+        self.assertEqual(missing.report_version, MIXED_RETURN_VERSION)
+        with patch.dict(self.trainer.config.Param, {'input.factor_sequence.dataset': 'dataset'}):
+            with self.assertRaisesRegex(ValueError, 'FactorSeq'):
+                EvaluationResume(self.trainer)
         write_report(detail.path_result_data, curve)
-        with self.assertRaisesRegex(ValueError, 'return_version'):
-            self.plan()
+        legacy = EvaluationResume(self.trainer)
+        self.assertEqual(legacy.identity, missing.identity)
+        legacy_cache.rmdir()
+        saved = json.loads(legacy.path.read_text())
+        saved.pop('return_version', None)
+        saved.update(identity=legacy.identity, outputs=legacy.outputs())
+        legacy.path.write_text(json.dumps(saved))
+        self.assertEqual(self.plan().route, 'none')
         write_report(detail.path_result_data, curve | {
             'return_version': pd.DataFrame({'return_version': [RETURN_VERSION]})})
         evaluation = EvaluationResume(self.trainer)

@@ -222,17 +222,18 @@ Factor evaluation reads risk exposures and forward labels through the original d
 
 ## Resume testing
 
-Detailed tests read and write the entire factor cache under
-`snapshot/detailed_alpha/factor_perf_test/factor_stats/<return_version>/`.
-Saved dates, receipt identity and the `return_version` table in the detailed
-report must agree with the running code. A missing receipt version forces
-ordinary evaluation. An unversioned or incompatible report blocks in-place
-reuse, including automatic scans and factor-sheet repairs. Isolate the prior
-output set before running a test. The prediction recorder, basic labels and
-portfolio accounts retain their existing calculations. See the
+Fresh detailed tests use `snapshot/detailed_alpha/factor_perf_test/factor_stats/simple-compound-v2/`.
+Incremental tests reuse the existing unversioned cache in its parent directory
+when no current cache exists. A matching old report and receipt still permit
+a no-work resume. Continuing an unmarked report or reusing old cached metrics
+marks the saved report `mixed-legacy-simple-compound-v2`. Its receipt records
+the published marker. Unknown versions remain errors. Do not certify a mixed
+report as a fully rebuilt result. Worklist verification still requires the
+current version. The prediction recorder, basic labels and portfolio accounts
+retain their existing calculations. See the
 [cutover and rollback procedure](../modules/factor_engine.md#forward-return-cutover).
 
-FactorSeq stores the same version in `realized_returns.npz`, daily comparison
+FactorSeq stores `simple-compound-v2` in `realized_returns.npz`, daily comparison
 rows and summaries. Comparisons and fold aggregation reject unversioned
 realized inputs. Rebuild those outputs only in a new experiment directory.
 The realized ten-day top-decile excess uses these returns. Training-label

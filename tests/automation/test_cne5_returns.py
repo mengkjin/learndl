@@ -110,8 +110,7 @@ class CNE5ReturnsTest(TestCase):
         old = pd.DataFrame({'date': days, 'ic': -99.})
         DB.save(old, 'factor_stats_daily', name, vb_level='never')
         before = DB.DBPath.PathExact('factor_stats_daily', name).read_bytes()
-        with self.assertRaisesRegex(ValueError, 'return_version'):
-            load_stats('daily', name)
+        self.assertEqual(load_stats('daily', name)['ic'].tolist(), [-99.] * len(days))
         self.assertEqual(returns.statistics_inventory(), {name: {'daily': days}})
         self.assertEqual(returns.statistics_dates(name), {'daily': days})
         self.db.execute("INSERT INTO checkpoints VALUES ('run','factors',?)", ('{"risk_beta":[20250102]}',))

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from src.shared.numeric.return_version import require_current_returns
+from src.shared.numeric.return_version import check_stats_history
 from src.proj import Base, DB, Dates, Load, Save
 
 if TYPE_CHECKING:
@@ -66,5 +66,5 @@ def load_stats(period: Base.lit.FactorStatsPeriod, key: str) -> pd.DataFrame:
     """Read the published statistics for a factor and period."""
     frame = DB.load(f'factor_stats_{period}', key, vb_level='never')
     if len(frame):
-        require_current_returns(frame, f'{key}/{period}')
+        check_stats_history(frame, f'{key}/{period}')
     return frame

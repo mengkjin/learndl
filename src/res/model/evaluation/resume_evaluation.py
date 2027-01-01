@@ -11,7 +11,7 @@ import pandas as pd
 
 from src.data.util import DataBlock
 from src.proj import CALENDAR, Const, Load, Save
-from src.shared.numeric.return_version import RETURN_VERSION, require_current_report
+from src.shared.numeric.return_version import RETURN_VERSION, resume_report_version
 from src.shared.file_ops import atomic_json
 from src.res.portfolio.construction.builder import FMP_RESUME_VERSION, PortfolioBuilder
 from src.shared.numeric.factor_groups import GROUPING_VERSION
@@ -60,8 +60,7 @@ class EvaluationResume:
             self.basic_report = self.basic.path_result
             self.basic_folder = self.basic.snap_folder
         self.detail_report = self.detail.path_result_data if self.detail else None
-        if self.detail_report is not None and self.detail_report.is_file():
-            require_current_report(self.detail_report)
+        self.report_version = self._report_version()
         if self.can_record:
             self.preds_folder = trainer.record.folder_preds
             self.avg_folder = trainer.record.folder_avg_preds if self.detail else None
@@ -71,11 +70,18 @@ class EvaluationResume:
                                      Const.Model.resume_fmp, Const.Model.resume_fmp_account,
                                      Const.Model.resume_factor_perf, cfg.model_num_list, evaluation_score_names(cfg), FMP_RESUME_VERSION, GROUPING_VERSION,
                                      cfg.value_dict.get('lifecycle_effective', {}).get('dependencies')]
-            if self.detail is not None:
+            # Untagged and mixed caches preserve the pre-cutover receipt identity.
+            if self.detail is not None and self.report_version == RETURN_VERSION:
                 identity.append(RETURN_VERSION)
             self.identity_fields = identity
             self._refresh_identity()
         self.route = 'full'
+
+    def _report_version(self) -> str | None:
+        if self.detail_report is None:
+            return RETURN_VERSION
+        return resume_report_version(self.detail_report, self.base / 'snapshot/detailed_alpha',
+                                     strict=bool(self.config.Param.get('input.factor_sequence.dataset')))
 
     def _refresh_identity(self) -> None:
         identity = self.identity_fields.copy()
@@ -186,7 +192,7 @@ class EvaluationResume:
             return False
         if not self._receipt_dates_match(saved):
             return False
-        if self.detail is not None and saved.get('return_version') != RETURN_VERSION:
+        if self.detail is not None and saved.get('return_version') != self.report_version:
             return True
         if (t.test_plot is True or saved['identity'] != self.identity or self.input_end is None
                 or saved['horizon'] != self.input_end
@@ -468,7 +474,10 @@ class EvaluationResume:
         labels, latest = self.label_state(missing) if len(missing) else ('', 0)
         if latest >= self.started_ns and self.observed_labels != labels:
             labels = None  # The source changed during this run. Probe again under the next lock.
-        atomic_json(self.path, dict(version=2, return_version=RETURN_VERSION, identity=self.identity, horizon=horizon,
+        version = self._report_version()
+        if self.detail is not None and (version == RETURN_VERSION) != (self.report_version == RETURN_VERSION):
+            raise ValueError('Detailed return generation changed during evaluation')
+        atomic_json(self.path, dict(version=2, return_version=version, identity=self.identity, horizon=horizon,
                     dates=self.dates.tolist(), dates_digest=_digest(self.dates.tolist()), market=self.market, outputs=self.outputs(),
                     pending=missing.tolist(), label_state=labels, hidden_inputs=self.hidden_inputs,
                     hidden_windows=self.hidden_windows, hidden_plan=_digest(self.identity_fields),

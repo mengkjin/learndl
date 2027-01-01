@@ -9,7 +9,7 @@ import pandas as pd
 
 from src.proj import Base, DB, Dates
 from src.proj.db.io.output_lock import output_lock
-from src.shared.numeric.return_version import RETURN_VERSION, require_current_returns
+from src.shared.numeric.return_version import RETURN_VERSION, check_stats_history, require_current_returns
 
 from .validation import validate_cross_section, validate_factor_dates
 
@@ -20,11 +20,11 @@ __all__ = ['merge_stats', 'publish_cross_section', 'publish_market_history', 'pu
 
 
 def merge_stats(old: pd.DataFrame, new: pd.DataFrame, source: str) -> pd.DataFrame:
-    """Merge freshly computed rows only into a compatible history under the output lock."""
+    """Label only recalculated dates. Preserve the original marker or null on retained rows."""
     from src.shared.numeric.factor_groups import GROUPING_VERSION
 
     if len(old):
-        require_current_returns(old, source)
+        check_stats_history(old, source)
     if 'return_version' in new:
         require_current_returns(new, source)
     current = new.assign(grouping_version=GROUPING_VERSION, return_version=RETURN_VERSION)

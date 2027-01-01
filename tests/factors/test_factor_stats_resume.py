@@ -70,11 +70,15 @@ class FactorStatsResumeTest(unittest.TestCase):
         loaded.load(original.parent)
         pd.testing.assert_frame_equal(loaded.get_stat(params), round_trip)
 
-    def test_prior_return_namespace_cannot_supply_saved_dates(self):
+    def test_resume_prefers_current_cache_and_keeps_prior_dates_before_cutover(self):
         self.groups()
         np.testing.assert_array_equal(self.saved(), self.dates)
         for child in self.path.iterdir():
             child.rename(self.path.parent / child.name)
+        self.path.rmdir()
+        np.testing.assert_array_equal(self.saved(), self.dates)
+        self.assertEqual(FactorPerfTest(test_path=self.root).factor_stats_resume_path, self.path.parent)
+        self.write('ic', 'bm=market', self.dates)
         self.assertEqual(self.saved().size, 0)
         self.assertEqual(FactorPerfTest(test_path=self.root).factor_stats_resume_path, self.path)
 

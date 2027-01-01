@@ -25,14 +25,16 @@ Stock and pooling publications require one row per security for the requested cr
 [`simple-compound-v2`](../../src/shared/numeric/return_version.py) identifies
 the [simple-return product](data_pipeline.md#forward-returns).
 Daily statistics use one day with lag 1 and weekly statistics use five days
-with lag 1. Each published row carries `return_version` independently of
-`grouping_version`. Reads and locked merges reject a missing, null, different
-or mixed version in a nonempty history. This includes partial replacements,
-rollback, night repairs and the FactorSeq repair writer. Never label existing
-rows as current. A one-day rank can be unchanged while IC and group means change.
+with lag 1. Ordinary updates can read unmarked history and append new rows.
+Only freshly computed or replaced dates receive `return_version`, independently of
+`grouping_version`. Older rows keep a missing marker. An unknown non-null
+version still stops the update. Rollback checks the new marker on the dates
+it actually replaced. A period spanning the transition may mix both formulas.
+Detailed evaluations can [resume existing caches](../workflows/training_run.md#resume-testing).
+Incremental updates do not request historical recomputation.
 
-Production migration requires separate approval. Keep the previous release
-and its outputs together until the following checks pass.
+A fully rebuilt production history requires separate approval. Keep the active
+mixed outputs recoverable until the following checks pass.
 
 1. Stop affected writers and readers, including queued repairs. Freeze factor
    values, mapped quotes, IPO references, predictions, configuration, active
