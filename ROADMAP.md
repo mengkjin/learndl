@@ -70,6 +70,7 @@
 - **Syncthing 脱离 Tailscale 的恢复演练**。历史采样中两者共用 Tailscale 路径。演练失联后 Syncthing 能否独立重连、清理积压并恢复状态和产物签收，记录恢复时长和数据完整性。
 - **生产远程运维链路验收**。在服务器安装窗口核对授权和真实 GPU 训练，验证 SSH 与 Syncthing 同单补投、回执去重、重装后的产物对账，以及断线、重启和回退时的任务恢复。[远程运维手册](configs/automation/README.md#统一远程操作入口)
 - **GPU 账本生产连续性验收**。用上线首周数据核对采样覆盖率、运行归属及 Syncthing 两端的汇总连续性。[GPU 时间账本](configs/automation/README.md#gpu-时间账本)
+- **[前瞻收益切换](doc/modules/factor_engine.md#forward-return-cutover)**。~~按简单收益复利并隔离旧统计与详细报告，完成本机同输入回放。~~ 独立核验长停牌前填锚点和退市后价格延续。生产历史回算、整组切换和回退演练另行确认。
 - **控制台和远端采样开销验收**。按真实 Linux 负载测量首屏、CPU、常驻内存、GPU 探测和跨地同步流量，覆盖页面关闭、多页和后台等场景。[性能对照](doc/references/remote_management_baseline.md#性能对照)
 
 ## 历史归档

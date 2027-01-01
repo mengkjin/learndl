@@ -9,6 +9,7 @@ from typing import Any , Literal , TypeAlias, TYPE_CHECKING
 from contextlib import ExitStack
 from pathlib import Path
 from src.shared.model_report import DETAIL_REPORT, report_name, replace_sheets
+from src.shared.numeric.return_version import RETURN_VERSION, require_current_report
 
 from src.data.loader.trade_data import delisted_price_grace
 from src.proj import Proj , Const
@@ -277,7 +278,10 @@ class DetailedAlphaAnalysis(BaseCallBack):
                     if Proj.verbose(vb_level):
                         self.logger.display(self.test_figures[name], title=f'Figure: {name.title()}:')
 
-        self.trainer.test_report_futures.append(save_report(self.path_result_data, self.test_results, prefix='Detailed Alpha Analysis Datas'))
+        if self.path_result_data.is_file():
+            require_current_report(self.path_result_data)
+        frames = {**self.test_results, 'return_version': pd.DataFrame({'return_version': [RETURN_VERSION]})}
+        self.trainer.test_report_futures.append(save_report(self.path_result_data, frames, prefix='Detailed Alpha Analysis Datas'))
         reports = [self.path_result_data]
         if self.plot_enabled and self.test_figures:
             from src.proj.db.io.async_saver import AsyncSaver
@@ -299,6 +303,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
 
     def repair_factor_metrics(self, dates: np.ndarray):
         """Refresh only factor sheets when forward returns for saved scores mature."""
+        require_current_report(self.path_result_data)
         self.repair_dates = dates
         self.plot_enabled = False
         with self.analysis_scope():

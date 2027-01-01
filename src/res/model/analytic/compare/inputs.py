@@ -18,6 +18,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 import numpy as np
 import pandas as pd
 
+from src.shared.numeric.return_version import report_return_version
 from src.shared.model_report import ReportReader, resolve_report
 
 from .statistics import recover_returns
@@ -32,6 +33,7 @@ class ModelInput:
     hidden_model_num: int
     ic: pd.Series | None = None
     top: pd.DataFrame | None = None
+    return_version: str | None = None
 
 
 def resolve_spec(value, *, require_excel=True) -> ModelInput:
@@ -100,6 +102,7 @@ def load_inputs(models, config: CompareConfig, *, diagnostics: list[dict] | None
                         continue
                     try:
                         if kind == 'ic':
+                            model.return_version = report_return_version(book)
                             model.ic = read_sheet(book, 'factor@ic_curve',
                                                   {'factor_name': config.submodel, 'benchmark': config.ic_benchmark},
                                                   'date', ['ic']).ic
@@ -124,6 +127,9 @@ def load_inputs(models, config: CompareConfig, *, diagnostics: list[dict] | None
             if diagnostics is None:
                 raise
             diagnostics.append({'template': 'report', 'model': model.name, 'reason': str(exc)})
+    versions = {model.return_version for model in inputs if model.ic is not None}
+    if len(versions) > 1:
+        raise ValueError('Cannot compare IC across different return_version values or mix tagged and legacy reports')
     return inputs
 
 

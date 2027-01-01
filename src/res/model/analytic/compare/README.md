@@ -123,6 +123,8 @@ python -m unittest discover -s tests -p test_model_compare.py -v
 
 旧构建的 `detailed_alpha_data.xlsx` 仍可读。直接指定报告文件时，支持 TAR 或 XLSX。
 
+IC 和互补性比较检查详细报告的 `return_version`。不同版本或新旧混合时停止，`allow_partial=True` 也不会绕过。全部无版本的历史报告仍可相互查看，来源表标为 `unversioned`，不能据此认定历史输入一致。仅看组合的 `top` 模板不使用该标签。
+
 ## 项目控制台
 
 打开「项目控制台 → 模型对比」，用加号或拖拽把本机或同步归档的模型版本加入清单。默认隐藏短测，可在模型筛选中改选。输入开始、结束日期后点击「开始对比」，留空时使用可用的共同区间。

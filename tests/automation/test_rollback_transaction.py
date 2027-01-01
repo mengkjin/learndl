@@ -454,6 +454,7 @@ with (patch('src.ops.scheduling.channels.installed_config', return_value=config)
         from src.res.factor.core import StockFactor
         from src.res.factor.defs.stock.level0.behavior.liquidity_cap import lncap
         from src.shared.numeric.factor_groups import GROUPING_VERSION
+        from src.shared.numeric.return_version import RETURN_VERSION
         from src.ops.rollback.stats import factor_stats_stage
 
         calc = lncap()
@@ -492,7 +493,8 @@ with (patch('src.ops.scheduling.channels.installed_config', return_value=config)
             for date in seed_dates:
                 frame = factors([date]).frame().reset_index().drop(columns='date')
                 DB.save(frame, calc.db_src, calc.db_key, date, vb_level='never')
-            old = pd.DataFrame({'date': [origin, beyond_cutoff], 'ic': [8.0, 9.0], 'grouping_version': 'fixture-old'})
+            old = pd.DataFrame({'date': [origin, beyond_cutoff], 'ic': [8.0, 9.0], 'grouping_version': 'fixture-old',
+                                'return_version': RETURN_VERSION})
             for period in ('daily', 'weekly'):
                 DB.save(old, f'factor_stats_{period}', calc.db_key, vb_level='never')
             planned = factor_stats_stage(self.window, {calc.factor_name: Dates([day_targets[1]])})
@@ -503,7 +505,7 @@ with (patch('src.ops.scheduling.channels.installed_config', return_value=config)
                 after = DB.load(f'factor_stats_{period}', calc.db_key)
                 actual = after.loc[after.date.isin(expected_dates)].reset_index(drop=True)
                 clean: pd.DataFrame = getattr(factors(expected_dates), f'{period}_stats')()
-                clean = clean.assign(grouping_version=GROUPING_VERSION)
+                clean = clean.assign(grouping_version=GROUPING_VERSION, return_version=RETURN_VERSION)
                 pd.testing.assert_frame_equal(actual.reindex(columns=clean.columns), clean, check_dtype=False)
                 np.testing.assert_allclose(actual['ic'].to_numpy(dtype=float), [-1.0, 1.0])
                 retained = after.loc[after.date.isin(old.date), list(old.columns)].reset_index(drop=True)

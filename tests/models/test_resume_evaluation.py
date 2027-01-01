@@ -270,6 +270,36 @@ class ResumeEvaluationTest(TestCase):
         self.pred_path.unlink()
         self.assertEqual(self.plan().route, 'full')
 
+    def test_detail_requires_current_report_and_receipt_before_skipping(self):
+        from src.shared.model_report import write_report
+        from src.shared.numeric.return_version import RETURN_VERSION
+
+        root = self.trainer.base_path.base
+        detail = Mock(spec=DetailedAlphaAnalysis)
+        detail.fmp_tasks = []
+        detail.factor_tasks = ['factor']
+        detail.path_result_data = root / 'results/detailed_alpha_data.tar'
+        detail.path_result_data.parent.mkdir()
+        self.trainer.callback.callbacks.append(detail)
+        self.trainer.record.folder_avg_preds = root / 'snapshot/pred_recorder/avg_preds'
+        self.trainer.record.folder_avg_preds.mkdir()
+        curve = {'factor@ic_curve': pd.DataFrame({'date': [self.date], 'ic': [.1]})}
+        write_report(detail.path_result_data, curve)
+        with self.assertRaisesRegex(ValueError, 'return_version'):
+            self.plan()
+        write_report(detail.path_result_data, curve | {
+            'return_version': pd.DataFrame({'return_version': [RETURN_VERSION]})})
+        evaluation = EvaluationResume(self.trainer)
+        saved = json.loads(evaluation.path.read_text())
+        saved.update(identity=evaluation.identity, outputs=evaluation.outputs())
+        for version in (None, 'v1', RETURN_VERSION):
+            if version is None:
+                saved.pop('return_version', None)
+            else:
+                saved['return_version'] = version
+            evaluation.path.write_text(json.dumps(saved))
+            self.assertEqual(self.plan().route, 'none' if version == RETURN_VERSION else 'full')
+
     def test_legacy_receipt_and_new_dates_select_full_test(self):
         self.trainer.config.end_date = 20170113
         result = self.plan()

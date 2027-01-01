@@ -106,6 +106,9 @@ class NightlyFormulaRepairTest(unittest.TestCase):
                 manifest = {'btop_rank3y': [20250422, 20250424]}
                 nightly._stats(repair, [factor], manifest)
                 nightly._stats(repair, [factor], manifest)
+                factor.stats_stored_dates.side_effect = ValueError('incompatible return_version')
+                with self.assertRaisesRegex(ValueError, 'return_version'):
+                    nightly._stats(repair, [factor], manifest)
             factor.update_periodic_stats.assert_called_once()
             self.assertEqual(factor.update_periodic_stats.call_args.args, ('daily', [20250422]))
 

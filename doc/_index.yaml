@@ -174,6 +174,8 @@
 
 - doc: doc/modules/data_pipeline.md
   sources:
+    - tests/data/test_forward_returns.py
+    - tests/data/test_trade_returns.py
     - .resources/default_data/supplement/adjfactor/
     - tests/data/test_adjfactor_quality.py
     - .resources/default_data/mapping/code/secid.json
@@ -197,6 +199,8 @@
 
 - doc: doc/modules/factor_engine.md
   sources:
+    - src/shared/numeric/return_version.py
+    - tests/factors/test_factor_stats_resume.py
     - src/ops/factor_replay.py
     - src/ops/factor_replay_worker.py
     - configs/preference/factor.yaml
@@ -763,6 +767,12 @@
 
 - doc: doc/workflows/training_run.md
   sources:
+    - src/shared/numeric/return_version.py
+    - src/res/model/evaluation/resume_evaluation.py
+    - src/res/model/callback/test/detail.py
+    - src/res/model/experiment/factor_sequence/
+    - src/res/model/analytic/compare/inputs.py
+    - tests/models/test_return_isolation.py
     - src/res/model/training/context.py
     - src/res/model/training/recording.py
     - src/res/model/lifecycle/data_plan.py

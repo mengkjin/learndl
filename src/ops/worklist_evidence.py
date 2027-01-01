@@ -11,6 +11,7 @@ import tempfile
 from typing import NotRequired, TypedDict
 
 from src.shared.model_manifest import json_digest
+from src.shared.numeric.return_version import RETURN_VERSION, report_return_version
 
 __all__ = ['Member', 'Group', 'Snapshot', 'collect', 'local_revision']
 
@@ -142,6 +143,7 @@ def _evidence(row: Member, ref: str, saved: dict, options: dict) -> None:
              'test report outside this run')
     with ReportReader(report) as reader:
         _require(reader.sheet_names, 'empty report')
+        _require(report_return_version(reader) == RETURN_VERSION, 'incompatible report return_version')
     row.update(finished=_time(run['finished_at']), report=str(report), dates=props['last_test']['date_range'],
                stamp=[stat.st_size, stat.st_mtime_ns], reason='verified')
 
@@ -215,13 +217,14 @@ def _summary(group: Group) -> dict:
         _require(row['reason'] == 'verified', f'Missing evidence for {ref}')
         path = Path(row['report'])
         with ReportReader(path) as book:
+            _require(report_return_version(book) == RETURN_VERSION, 'incompatible report return_version')
             series[ref] = read_sheet(book, 'factor@ic_curve', selectors, 'date', ['ic']).ic.dropna()
         stat = path.stat()
         _require(row['stamp'] == [stat.st_size, stat.st_mtime_ns], 'Report changed while reading')
     _require(series, 'Empty worklist')
     dates = common_dates(list(series.values()), CompareConfig())
     _require(len(dates) >= 2, 'Insufficient common IC dates')
-    return dict(selectors=selectors, start=int(dates.min()), end=int(dates.max()),
+    return dict(return_version=RETURN_VERSION, selectors=selectors, start=int(dates.min()), end=int(dates.max()),
                 stats={ref: ic_stats(values.loc[dates]) for ref, values in series.items()})
 
 

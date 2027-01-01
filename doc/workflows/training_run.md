@@ -222,6 +222,22 @@ Factor evaluation reads risk exposures and forward labels through the original d
 
 ## Resume testing
 
+Detailed tests read and write the entire factor cache under
+`snapshot/detailed_alpha/factor_perf_test/factor_stats/<return_version>/`.
+Saved dates, receipt identity and the `return_version` table in the detailed
+report must agree with the running code. A missing receipt version forces
+ordinary evaluation. An unversioned or incompatible report blocks in-place
+reuse, including automatic scans and factor-sheet repairs. Isolate the prior
+output set before running a test. The prediction recorder, basic labels and
+portfolio accounts retain their existing calculations. See the
+[cutover and rollback procedure](../modules/factor_engine.md#forward-return-cutover).
+
+FactorSeq stores the same version in `realized_returns.npz`, daily comparison
+rows and summaries. Comparisons and fold aggregation reject unversioned
+realized inputs. Rebuild those outputs only in a new experiment directory.
+The realized ten-day top-decile excess uses these returns. Training-label
+Rank IC is computed separately.
+
 Test-only model resume checks `snapshot/test_resume.json` under the model lock
 before loading training inputs. A completed receipt records the input cutoff,
 weight and output file metadata, prediction coverage for each member and
@@ -324,6 +340,8 @@ See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服
 以及 [历史归档补投](../../runs/artifact_exchange/README.md#模型最终验收与一次性历史补投)。
 
 ## 整组完成分析
+
+整组完成取证及共同日期 IC 汇总均要求详细报告的 `return_version` 与运行代码一致，单成员组也检查。旧报告只保留历史证据。重做评估不能更改原训练时间、构建或成功凭据。报告已超出原任务时间区间时，另行分析并保留原清单记录。
 
 本机 Orca 的「Learndl｜训练清单完成分析」每 15 分钟在现有工作区运行预检。预检自己执行 `tick`，退出码 3 让 Orca 跳过额外的模型会话。手动 Run now 会绕过预检，仅用于查看状态。服务器通过已登记的 SSH 主机和项目路径读取，不安装任务。机器休眠、Orca 停运、SSH 不通或本地代码缺失会延迟核验。用本机账本的快照时间和错误核对实际进度，单看 `skipped_precheck` 无法判断是否成功。
 

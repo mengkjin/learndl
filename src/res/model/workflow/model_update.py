@@ -22,6 +22,7 @@ from src.res.model.lifecycle.resume_validation import resume_weight_paths
 from src.res.model.lifecycle.model_properties import has_completed_fit
 from src.shared.model_update_activity import AutomaticUpdateWaiting
 from src.shared.model_provenance import metadata_path, read_properties
+from src.shared.numeric.return_version import require_current_report
 from src.shared.model_report import BASIC_REPORT, DETAIL_REPORT, resolve_report
 
 __all__ = ['ModelUpdate', 'scan_model_updates', 'automatic_model_eligible',
@@ -117,8 +118,11 @@ def _metric_gaps(config: ModelConfig, base: Path, covered: list[int], receipt: d
     results = base / 'results'
     stats = base / 'snapshot/basic_test/test_by_date.feather'
     basic_report = resolve_report(results, BASIC_REPORT)
+    detail_report = resolve_report(results, DETAIL_REPORT)
+    if detail and detail_report.is_file():
+        require_current_report(detail_report)
     if ((basic and (not stats.is_file() or not basic_report.is_file()))
-            or (detail and not resolve_report(results, DETAIL_REPORT).is_file())):
+            or (detail and not detail_report.is_file())):
         return covered
     if not basic:
         return []

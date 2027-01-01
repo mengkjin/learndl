@@ -14,6 +14,7 @@ from typing import Any
 
 from src.proj import PATH , DB , Base , Save
 
+from src.shared.numeric.return_version import RETURN_VERSION
 from src.data import DataBlock
 from src.proj.bases import TestType
 from src.res.portfolio.analytics.calculator import AnalyticCalculator
@@ -132,7 +133,7 @@ class BaseFactorAnalyticTest(ABC, Base.BoundLogger):
         if self.resume_path is None:
             return None
         else:
-            return self.resume_path.joinpath(f'factor_stats')
+            return self.resume_path.joinpath('factor_stats', RETURN_VERSION)
 
     @classmethod
     def required_group_stats(cls) -> list[dict[str, Any]] | None:
@@ -145,7 +146,7 @@ class BaseFactorAnalyticTest(ABC, Base.BoundLogger):
             return np.array([] , dtype=int)
         else:
             from src.res.factor.core.classes.stock_factor import CacheFactorStats
-            stats_path = Path(test_path) / _camel_to_snake(cls.__name__) / 'factor_stats'
+            stats_path = Path(test_path) / _camel_to_snake(cls.__name__) / 'factor_stats' / RETURN_VERSION
             return CacheFactorStats.saved_dates(stats_path, subsets=['ic', 'ic_indus', 'group_perf', 'style_corr'],
                                                 required_group_params=cls.required_group_stats())
 

@@ -637,16 +637,14 @@ def _run_repair(
                         new = getattr(factor, f"{period}_stats")()
                         if new.empty:
                             raise ValueError(f"Empty stats: {name}/{period}/{year}")
-                        from src.shared.numeric.factor_groups import GROUPING_VERSION
+                        from src.proj.db.io.output_lock import output_lock
+                        from src.res.factor.calculator.publication import merge_stats
 
-                        new["grouping_version"] = GROUPING_VERSION
-                        old = DB.load(f"factor_stats_{period}", cls.db_key)
-                        result = (
-                            pd.concat([old, new], ignore_index=True)
-                            .drop_duplicates("date", keep="last")
-                            .sort_values("date", ignore_index=True)
-                        )
-                        DB.save(result, f"factor_stats_{period}", cls.db_key)
+                        with output_lock(path):
+                            old = DB.load(f"factor_stats_{period}", cls.db_key)
+                            result = merge_stats(old, new, f"{name}/{period}")
+                            if not DB.save(result, f"factor_stats_{period}", cls.db_key):
+                                raise OSError(f"Could not publish {name}/{period} statistics")
 
                     Logger.stdout(f"[{mode}] stats {name}/{period}/{year}", flush=True)
                     checkpoint.step(f"stats:{name}:{period}:{year}", [path], update)

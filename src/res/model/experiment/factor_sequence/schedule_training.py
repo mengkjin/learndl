@@ -17,6 +17,7 @@ import time
 import numpy as np
 import pandas as pd
 import yaml
+from src.shared.numeric.return_version import RETURN_VERSION
 from src.data.preprocess.factor_sequence.bundle import load, write_json, file_digest
 from src.res.model.experiment.factor_sequence.pipeline import read_predictions, compare
 from src.res.model.config.factor_sequence.parameters import schedule_config, variants
@@ -188,6 +189,7 @@ def export_folds(dataset, suite_folder, plan, results):
         )
         np.savez_compressed(
             training / "realized_returns.npz",
+            return_version=RETURN_VERSION,
             values=future.values.cpu().numpy(),
             dates=future.date,
             secids=future.secid,

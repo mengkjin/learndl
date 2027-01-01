@@ -275,26 +275,29 @@ def _stats(repair: Repair, factors, manifest: dict[str, list[int]], *,
     done = 0
     for factor in factors:
         name = factor.factor_name
+        # A saved plan or batch receipt cannot certify the active file's return version.
+        stored = factor.stats_stored_dates()
         target_plan = repair.read('stats-plan', name)
         if target_plan is None:
             repair.guard()
             extra = (pending or {}).get(name, {})
             target_plan = {period: sorted(set(map(int, dates.intersect(manifest[name]))) | set(extra.get(period, [])))
-                           for period, dates in factor.stats_stored_dates().items()}
+                           for period, dates in stored.items()}
             repair.mark('stats-plan', name, target_plan)
         for period, target in target_plan.items():
             src = f'factor_stats_{period}'
             path = DB.path(src, factor.db_key)
+            present = set(stored.get(period, ()))
             covered = repair.covered_stats(factor, period)
             if reusable is not None and path.is_file():
-                covered |= reusable(name, period).intersection(factor.stats_stored_dates().get(period, ()))
+                covered |= reusable(name, period).intersection(present)
             step = f'{name}/{period}'
             completed = 0
             show_progress(repair.guard, step, completed, len(target), 'stat_dates')
             for batch in batched(map(int, target), 40):
                 key = f'{name}/{period}/{batch[0]}-{batch[-1]}'
                 checkpoint_item(repair.guard, key)
-                reused = repair.read('stats', key) and path.is_file()
+                reused = repair.read('stats', key) and path.is_file() and present.issuperset(batch)
                 if not reused:
                     missing = [day for day in batch if day not in covered]
                     if missing:

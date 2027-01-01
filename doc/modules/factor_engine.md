@@ -20,6 +20,40 @@ The updater selects the calculators and freezes each job's dates before dispatch
 
 Stock and pooling publications require one row per security for the requested cross-section and use the calculator's value checks. Market updates validate the planned date and merge validated rows into history under the output lock. Statistics jobs publish valid available rows when forward returns are missing and report uncovered mature dates as incomplete. An overwrite counts only rows published by that attempt. An ordinary skipped factor write counts as complete when the existing output can be verified. A bounded rollback uses the same validators and requires full date coverage before publishing each statistics replacement.
 
+## Forward return cutover
+
+[`simple-compound-v2`](../../src/shared/numeric/return_version.py) identifies
+the [simple-return product](data_pipeline.md#forward-returns).
+Daily statistics use one day with lag 1 and weekly statistics use five days
+with lag 1. Each published row carries `return_version` independently of
+`grouping_version`. Reads and locked merges reject a missing, null, different
+or mixed version in a nonempty history. This includes partial replacements,
+rollback, night repairs and the FactorSeq repair writer. Never label existing
+rows as current. A one-day rank can be unchanged while IC and group means change.
+
+Production migration requires separate approval. Keep the previous release
+and its outputs together until the following checks pass.
+
+1. Stop affected writers and readers, including queued repairs. Freeze factor
+   values, mapped quotes, IPO references, predictions, configuration, active
+   output roots and receipts. Inventory hashes, coverage and build identities.
+2. In a separate data root, start with empty `factor_stats_daily` and
+   `factor_stats_weekly` directories. Use only existing factor inputs and the
+   approved mature dates. Rebuild both periods under the new code. Compare
+   old and new formulas on identical inputs before comparing stored numbers.
+   Check date keys, coverage, all version fields, groups and a second append.
+3. Use separate copies of the selected model builds and saved predictions.
+   Follow [resume testing](../workflows/training_run.md#resume-testing).
+   Keep prior reports, plots, snapshots and completion receipts out of the
+   new output set. Validate single-generation comparisons and FactorSeq folds.
+   Missing predictions or unverified builds remain pending. No implicit fit.
+4. After approval, switch the complete verified output sets and code in one
+   maintenance window, restart processes with empty caches and check the
+   first incremental write. To revert, stop writers again, quarantine new
+   outputs and restore the old code **and** its matching roots and receipts.
+   Verify hashes and a read-only sample before restarting. Older binaries
+   do not enforce the new version checks.
+
 ## Point-in-time inputs and undefined ratios
 
 - The market event `high_level_switch` starts each CITIC industry's 244-session warmup at its publication date. It reads `index_basic.list_date` and fills gaps in older catalogs from a versioned snapshot. Trading dates are aligned as integers before computing coverage. See the [historical repair workflow](../../configs/automation/README.md#continuous-data-maintenance).

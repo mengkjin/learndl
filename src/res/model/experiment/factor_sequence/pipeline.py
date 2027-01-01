@@ -25,6 +25,7 @@ import resource
 import sys
 import numpy as np
 import pandas as pd
+from src.shared.numeric.return_version import RETURN_VERSION
 from src.data.preprocess.factor_sequence.bundle import build, load, audit, write_json, file_digest
 from src.data.preprocess.factor_sequence.provenance import training_data_sources
 from src.data.preprocess.factor_sequence.schema import BuildConfig
@@ -172,7 +173,7 @@ def smoke(dataset, folder, research=False, ablations=False, test_start=None, tes
     # std_lag1_10 is close(T+11)/close(T+1)-1: daily-return offsets 2..11.
     future=DATAVENDOR.nday_fut_ret(stock['secids'],np.asarray(split['test']),nday=10,lag=2)
     np.savez_compressed(folder/'realized_returns.npz',values=future.values.cpu().numpy(),
-                        dates=future.date,secids=future.secid)
+                        dates=future.date,secids=future.secid,return_version=RETURN_VERSION)
     runs=[]
     candidates = variants(ablations)
     pending=[{'model':model,'seed':seed,'variant':extra,'status':'not_run'}
@@ -241,9 +242,11 @@ def compare(folder):
     runs=json.loads((folder/'runs.json').read_text())
     if not runs or any(r['status'] != 'passed' for r in runs):
         raise ValueError('Every requested run must pass before comparison')
-    realized=np.load(folder/'realized_returns.npz',allow_pickle=False)
-    values=realized['values'].reshape(len(realized['secids']),len(realized['dates']),-1)[...,0]
-    stacked=pd.DataFrame(values,index=realized['secids'],columns=realized['dates']).rename_axis(index='secid',columns='date').stack()
+    with np.load(folder/'realized_returns.npz', allow_pickle=False) as realized:
+        if 'return_version' not in realized or realized['return_version'].item() != RETURN_VERSION:
+            raise ValueError('Incompatible realized_returns return_version')
+        values=realized['values'].reshape(len(realized['secids']),len(realized['dates']),-1)[...,0]
+        stacked=pd.DataFrame(values,index=realized['secids'],columns=realized['dates']).rename_axis(index='secid',columns='date').stack()
     if not isinstance(stacked, pd.Series):
         raise TypeError('return panel did not stack into a Series')
     stacked.name='return'
@@ -269,10 +272,10 @@ def compare(folder):
             top=available.loc[group == 9]
             excess=float(top['return'].mean()-available['return'].mean()) if len(top) else np.nan
             daily.append({'date':int(np.asarray(date).item()),'rank_ic':ic,'top_decile_10d_excess':excess,'n':len(good)})
-        df=pd.DataFrame(daily)
+        df=pd.DataFrame(daily).assign(return_version=RETURN_VERSION)
         df.to_csv(folder/f"{run['name']}_daily.csv",index=False)
         std=df.rank_ic.std(ddof=0)
-        reports.append({'model':run['model'],'name':run['name'],'seed':run['seed'],
+        reports.append({'return_version': RETURN_VERSION, 'model':run['model'],'name':run['name'],'seed':run['seed'],
                         'rank_ic':float(df.rank_ic.mean()) if df.rank_ic.notna().any() else None,
                         'icir':float(df.rank_ic.mean()/std) if std>1e-12 else None,
                         'top_decile_10d_excess':float(df.top_decile_10d_excess.mean()) if df.top_decile_10d_excess.notna().any() else None,

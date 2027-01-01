@@ -9,13 +9,27 @@ import pandas as pd
 
 from src.proj import Base, DB, Dates
 from src.proj.db.io.output_lock import output_lock
+from src.shared.numeric.return_version import RETURN_VERSION, require_current_returns
 
 from .validation import validate_cross_section, validate_factor_dates
 
 if TYPE_CHECKING:
     from .factor_calc import FactorCalculator, MarketFactorCalculator
 
-__all__ = ['publish_cross_section', 'publish_market_history', 'publish_stats', 'replace_market_dates']
+__all__ = ['merge_stats', 'publish_cross_section', 'publish_market_history', 'publish_stats', 'replace_market_dates']
+
+
+def merge_stats(old: pd.DataFrame, new: pd.DataFrame, source: str) -> pd.DataFrame:
+    """Merge freshly computed rows only into a compatible history under the output lock."""
+    from src.shared.numeric.factor_groups import GROUPING_VERSION
+
+    if len(old):
+        require_current_returns(old, source)
+    if 'return_version' in new:
+        require_current_returns(new, source)
+    current = new.assign(grouping_version=GROUPING_VERSION, return_version=RETURN_VERSION)
+    return (pd.concat([old, current], ignore_index=True).drop_duplicates('date', keep='last')
+            .sort_values('date', ignore_index=True))
 
 
 def publish_stats(
@@ -32,17 +46,14 @@ def publish_stats(
     if dates.empty:
         return Dates()
 
-    from src.shared.numeric.factor_groups import GROUPING_VERSION
     new_df = getattr(factor.Factor(dates) , f'{stats_type}_stats')()
     if new_df.empty and not require_complete:
         return Dates()
     validate_factor_dates(new_df, dates, f'{factor.factor_name} {stats_type} stats',
                           allow_missing=not require_complete)
-    new_df['grouping_version'] = GROUPING_VERSION
     with output_lock(DB.path(f'factor_stats_{stats_type}', factor.db_key)):
         old_df = DB.load(f'factor_stats_{stats_type}', factor.db_key, vb_level='never')
-        df = pd.concat([old_df , new_df]).drop_duplicates(subset = ['date'] , keep = 'last').\
-            sort_values('date').reset_index(drop = True)
+        df = merge_stats(old_df, new_df, f'{factor.db_key}/{stats_type}')
         if save is None:
             if not DB.save(df, f'factor_stats_{stats_type}', factor.db_key,
                            indent=factor.indent + 1, vb_level=factor.vb_level):

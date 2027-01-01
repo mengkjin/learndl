@@ -425,17 +425,25 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
         Compute n-day compounded forward returns for each (secid, date).
 
         Returns a DataBlock aligned to (secid, date) with the ``'ret'`` feature
-        representing the product of daily returns over the ``[lag, lag+nday)``
+        representing the product of (1 + simple return), less one, over the ``[lag, lag+nday)``
         window after each date.  ``lag`` must be >= 1 to avoid look-ahead bias.
         """
         assert lag > 0 , f'lag must be positive : {lag}. If you want to use next day\'s return, set lag = 1'
+        if nday < 1:
+            raise ValueError('nday must be positive')
         dates = Dates(date)
         date_min = self.td(dates.min , -10)
         date_max = self.td(dates.max , nday + lag + 10)
-        full_date = self.td_within(date_min , date_max)
-        blk = self.get_returns_block(date_min , date_max).align(secid , full_date , [ret_type])
-        values = torch.nn.functional.pad(blk.values[:,lag:] , (0,0,0,0,0,lag) , value = torch.nan).unfold(1 , nday , 1).exp().prod(dim = -1) - 1
-        blk.update(values = values , date = full_date[:values.shape[1]] , feature = ['ret']).align_date(dates.dates , inplace = True)
+        full_date = self.td_within(date_min, date_max, updated=True)
+        if len(full_date) < lag + nday:
+            # No complete window, including a single request near the market cutoff.
+            return DataBlock(torch.full((len(secid), len(dates), 1, 1), torch.nan), secid, dates.dates, ['ret'])
+        blk = self.get_returns_block(date_min, int(full_date[-1])).align(secid, full_date, [ret_type])
+        gross = blk.values[:, lag:] + 1
+        values = gross.unfold(1, nday, 1).prod(dim=-1) - 1
+        # A window at T uses daily offsets lag..lag+nday-1. Reindexing restores
+        # the immature tail as NaN without padding or skipping missing sessions.
+        blk.update(values=values, date=full_date[:values.shape[1]], feature=['ret']).align_date(dates.dates, inplace=True)
         return blk
     
     def ffmv(self , secid : np.ndarray , date : Base.intDates , prev = True) -> DataBlock:

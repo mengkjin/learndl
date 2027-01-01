@@ -7,6 +7,7 @@ from typing import TypedDict
 import unittest
 from unittest.mock import Mock, patch
 import numpy as np
+from src.shared.numeric.return_version import RETURN_VERSION
 import pandas as pd
 import torch
 from src.data.preprocess.factor_sequence.schema import BuildConfig, EVENTS, KEYS
@@ -479,6 +480,7 @@ class ModelTests(unittest.TestCase):
             (path / "runs.json").write_text(json.dumps(runs))
             np.savez(
                 path / "realized_returns.npz",
+                return_version=RETURN_VERSION,
                 values=np.array([0.1, 0.2, 0.3])[:, None, None, None],
                 secids=[1, 2, 3],
                 dates=[20240102],
@@ -643,6 +645,7 @@ class ServerSuiteTests(unittest.TestCase):
                     dict(
                         date=np.arange(len(ics)) + idx * 2,
                         rank_ic=ics,
+                        return_version=RETURN_VERSION,
                         top_decile_10d_excess=ics,
                         n=[60] * len(ics),
                     )
@@ -654,6 +657,10 @@ class ServerSuiteTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "gaps/overlap"):
                 aggregate(folders, root, [0, 1, 2, 3])
+            daily = folders[-1] / 'training/m_daily.csv'
+            pd.read_csv(daily).drop(columns='return_version').to_csv(daily, index=False)
+            with self.assertRaisesRegex(ValueError, 'return_version'):
+                aggregate(folders, root, [0, 1, 2])
 
     def test_suite_failure_is_recorded_and_stops(self):
         from src.res.model.experiment.factor_sequence import server_suite as suite

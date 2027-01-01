@@ -454,6 +454,24 @@ df = DATAVENDOR.get_fin_yoy(expr, date, lastn=4)
 df = DATAVENDOR.get_fin_qoq(expr, date, lastn=4)
 ```
 
+### Forward returns
+
+`DATAVENDOR.nday_fut_ret` uses the Torch product of `1 + r` minus one for simple
+daily close or VWAP returns, at trading offsets `lag` through `lag + nday - 1`.
+With the default 10 and 2 the price endpoints are T+1 and T+11. A missing
+daily return propagates. The last required session must have arrived, even
+for a request shorter than the horizon. This change does not regenerate
+training labels or change portfolio execution.
+
+The daily block forward-fills adjusted quotes, unlike the adjacent-quote
+query above. A carried halt contributes zero until resumption. The existing
+fill can also extend past delisting or lack an anchor after a long gap.
+Close may use the persisted IPO reference on the listing day. VWAP has no
+such substitution. Check these cases separately when validating endpoints.
+
+For historical statistics and reports follow the
+[forward return cutover](factor_engine.md#forward-return-cutover).
+
 All underlying singletons are accessible as class attributes:
 `DATAVENDOR.TRADE`, `DATAVENDOR.RISK`, `DATAVENDOR.BS`, `DATAVENDOR.IS`,
 `DATAVENDOR.CF`, `DATAVENDOR.INDI`, `DATAVENDOR.FINA`, `DATAVENDOR.ANALYST`,

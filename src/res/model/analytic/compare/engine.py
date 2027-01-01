@@ -24,7 +24,7 @@ def compare_models(models, *, config=None, output_dir=None, display=True, genera
     inputs = load_inputs(list(models), config, diagnostics=diagnostics if allow_partial else None)
     result = CompareResult(summary=pd.DataFrame({'model': [m.name for m in inputs]}))
     result.metadata = {'config': asdict(config), 'sources': [
-        {'model': m.name, 'excel': str(m.excel),
+        {'model': m.name, 'excel': str(m.excel), 'return_version': m.return_version or ('unversioned' if m.ic is not None else None),
          'inference_dir': str(m.inference_dir) if m.inference_dir else None,
          'hidden_model_num': m.hidden_model_num} for m in inputs],
         'methodology': {

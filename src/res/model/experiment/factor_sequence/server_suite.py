@@ -20,6 +20,7 @@ import sys
 import time
 import traceback
 import pandas as pd
+from src.shared.numeric.return_version import RETURN_VERSION, require_current_returns
 from src.res.model.bindings import factories
 from src.data.preprocess.factor_sequence.bundle import write_json, load, file_digest
 from src.res.model.experiment.factor_sequence.pipeline import available_splits
@@ -80,7 +81,10 @@ def aggregate(fold_directories, output, expected_dates):
             if key in keys:
                 raise ValueError('Duplicate model/seed/variant in a fold')
             keys.add(key)
-            groups.setdefault(key,[]).append(pd.read_csv(training/f"{run['name']}_daily.csv"))
+            path = training/f"{run['name']}_daily.csv"
+            frame = pd.read_csv(path)
+            require_current_returns(frame, str(path))
+            groups.setdefault(key, []).append(frame)
         if expected_keys is None:
             expected_keys=keys
         elif keys!=expected_keys:
@@ -97,7 +101,7 @@ def aggregate(fold_directories, output, expected_dates):
         daily.to_csv(target,index=False)
         summaries.append(dict(model=key[0],seed=key[1],variant=json.loads(key[2]),
             start=int(daily.date.min()),end=int(daily.date.max()),dates=len(daily),ic_dates=len(ic),
-            rank_ic=float(ic.mean()) if len(ic) else None,
+            return_version=RETURN_VERSION, rank_ic=float(ic.mean()) if len(ic) else None,
             icir=float(ic.mean()/std) if std>1e-12 else None,
             top_decile_10d_excess=float(top.mean()) if len(top) else None,
             stock_date_samples=int(daily.n.sum()),daily_file=target.name,

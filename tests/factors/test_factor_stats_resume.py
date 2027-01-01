@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from pyarrow import feather
 
+from src.shared.numeric.return_version import RETURN_VERSION
 from src.proj import CALENDAR, Const
 from src.res.factor.analytic.factor_perf import FactorPerfTest
 from src.res.factor.core.classes.stock_factor import CacheFactorStats, FactorStats, StockFactor
@@ -25,7 +26,7 @@ class FactorStatsResumeTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.path = self.root / 'factor_perf_test' / 'factor_stats'
+        self.path = self.root / 'factor_perf_test' / 'factor_stats' / RETURN_VERSION
         self.dates = np.array([20260105, 20260112, 20260119])
         self.required = FactorPerfTest.required_group_stats()
         for name in ('ic', 'ic_indus', 'style_corr'):
@@ -68,6 +69,14 @@ class FactorStatsResumeTest(unittest.TestCase):
         loaded = FactorStats('ic')
         loaded.load(original.parent)
         pd.testing.assert_frame_equal(loaded.get_stat(params), round_trip)
+
+    def test_prior_return_namespace_cannot_supply_saved_dates(self):
+        self.groups()
+        np.testing.assert_array_equal(self.saved(), self.dates)
+        for child in self.path.iterdir():
+            child.rename(self.path.parent / child.name)
+        self.assertEqual(self.saved().size, 0)
+        self.assertEqual(FactorPerfTest(test_path=self.root).factor_stats_resume_path, self.path)
 
     def test_unversioned_history_is_not_complete(self):
         self.groups(old=True)
