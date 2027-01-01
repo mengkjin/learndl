@@ -339,12 +339,9 @@ class TradeDataAccess(DateDataAccess):
             Intra-day return: ``close / open - 1``.
         ``'overnight'``
             Overnight return: ``open / prev_close - 1``.
-        ``'vwap'``
-            VWAP-to-VWAP return computed via ``pct_change`` on
-            adjfactor-adjusted VWAP series.
-        ``'open'``
-            Open-to-open return computed via ``pct_change`` on
-            adjfactor-adjusted open series.
+        ``'vwap'``, ``'open'``
+            Same adjusted quote on consecutive exchange sessions. Missing
+            endpoints stay missing, including the first quote after a gap.
 
         When ``pivot=True`` (default) returns a (date × secid) wide DataFrame.
         When ``mask=True`` applies listing-date masking.
@@ -359,18 +356,27 @@ class TradeDataAccess(DateDataAccess):
             rets = self.get_quotes(start , end , ['open' , 'preclose'] , mask = False , pivot = False)
             rets[symbol] = rets['open'] / rets['preclose'] - 1
         elif return_type in ['vwap' , 'open']:
-            price_symbol = 'vwap' if return_type == 'vwap' else 'open'
-            rets = self.get_quotes(CALENDAR.td(start , -1) , end , ['adjfactor' , price_symbol] , mask = False , pivot = False).reset_index('date')
-            rets['adjfactor'] = rets['adjfactor'].groupby('secid').ffill().fillna(1)
-            rets['adjp'] = rets[price_symbol] * rets['adjfactor']
-            rets[symbol] = rets['adjp'].pct_change(fill_method=None)
-            rets = rets[rets['date'] >= start].reset_index().set_index(['date' , 'secid']).sort_index()
+            # get_quotes already applies the daily factor (missing factor = 1).
+            # Match by exchange date, never by the previous available observation.
+            quotes = self.get_quotes(CALENDAR.td(start, -1), end, ['adjfactor', return_type])
+            dates = quotes.index.get_level_values('date')
+            rets = quotes.loc[dates >= start].copy()
+            price = quotes[return_type].astype(float)
+            price = price.where(np.isfinite(price) & (price > 0))
+            previous = pd.MultiIndex.from_arrays([
+                CALENDAR.offset(rets.index.get_level_values('date').to_numpy(), -1, 'td'),
+                rets.index.get_level_values('secid'),
+            ], names=['date', 'secid'])
+            rets['adjp'] = price.reindex(rets.index)
+            rets[symbol] = rets['adjp'] / price.reindex(previous).to_numpy() - 1
         else:
             raise KeyError(return_type)
-        if pivot: 
-            rets = rets.pivot_table(symbol , 'date' , 'secid')
-        rets = INFO.mask_list_dt(rets , mask)
-        return rets
+        if pivot:
+            if return_type in ('open', 'vwap'):
+                rets = rets[symbol].unstack('secid')
+            else:
+                rets = rets.pivot_table(symbol, 'date', 'secid')
+        return rets if rets.empty else INFO.mask_list_dt(rets, mask)
     
     def get_volumes(
         self , start : Base.intDate , end : Base.intDate ,
@@ -407,12 +413,14 @@ class TradeDataAccess(DateDataAccess):
     ) -> pd.DataFrame:
         """Return the cap-weighted market return series indexed by date."""
         rets = self.get_returns(start , end , return_type = return_type , mask = False , pivot = False)
-        circ = self.get_mv(start , end , mv_type = 'circ_mv' , pivot = False)
-        rets = rets.merge(circ , on = ['date' , 'secid'])
-        rets['mv_change'] = rets['pctchange'] * rets['circ_mv']
-        mkt_ret : pd.Series | Any = rets.groupby('date').apply(lambda x,**kwg:(x['mv_change']).sum()/x['circ_mv'].sum() , include_groups = False)
-        return mkt_ret.rename('market').to_frame()
-    
+        weight = self.get_mv(start, end, mv_type='circ_mv', prev=True, pivot=False)['circ_mv']
+        weight = weight.reindex(rets.index).astype(float)
+        returns = rets['pctchange'].astype(float)
+        weight = weight.where(np.isfinite(returns) & np.isfinite(weight) & (weight > 0))
+        total = weight.groupby(level='date').sum(min_count=1)
+        change = (returns * weight).groupby(level='date').sum(min_count=1)
+        return (change / total).rename('market').to_frame()
+
     def get_market_amount(
         self , start : Base.intDate , end : Base.intDate
     ) -> pd.DataFrame:

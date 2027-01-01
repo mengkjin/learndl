@@ -216,6 +216,20 @@ TRADE.get_market_return(start, end)
 TRADE.get_market_amount(start, end)
 ```
 
+Open and VWAP returns use the same DB-mapped security on the immediately
+preceding exchange session, including for the first requested date. Each
+quote uses its own adjustment factor once (missing factor defaults to one).
+A missing row, nonpositive or nonfinite price breaks the pair. An IPO or
+resumption without a prior quote has no return. A partial suspension with
+valid quotes can form a pair. This query does not carry halted prices like
+the portfolio panel. Long output retains the quote, source factor, adjusted
+price `adjp` and `pctchange` in decimal units. Wide output pivots the return.
+The optional 21-session listing mask applies after calculation.
+Close uses reported percentage change divided by 100. Intraday and overnight
+use close/open and open/preclose respectively, less one. Market returns
+weight only finite returns by positive finite prior-session floating cap,
+with a missing result if no weight qualifies.
+
 ### `INFO` — `InfoDataAccess` (`util/stock_info.py`)
 ```python
 from src.data.util import INFO
