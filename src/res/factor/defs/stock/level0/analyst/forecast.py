@@ -44,7 +44,8 @@ def val_cagr(
     return cagr
 
 def valtop_estimate(date : int , year : int , val : ValType, n_month : int = 12 , lag_month : int = 0):
-    v = DATAVENDOR.ANALYST.get_val_est(date , year , val , n_month , lag_month) * 1e4
+    """Divide the annual consensus in CNY by the lagged market cap in CNY."""
+    v = DATAVENDOR.ANALYST.get_val_est(date , year , val , n_month , lag_month)
     td = DATAVENDOR.td(DATAVENDOR.CALENDAR.cd(date , -30 * lag_month))
     mv = DATAVENDOR.TRADE.get_val(td).set_index('secid')['total_mv']
     return v / mv

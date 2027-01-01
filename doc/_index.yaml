@@ -172,6 +172,19 @@
     - src/ops/terminal/
     - configs/preference/shell.yaml
 
+- doc: doc/workflows/consensus_repair.md
+  sources:
+    - src/data/loader/analyst.py
+    - src/data/download/tushare/task/t03_analyst.py
+    - src/data/download/tushare/task/t01_daily.py
+    - src/data/download/tushare/basic/backup_data.py
+    - src/res/factor/defs/stock/level0/analyst/
+    - src/res/factor/defs/pooling/level0/weighted/event_momentum.py
+    - src/res/factor/loader/blocks.py
+    - src/data/preprocess/factor_sequence/
+    - tests/data/consensus_diagnostics.py
+    - tests/data/test_consensus_diagnostics.py
+    - tests/data/test_consensus_formulas.py
 - doc: doc/modules/data_pipeline.md
   sources:
     - tests/data/test_forward_returns.py

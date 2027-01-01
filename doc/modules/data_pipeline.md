@@ -400,6 +400,15 @@ ANALYST.get_val_ftm(date, val)                   # forward-twelve-months estimat
 ANALYST.target_price(date)                       # consensus target price
 ```
 
+<a id="consensus-audit"></a>
+#### 分析师一致预期审计
+
+按截止日向前取 `30 × n_month` 自然日，含两端。机构、证券和季度内各字段取最后非缺失值，同日沿用输入顺序。按该组最新报告日计算 180 自然日半衰期，按指标剔除缺失预测及其权重，保留零和负值。无有效值或权重和为零时返回 NaN。
+
+`get_val_est` 把收入、营业利润、利润总额、净利润从万元转为元一次。年度比率直接除以元市值。FTM 按滞后截止日的自然月 m 使用 `((12-m) × 本年 + m × 次年) / 12`，单年有效时全取该年，两年均缺时保留缺失。
+
+在独立进程运行 `.venv/bin/python -B -m tests.data.consensus_diagnostics`，逐日核对 23 个预测及 4 个修订因子。详见[样本结果、数据来源与历史修复方案](../workflows/consensus_repair.md)。存量和新值混用会形成断点，审计命令只写新的诊断目录。
+
 ### `MKLINE` — `MinKLineAccess` (`loader/min_kline.py`)
 ```python
 from src.data.loader import MKLINE

@@ -15,7 +15,7 @@ from src.proj import CALENDAR , DB
 
 from .access import DateDataAccess
 
-__all__ = ['ANALYST']
+__all__ = ['ANALYST', 'AnalystDataAccess', 'AnalystVal']
 
 AnalystVal : TypeAlias = Literal['sales' , 'np' , 'tp' , 'op' , 'eps' , 'roe']
 
@@ -68,7 +68,11 @@ class AnalystDataAccess(DateDataAccess):
             for key , value in filter_kwargs.items():
                 df = df.query(f'{key} == @value')
             reports.append(df)
-        df = pd.concat([rep for rep in reports if not rep.empty]).astype({'report_date':int}).reset_index(drop = True)
+        selected = [rep for rep in reports if not rep.empty]
+        if reports and not selected:
+            # The window has reports, but none cover the requested fiscal year.
+            return reports[0].reset_index(drop=True)
+        df = pd.concat(selected).astype({'report_date':int}).reset_index(drop = True)
         if latest:
             df = df.sort_values(['secid' , 'report_date']).groupby(['secid' , 'org_name' , 'quarter']).last().reset_index(drop = False)
         return df
@@ -79,10 +83,16 @@ class AnalystDataAccess(DateDataAccess):
         Compute an exponentially decay-weighted mean of ``col`` within each secid.
 
         Weights decay with a half-life of ``half_life`` calendar days relative
-        to the reference date ``end``.
+        to the reference date ``end``. Only institutions reporting this field
+        contribute weight. An observed zero is a valid estimate.
         """
-        df = df.assign(_w = np.exp(-np.log(2) * CALENDAR.diff_days_array(end , df['report_date'] , 'cd') / half_life))
-        return df.groupby('secid').apply(lambda x,**kwg:(x[col] * x['_w']).sum() / x['_w'].sum() , include_groups = False)
+        age = CALENDAR.diff_days_array(end, df['report_date'], 'cd')
+        weights = np.exp(-np.log(2) * age / half_life)
+        values = df[col].to_numpy(dtype=float, na_value=np.nan)
+        valid_weights = np.where(np.isnan(values), np.nan, weights)
+        totals = (df.assign(_wx=values * valid_weights, _w=valid_weights)
+                  .groupby('secid')[['_wx', '_w']].sum(min_count=1))
+        return totals['_wx'] / totals['_w'].where(totals['_w'] > 0)
 
     @staticmethod
     def val_multiplier(val : str):
@@ -102,6 +112,8 @@ class AnalystDataAccess(DateDataAccess):
         col = {'sales' : 'op_rt' , 'np' : 'np' , 'tp' : 'tp' , 'op' : 'op_pr' , 'eps' : 'eps' , 'roe' : 'roe'}[val]
         multiplier = self.val_multiplier(val)
         df = self.get_trailing_reports(date , n_month , latest = True , quarter = f'{year}Q4')
+        if df.empty:
+            return pd.Series(index=pd.Index([], name='secid', dtype=int), dtype=float)
         est = self.weighted_val(df , date , col) * multiplier
         return est
     
@@ -111,17 +123,18 @@ class AnalystDataAccess(DateDataAccess):
 
         Interpolates between the current-year and next-year annual estimates
         using the number of remaining months in the current fiscal year as weights.
-        Missing estimates are forward-filled from the other year.
+        The lagged calendar month determines the fiscal years and weights.
+        A single observed year receives full weight.
         """
         date = CALENDAR.cd(date , -30 * lag_month)
         month = date // 100 % 100
         year = date // 10000
         val0 = self.get_val_est(date , year , val , n_month)
         val1 = self.get_val_est(date , year + 1 , val , n_month)
-        ftm = pd.concat([val0 , val1] , axis = 1).rename(columns = {0 : 'val0' , 1 : 'val1'})
-        ftm['val0'] = ftm['val0'].fillna(ftm['val1'])
-        ftm['val1'] = ftm['val1'].fillna(ftm['val0'])
-        return (12 - month) * ftm['val0'] + month * ftm['val1']
+        ftm = pd.concat({'current': val0, 'following': val1}, axis=1)
+        current, following = ftm['current'], ftm['following']
+        blended = ((12 - month) * current + month * following) / 12
+        return blended.where(current.notna() & following.notna(), current.fillna(following))
     
     def target_price(self , date : int , n_month : int = 12 , lag_month : int = 0):
         """
