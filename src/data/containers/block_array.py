@@ -65,7 +65,8 @@ def from_polars(cls: type[DataBlock], df : pl.DataFrame | None) -> DataBlock:
         .collect()
     )
     trace_block('from-polars joined', dense=values)
-    values = values.to_numpy()
+    # Listing masks and other tensor transforms mutate the dense values in place.
+    values = values.to_numpy(writable=True)
     trace_block('from-polars numpy', array=values)
     values = torch.from_numpy(values)
     try:
@@ -89,7 +90,7 @@ def from_polars(cls: type[DataBlock], df : pl.DataFrame | None) -> DataBlock:
         del values
         values = torch.from_numpy(
             grid_lazy.join(unique.lazy(), on=keys, how='left').sort(keys)
-            .select(feature).collect().to_numpy()
+            .select(feature).collect().to_numpy(writable=True)
         ).reshape(secid.len(), date.len(), inday.len(), len(feature))
     trace_block('from-polars tensor', tensor=values)
     block = cls(values , secid.to_numpy() , date.to_numpy() , feature)

@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from contextlib import closing
 from hashlib import sha256
-from itertools import chain
+from itertools import chain, groupby
 import json
 import os
 from pathlib import Path
@@ -30,11 +30,12 @@ from src.data.loader.financial_versions import active_financial_versions
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.res.derived.labels import ClassicLabelsUpdater
 from src.data.util import DataBlock
-from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
+from src.proj import CALENDAR, Const, DB, Logger, MACHINE, PATH
 from src.res.factor.calculator import FactorCalculator
 from src.res.factor.calculator.factor_calc import existing_factor_inputs
 from src.res.factor.defs.stock.level1.behavior import momentum_umr_new
 from src.res.risk.cne5 import TuShareCNE5_Calculator
+from . import financial_returns
 from .financial_archive import issuer_additions, replay_conflict_archive
 from .financial_journal import REPLAY_REVISION as _FULL_REVISION
 from .financial_conflicts import audit_conflicts, audit_focus, verify_focus
@@ -116,7 +117,9 @@ def _full_groups() -> dict[str, list[str]]:
     """The six FCFE factors share one pass with the rest of the independent calculators."""
     groups = _groups(False)
     # DTOP only uses trading data. Event-adjusted UMR reads financial/disclosure.
-    base = set(groups['values']) | set(_groups(True)['values']) | set(momentum_umr_new.__all__)
+    base = set(groups['values']) | set(_groups(True)['values'])
+    # The four event-adjusted UMRs neutralize against CNE5 industry and size.
+    groups['residuals'] = [*_RESIDUALS, *momentum_umr_new.__all__]
     groups['values'] = sorted(base - {'dtop_rank3y'})
     names = list(chain.from_iterable(groups.values()))
     if len(names) != len(set(names)) or not set(_INCOME_REVIEW_START).issubset(names):
@@ -124,7 +127,7 @@ def _full_groups() -> dict[str, list[str]]:
     return groups
 
 
-def _full_inventory(ledger: Repair) -> None:
+def _full_inventory(ledger: Repair, *, adjusted: bool = False) -> None:
     """Freeze existing history and fill only interior calendar gaps with live trading inputs."""
     through = ledger.read('scope', 'cutoff')
     if through is None:
@@ -135,7 +138,20 @@ def _full_inventory(ledger: Repair) -> None:
     trades = set(map(int, DB.dates('trade', 'day_val').slice(end=through)))
     if not trades:
         raise RuntimeError('Financial replay requires a nonempty trading calendar')
+    from src.ops.financial_version_replay import _IsolatedCheckpoint
+
     groups = _full_groups()
+    reviewed = isinstance(ledger.guard, _IsolatedCheckpoint)
+    if reviewed:
+        groups['values'] = sorted([*groups['values'], *financial_returns.MARKET_FACTORS])
+        groups['residuals'].extend(financial_returns.EVENT_FACTORS)
+    if adjusted:
+        from .financial_adjustments import PRICE_FACTORS
+
+        if not reviewed:
+            raise ValueError('Adjusted factor inventory requires isolation')
+        groups['values'] = sorted(set(groups['values']).difference(PRICE_FACTORS))
+        groups['components'] = sorted(set(groups['components']).union(PRICE_FACTORS))
     values, gaps, absent = {}, {}, []
     for name in chain.from_iterable(groups.values()):
         ledger.guard(item=f'inventory/{name}')
@@ -161,11 +177,14 @@ def _full_inventory(ledger: Repair) -> None:
     # stages were retired, so collect those obligations from the producer,
     # without consulting either old financial replay. FCFE is replayed in full.
     stats, blocks = _formula_pending(ledger.guard, False, phase='inventory')
-    from src.ops.financial_version_replay import _IsolatedCheckpoint
-
-    if isinstance(ledger.guard, _IsolatedCheckpoint):
+    extra = {}
+    if reviewed:
         ledger.guard.verify_formula_carry(formula_carry_identity(through, stats, blocks))
-    ledger.mark('scope', 'manifest', {'through': through, 'groups': groups, 'values': values,
+        inventory = financial_returns.statistics_inventory()
+        for name in inventory:
+            FactorCalculator.get(name)
+        extra['return_stats'] = inventory
+    ledger.mark('scope', 'manifest', {**extra, 'through': through, 'groups': groups, 'values': values,
                                       'pending_stats': stats, 'pending_blocks': blocks,
                                       'gaps': gaps, 'unpublished': absent})
     detail = (f'Full financial inventory through {through}: {len(values)} factors, '
@@ -211,7 +230,11 @@ def _formula_pending(guard, recovery, *, phase='values', source: Path | None = N
             if recovery:
                 selected = {day for day in selected if day >= factor.init_date}
             if not finished:
-                for period, stored in factor.stats_stored_dates().items():
+                # Date inventory is valid even when historical returns may no longer be read.
+                stored_dates = (financial_returns.statistics_dates(factor.db_key)
+                                if source is not None or isinstance(guard, _IsolatedCheckpoint)
+                                else factor.stats_stored_dates())
+                for period, stored in stored_dates.items():
                     done = (stat_receipt_dates(db, [('stats', 'stats-plan', name)], name, period)
                             if extension is None else set())
                     missing = sorted(selected.intersection(map(int, stored)) - done)
@@ -408,43 +431,55 @@ def _prior_risk(ledger, *, inherit_legacy=True) -> tuple[list[int], list[int]]:
 
 
 def _estimation_digest(frame: pd.DataFrame) -> str:
-    """Bind the ordered security keys, sample flags and WLS weights to the next regression."""
-    values = pd.util.hash_pandas_object(frame[['estuniv', 'weight']], index=True)
-    return sha256(values.to_numpy().tobytes()).hexdigest()
+    """Bind security order and every regression input, including the industry mask."""
+    values = pd.util.hash_pandas_object(frame.astype(float), index=True)
+    return sha256(json.dumps(list(frame.columns)).encode() + values.to_numpy().tobytes()).hexdigest()
 
 
-def _repair_estuniv(model: TuShareCNE5_Calculator, ledger: Repair, day: int, frame: pd.DataFrame) -> bool:
-    """Apply the ST delta only. Keep unrelated historical membership and weight differences visible."""
-    estimates = model.get_estuniv(day)
-    for table in (frame, estimates):
-        if (table.empty or not table.index.is_unique or table.index.hasnans
-                or not table.estuniv.isin([0, 1]).all() or not np.isfinite(table.weight).all()):
-            raise ValueError(f'Invalid CNE5 estimation universe at {day}')
-    if not frame.index.isin(estimates.index).all():
-        raise ValueError(f'Missing CNE5 estimation keys at {day}')
-    aligned = estimates.reindex(frame.index)
-    excluded = frame.index.isin(DATAVENDOR.INFO.get_data_exclusions(day)['secid'])
-    previously = frame.index.isin(DATAVENDOR.INFO.get_st(day)['secid'])
-    if aligned.estuniv[excluded].any():
+def _record_exposure(ledger: Repair, day: int, frame: pd.DataFrame, previous: pd.DataFrame | None) -> None:
+    """Audit the complete recomputation before its write intent. Preserve the original delta on retry."""
+    industry = Const.Factor.RISK.indus
+    if (frame.empty or not frame.index.is_unique or frame.index.hasnans
+            or list(frame.columns) != ['estuniv', 'weight', *Const.Factor.RISK.common]
+            or not frame.estuniv.isin([0, 1]).all() or not frame.market.eq(1).all()
+            or not np.isfinite(frame.to_numpy()).all() or frame.weight.lt(0).any()
+            or not frame[industry].isin([0, 1]).all().all() or frame[industry].sum(axis=1).gt(1).any()):
+        raise ValueError(f'Invalid CNE5 estimation or exposure at {day}')
+    if frame.estuniv[frame.index.isin(DATAVENDOR.INFO.get_data_exclusions(day)['secid'])].any():
         raise ValueError(f'Excluded CNE5 securities remain eligible at {day}')
-    # A historical quote correction can also change calc_estuniv. Do not
-    # introduce such a name solely because today's input coverage is better.
-    revised = frame.estuniv.where(~(excluded | previously), aligned.estuniv).astype(frame.estuniv.dtype)
-    changed = revised.ne(frame.estuniv)
-    added = frame.index[changed & revised.eq(1)]
-    removed = frame.index[changed & revised.eq(0)]
-    frame['estuniv'] = revised
     digest = _estimation_digest(frame)
     existing = ledger.read('st_estuniv', str(day))
-    if existing is None:
-        ledger.mark('st_estuniv', str(day), dict(
-            digest=digest, added=list(map(int, added)), removed=list(map(int, removed)),
-            retained=list(map(int, frame.index[revised.ne(aligned.estuniv)])),
-            weight_differences=int(frame.weight.ne(aligned.weight).sum()),
-        ))
-    elif existing['digest'] != digest:
-        raise ValueError(f'CNE5 estimation input changed during resume at {day}')
-    return bool(changed.any())
+    if existing is not None:
+        if existing['digest'] != digest:
+            raise ValueError(f'CNE5 estimation input changed during resume at {day}')
+        return
+    if previous is None:
+        previous = frame  # The causal seed is computed in memory and never published.
+    if (not previous.index.is_unique or previous.index.hasnans or not previous.columns.is_unique
+            or set(previous.columns) != set(frame.columns)):
+        raise ValueError(f'Invalid baseline CNE5 exposure at {day}')
+    if len(previous.index.symmetric_difference(frame.index)):
+        # Never silently align away a changed listing or symbol. Require explicit
+        # roster approval even when numerical review can be deferred.
+        from src.ops.financial_version_replay import check_factor_difference
+
+        check_factor_difference('cne5_universe', day, previous.market, frame.market)
+    shared = frame.index.intersection(previous.index)
+    old = previous.loc[shared, frame.columns]
+    new = frame.loc[shared]
+    for name in frame.columns:
+        if not old[name].eq(new[name]).all():
+            compare_values(ledger.guard, f'cne5_{name}', day, old[name], new[name])
+    before = previous.index[previous.estuniv.eq(1)]
+    after = frame.index[frame.estuniv.eq(1)]
+    ledger.mark('st_estuniv', str(day), dict(
+        digest=digest, added=list(map(int, after.difference(before))), removed=list(map(int, before.difference(after))),
+        introduced=list(map(int, frame.index.difference(previous.index))),
+        dropped=list(map(int, previous.index.difference(frame.index))),
+        weight_differences=int(old.weight.ne(new.weight).sum()),
+        industry_changes=int(old[industry].ne(new[industry]).any(axis=1).sum()),
+        unclassified=list(map(int, frame.index[frame[industry].sum(axis=1).eq(0)])),
+    ))
 
 
 def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_only=False,
@@ -457,6 +492,8 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
     if full:
         if handoff or inherit_legacy or exposure_only:
             raise RuntimeError('Full CNE5 rebuild cannot inherit legacy receipts')
+        model.strict_history = True
+        DATAVENDOR.clear_all()
         last = full_through
     first = max(start, model.START_DATE)
     exposure = ledger_for('exposure')
@@ -475,7 +512,7 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
                      'prior': prior, 'inherited': inherited}
             if full_through is not None:
                 if reviewed:
-                    scope['st_estuniv_v1'] = [first, full_through]
+                    scope['full_cne5_v1'] = [first, full_through]
                 # Both regression outputs may be absent together. Production
                 # CNE5 requires every trading day from START_DATE, including
                 # the first one (its prior exposure is bootstrapped by calc_model).
@@ -483,6 +520,8 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
                 missing = sorted(expected.difference(scope['exposures']))
                 if missing:
                     raise RuntimeError(f'Missing {len(missing)} CNE5 exposures, sample={missing[:5]}')
+                if (set(scope['exposures']) | set(scope['regressions'])) - expected:
+                    raise RuntimeError('Unexpected CNE5 date outside the frozen trading calendar')
                 scope['regression_gaps'] = sorted(expected.difference(scope['regressions']))
                 scope['regressions'] = sorted(expected.union(scope['regressions']))
             ledger.mark('scope', 'chronology', scope)
@@ -499,22 +538,22 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
             if reviewed:
                 previous = CALENDAR.td(following, -1).as_int()
                 if previous < first:
-                    # The first regression can have a stored seed or a model
-                    # bootstrap. Neither may publish outside the frozen scope.
-                    seed = model.get_exposure(previous, read=True).copy()
-                    _repair_estuniv(model, ledger, previous, seed)
-                    model.exposure.add(seed, previous)
+                    model.exposure.trim(previous)
+                    seed = model.get_exposure(previous)
+                    _record_exposure(ledger, previous, seed, None)
                 expected = ledger.read('st_estuniv', str(previous))
 
                 def audit(frame: pd.DataFrame, traded: pd.Series, sample: pd.Index) -> None:
                     if not expected or _estimation_digest(frame) != expected['digest']:
                         raise ValueError(f'Unverified CNE5 exposure {previous} for {following}')
-                    if not frame.index[frame.estuniv.eq(1) & traded].equals(sample):
+                    if not model.regression_sample(frame, traded).equals(sample):
                         raise ValueError(f'Incorrect CNE5 regression sample at {following}')
                     active = frame.index[traded]
+                    excluded = active.intersection(frame.index[frame.estuniv.eq(1)]).difference(sample)
                     ledger.mark('st_sample', str(following), dict(
                         exposure=previous, size=len(sample), rows=len(frame),
-                        added=list(map(int, active.intersection(expected['added']))),
+                        added=list(map(int, sample.intersection(expected['added']))),
+                        skipped=list(map(int, excluded)),
                         removed=list(map(int, active.intersection(expected['removed']))),
                     ))
 
@@ -539,12 +578,20 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
 
         def update(day):
             frame = DB.load('models', 'tushare_cne5_exp', day).set_index('secid')
-            if reviewed:
-                guard(item=f'{day}/estuniv')
-                if _repair_estuniv(model, ledger, day, frame):
-                    changed.add(day)
+            if full:
+                guard(item=f'{day}/full_exposure')
+                model.exposure.trim(day)
+                rebuilt = model.get_exposure(day)
+                if reviewed:
+                    _record_exposure(ledger, day, rebuilt, frame)
+                ledger.mark('exposure_writes', str(day))
+                _publish(ledger, rebuilt, 'models', 'tushare_cne5_exp', day)
+                # Require the next WLS to consume the persisted partition, including on resume.
+                model.exposure.trim(day)
+                DATAVENDOR.data_storage_control()
+                return
             keys = ['leverage', 'earnings_yield', 'growth']
-            if full or (regressions and any(int(d) in regressions for d in CALENDAR.trailing(day, 253, 'td')[:-1])):
+            if regressions and any(int(d) in regressions for d in CALENDAR.trailing(day, 253, 'td')[:-1]):
                 keys.append('residual_volatility')
             for key in keys:
                 guard(item=f'{day}/{key}')
@@ -563,9 +610,7 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
             if day in changed:
                 ledger.mark('exposure_writes', str(day))
                 _publish(ledger, frame, 'models', 'tushare_cne5_exp', day)
-            if reviewed:
-                model.exposure.trim(day)
-            if not full and (day in changed or day in prior):
+            if day in changed or day in prior:
                 following = CALENDAR.td(day, 1).as_int()
                 written = ledger.read('regression_done', str(following))
                 if following in stored and not written and (day in changed or following not in scope['inherited']):
@@ -601,12 +646,14 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
         from src.data.util.stock_info import use_st_history
 
         baseline = exposure.read('scope', 'chronology')
-        if baseline is not None and baseline.get('st_estuniv_v1') != [first, full_through]:
-            raise RuntimeError('Frozen CNE5 chronology predates the ST repair. Preserve the previous generation.')
+        if baseline is not None and baseline.get('full_cne5_v1') != [first, full_through]:
+            raise RuntimeError('Frozen CNE5 chronology predates the full CNE5 rebuild. Preserve the previous generation.')
         with use_st_history(full_through):
             run_stage('exposure', replay)
         scope = exposure.read('scope', 'chronology')
-        if (not scope or set(scope['regressions']) != set(map(int, exposure.receipts('st_sample')))
+        if (not scope or scope.get('full_cne5_v1') != [first, full_through]
+                or set(scope['exposures']) != set(map(int, exposure.receipts('exposure_writes')))
+                or set(scope['regressions']) != set(map(int, exposure.receipts('st_sample')))
                 or set(scope['exposures']).difference(map(int, exposure.receipts('st_estuniv')))):
             raise RuntimeError('Incomplete ST receipts for reviewed CNE5 replay')
     else:
@@ -648,7 +695,9 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
             expected = set(map(int, regressions))
             if not expected:
                 raise RuntimeError('Missing full CNE5 regression history')
-            targets = sorted(existing | expected)
+            if existing - expected:
+                raise RuntimeError('Unexpected CNE5 risk date outside the frozen trading calendar')
+            targets = sorted(expected)
             ledger.mark('scope', 'risk_gaps', sorted(expected - existing))
             ledger.mark('scope', 'risk', targets)
         if targets is None:
@@ -717,6 +766,7 @@ def _labels(ledger, guard, regressions, *, handoff: ReplayHandoff | None = None,
                     if not required or required.difference(selected):
                         raise ValueError(f'Frozen residual label coverage is incomplete for {key}, '
                                          f'sample={sorted(required.difference(selected))[:5]}')
+                    selected = sorted(required)
                 plan[key] = [days, lag, selected]
         ledger.mark('scope', 'labels', plan)
     done = ledger.receipts('labels')
@@ -738,7 +788,7 @@ def _labels(ledger, guard, regressions, *, handoff: ReplayHandoff | None = None,
             updated = frame.secid.map(panel.sum())
             if updated.isna().any():
                 raise ValueError(f'{item}: incomplete residual universe')
-            if not np.array_equal(frame[field], updated, equal_nan=True):
+            if reviewed or not np.array_equal(frame[field], updated, equal_nan=True):
                 ledger.mark('label_writes', item)
                 frame[field] = updated
                 _publish(ledger, frame, 'labels', key, day)
@@ -747,6 +797,48 @@ def _labels(ledger, guard, regressions, *, handoff: ReplayHandoff | None = None,
             show_progress(guard, 'labels', count, total, 'label_dates', last_completed=item)
             progress(guard, count, f'{count}/{total} residual labels verified')
     return True
+
+
+def _adjusted_labels(ledger: Repair, regressions: list[int], through: int) -> bool:
+    """Regenerate raw endpoints and residuals together, including new mature partitions."""
+    calendar = list(map(int, CALENDAR.range(ClassicLabelsUpdater.START_DATE, through, 'td')))
+    if not calendar or calendar[-1] != through or set(calendar).difference(regressions):
+        raise ValueError('Missing adjusted label regression dates')
+    jobs = ClassicLabelsUpdater.label_jobs()
+    plan = {key: [days, lag, calendar[:-(days + int(lag))]] for days, lag, _, key in jobs}
+    previous = ledger.read('scope', 'labels')
+    if previous is None:
+        ledger.mark('scope', 'labels', plan)
+    elif previous != plan:
+        raise ValueError('Adjusted label maturity changed during resume')
+    done = ledger.receipts('labels')
+    total = sum(len(calendar) - days - int(lag) for days, lag, _, _ in jobs)
+    count = len(done)
+    for i, day in enumerate(calendar):
+        for days, lag, price, key in jobs:
+            item = f'{key}/{day}'
+            end = i + days + int(lag)
+            if end >= len(calendar) or item in done:
+                continue
+            ledger.guard(item=item)
+            if price == 'close' and days >= 5:
+                panel = DATAVENDOR.RISK.get_exret(calendar[i + int(lag)], calendar[end])
+                if len(panel) != days + 1:
+                    return False
+            frame = ClassicLabelsUpdater.calculate(day, days, lag, price)
+            if frame is None or frame.empty:
+                return False
+            if (frame.secid.isna().any() or DB.secid2secid(frame.secid).duplicated().any()
+                    or np.isinf(frame.drop(columns='secid').to_numpy(float)).any()):
+                raise ValueError(f'Invalid adjusted label at {item}')
+            ledger.mark('label_writes', item)
+            _publish(ledger, frame, 'labels', key, day)
+            ledger.mark('labels', item)
+            count += 1
+            show_progress(ledger.guard, 'labels', count, total, 'label_dates', last_completed=item)
+        if i % 20 == 0:
+            DATAVENDOR.data_storage_control()
+    return count == total
 
 
 def _published_items(db: sqlite3.Connection, kind: Literal['writes', 'label_writes']) -> set[str]:
@@ -827,6 +919,68 @@ def _review_boundaries(book: Repair, stage_name: str, starts: dict[str, int]) ->
                 f'sample={unresolved[:5]}. Pending downstream acceptance.', vb_level=0)
 
 
+def _verify_risk_block(book: Repair, frame: Literal['fit', 'predict'], key: str, days: list[int]) -> None:
+    """Compare the published mmap to masked source partitions in bounded monthly slices."""
+    from src.data.containers.block_storage import raw_sources_only
+    from src.data.preprocess.processors import PrePros
+    from src.proj.db.io.mmap import ArrayMemoryMap
+
+    item = f'{frame}/{key}'
+    if book.read('verified_risk', item) == days:
+        return
+    processor = PrePros.get_processor(key, frame)
+    path = DataBlock.path_preprocess(key, frame)
+    idx = ArrayMemoryMap.load(path, values=False, index=True)['index']
+    ids = idx['secid']
+    values = ArrayMemoryMap(path).view()
+    if (not np.array_equal(idx['date'], days) or not len(ids) or not np.all(np.diff(ids) > 0)
+            or tuple(values.shape) != (len(ids), len(days), 1, len(idx['feature']))):
+        raise ValueError(f'Invalid CNE5 coordinates for {item}')
+    offset = 0
+    with raw_sources_only():
+        for month, dates in groupby(days, lambda d: d // 100):
+            batch = list(dates)
+            book.guard(item=f'check/{item}/{month}')
+            source = processor.pre_process(batch[0], batch[-1])
+            if (source.empty or not np.array_equal(source.date, batch)
+                    or not np.array_equal(source.feature, idx['feature']) or not np.isin(source.secid, ids).all()
+                    or not np.array_equal(values[:, offset:offset + len(batch)],
+                                          source.align_secid(ids).values, equal_nan=True)):
+                raise ValueError(f'CNE5 values or masks differ for {item}/{month}')
+            offset += len(batch)
+    book.mark('verified_risk', item, days)
+
+
+def _risk_panels(book: Repair, through: int) -> None:
+    """Rebuild only existing Huatai panel partitions neutralized against industry and size."""
+    from src.data.preprocess.ht_master.panels import calculate_panels
+    from src.shared.numeric.ht_master import COLUMNS
+
+    plan = book.read('scope', 'ht_panels')
+    if plan is None:
+        plan = {key: sorted(int(d) for d in DB.dates('exposure', key) if 20100101 <= d <= through)
+                for key in COLUMNS}
+        book.mark('scope', 'ht_panels', plan)
+    targets = {f'{key}/{day}' for key, days in plan.items() for day in days}
+    done = set(book.receipts('ht_panels'))
+    todo: dict[int, list[str]] = defaultdict(list)
+    for item in sorted(targets - done):
+        key, date = item.split('/')
+        todo[int(date)].append(key)
+    for month, days in groupby(sorted(todo), lambda d: d // 100):
+        book.guard(item=f'ht_panels/{month}')
+        for day, key, frame in calculate_panels({day: todo[day] for day in days}):
+            item = f'{key}/{day}'
+            book.guard(item=f'ht_panels/{item}')
+            if item not in targets or item in done:
+                raise ValueError(f'Unexpected CNE5 panel {item}')
+            _publish(book, frame, 'exposure', key, day)
+            book.mark('ht_panels', item)
+            done.add(item)
+    if done != targets:
+        raise ValueError('Incomplete CNE5 panel coverage')
+
+
 def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
                   adjfactor: AdjfactorStep | None = None) -> tuple[str, str]:
     """One pass over all financial factor partitions and each dependent publication."""
@@ -836,12 +990,14 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
     # The old audit calls legacy per-field diagnostics and records v3 keys.
     if not reviewed and not run_stage('pit_review', audit_baseline):
         return 'waiting on data', 'financial disclosure baseline checks pending'
-    run_stage('inventory', _full_inventory)
+    if adjfactor is not None and not reviewed:
+        raise ValueError('Adjusted replay requires the isolated launcher')
+    run_stage('inventory', _full_inventory if adjfactor is None else lambda book: _full_inventory(book, adjusted=True))
     manifest = ledger_for('inventory').read('scope', 'manifest')
     if manifest is None:
         raise RuntimeError('Missing independent financial replay inventory')
     groups, values, through = manifest['groups'], manifest['values'], manifest['through']
-    required_blocks = ('style', 'y', 'y_lag0')
+    required_blocks = ('style', 'indus', 'y', 'y_lag0')
     if reviewed:
         for name in required_blocks:
             guard(item=f'datablock-baseline/fit/{name}')
@@ -869,6 +1025,14 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
                 _review_earnings(book)
                 _review_boundaries(book, _FOLLOWUP_DISCLOSURES, starts)
             with existing_factor_inputs():
+                if reviewed and phase == 'residuals':
+                    pools = financial_returns.EVENT_FACTORS
+                    upstream = [n for n in names if n not in pools]
+                    if not _compare(book, guard, upstream, values, factors, allow_create=gaps, pending=pending):
+                        return False
+                    for name in pools:
+                        financial_returns.rebuild_weights(book, factors[name], values[name])
+                    return _compare(book, guard, pools, values, factors, allow_create=gaps, pending=pending)
                 return _compare(book, guard, names, values, factors, allow_create=gaps, pending=pending,
                                 recheck=recheck, verified_stage=_EARNINGS_SCOPE, followup=followup)
 
@@ -882,6 +1046,7 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
 
             if not after_values(adjfactor, through, ledger_for, run_stage):
                 return 'waiting on data', 'Incomplete adjfactor handoff'
+            DATAVENDOR.clear_all()
         if not reviewed and phase == 'values' and EARNINGS_FACTORS.intersection(groups[phase]):
             book = ledger_for(phase)
             plan = book.read('scope', _EARNINGS_SCOPE)
@@ -901,7 +1066,11 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
     regressions = ledger_for('exposure').read('scope', 'regression')
     if not regressions:
         raise RuntimeError('Full financial replay lacks a regression scope')
-    if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions, reviewed=reviewed)):
+    if adjfactor is not None:
+        if not run_stage('labels', lambda ledger: _adjusted_labels(ledger, regressions, through)):
+            return 'waiting on data', 'incomplete adjusted return window'
+        DATAVENDOR.clear_all()
+    elif not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions, reviewed=reviewed)):
         return 'waiting on data', 'incomplete residual return window'
     if not compare('residuals'):
         return 'waiting on data', f'Residual factors pending: {sorted(pending)[:5]}'
@@ -919,22 +1088,37 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
             book.mark('scope', 'maturity', limits)
         carry = manifest.get('pending_stats', {})
         targets = {}
-        for name in sorted(values.keys() | carry.keys()):
+        history = manifest['return_stats'] if reviewed else {}
+        for name in sorted(values.keys() | carry.keys() | history.keys()):
             scheduled = set(values.get(name, ()))
             targets[name] = {period: sorted(day for day in scheduled.union(carry.get(name, {}).get(period, ()))
                                             if day <= end) for period, end in limits.items()}
+            for period, days in history.get(name, {}).items():
+                if days and days[-1] > limits[period]:
+                    raise ValueError(f'Immature statistics in frozen history: {name}/{period}')
+                targets[name][period] = sorted(set(targets[name][period]).union(days))
+        if reviewed:
+            financial_returns.rebuild_statistics(book, targets)
+            return
         calculators = [factors[name] if name in factors else FactorCalculator.get(name) for name in targets]
         _stats(book, calculators, dict.fromkeys(targets, []), pending=targets)
 
     run_stage('statistics', statistics)
 
     def blocks(book):
+        if reviewed:
+            _risk_panels(book, through)
         targets = book.read('scope', 'blocks')
         if targets is None:
             # The dependent factorseq_stock_blocks job owns factorseq and
             # factorperf, so neither block is published twice.
             categories = {factor.category1 for name, factor in factors.items() if values[name]}
-            categories.update(('style', 'y', 'y_lag0'))
+            categories.update(required_blocks)
+            categories.update(('y_open', 'y_vwap'))
+            if adjfactor is not None:
+                from .financial_adjustments import PRICE_BLOCKS
+
+                categories.update(PRICE_BLOCKS)
             targets = {}
             carry = manifest.get('pending_blocks', {})
             required = {f'{frame}/{key}' for frame in _FRAMES for key in categories}
@@ -949,13 +1133,25 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
                         dates = live if item in required else live.intersection(carry[item])
                         if dates:
                             targets[item] = sorted(dates)
+            if reviewed:
+                from src.data.preprocess.processors import PrePros
+
+                for frame in _FRAMES:
+                    for key in ('style', 'indus'):
+                        start = PrePros.get_processor(key, frame).load_start
+                        targets[f'{frame}/{key}'] = list(map(int, CALENDAR.range(start, through, 'td')))
             book.mark('scope', 'blocks', targets)
-        if reviewed and any(not targets.get(f'fit/{key}') for key in required_blocks):
-            raise ValueError('Reviewed replay has incomplete fit/style, fit/y or fit/y_lag0 scope')
+        if reviewed and any(not targets.get(f'{frame}/{key}') for frame in _FRAMES for key in required_blocks):
+            raise ValueError('Reviewed replay has incomplete fit/predict style, indus or label scope')
         for item, dates in targets.items():
             frame, key = item.split('/')
             if frame not in _FRAMES:
                 raise ValueError(item)
+            if reviewed and key in ('style', 'indus'):
+                if not rebuild_block(book, book.revision, frame, key):
+                    return False
+                _verify_risk_block(book, frame, key, dates)
+                continue
             if not rebuild_block(book, book.revision, frame, key, repair_dates=set(dates)):
                 return False
         return True
@@ -1322,7 +1518,10 @@ def run_reviewed(guard, *, adjfactor: AdjfactorStep | None = None) -> tuple[str,
 
     if not isinstance(guard, _IsolatedCheckpoint) or active_financial_versions() is None:
         raise RuntimeError('Reviewed versions require an isolated replay checkpoint')
+    from src.data.containers.block_storage import raw_sources_only
+
     begin_review(guard)
-    if adjfactor is None:
-        return _run(guard, REVIEWED_REPLAY)
-    return _run(guard, REVIEWED_REPLAY, adjfactor=adjfactor)
+    with raw_sources_only():
+        if adjfactor is None:
+            return _run(guard, REVIEWED_REPLAY)
+        return _run(guard, REVIEWED_REPLAY, adjfactor=adjfactor)

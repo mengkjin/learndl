@@ -1,4 +1,6 @@
 """Exercise protected rollback, interrupted output restoration, and verification."""
+from __future__ import annotations
+
 from contextlib import nullcontext
 import json
 from pathlib import Path
@@ -11,6 +13,8 @@ from unittest.mock import Mock, patch
 from src.ops.scheduling import channels, priority, rollback_control
 from src.ops.scheduling.autofix_store import Store, initialize
 from src.ops.rollback.transaction import RollbackStage, execute_rollback
+
+__all__ = []
 
 
 class RollbackTransactionTest(unittest.TestCase):
@@ -533,6 +537,8 @@ with (patch('src.ops.scheduling.channels.installed_config', return_value=config)
         rng = np.random.default_rng(9)
         weights = pd.DataFrame(rng.normal(size=(len(ids), len(names))), index=ids, columns=names)
         weights['market'] = 1.0
+        industries = Const.Factor.RISK.indus
+        weights[industries] = np.eye(len(industries))[np.arange(len(ids)) % len(industries)]
         estimates = weights[['market']].assign(estuniv=1, weight=1.0)
         self.enterContext(patch.object(TuShareCNE5_Calculator, 'RISK_WINDOW', 128))
         self.enterContext(patch.object(TuShareCNE5_Calculator, 'get_estuniv', return_value=estimates))

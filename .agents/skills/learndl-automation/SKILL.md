@@ -46,6 +46,8 @@ Before project initialization/code-lock admission, use the lightweight standard-
   Reuse a confirmed PIT scan on resume and keep post-admission pauses for review.
   Keep CNE5 estimation eligibility in the existing risk pass and preserve the
   original pause and admission records. Exclude portfolio and backtest repairs.
+  Keep the [reviewed adjustment generation](../../../doc/workflows/financial_v4_acceptance.md#可选复权衔接)
+  manual only. Never attach it to v4 or export its quote shadows as candidates.
   Follow the [v4 acceptance package](../../../doc/workflows/financial_v4_acceptance.md)
   after computation. Reconcile live changes before separately approved cutover.
   Require verified rollback and installed Baidu exclusions for `PATH.data/archive`

@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import pandas as pd
+
 from src.data.util.prices.supplement import AdjfactorBook
 from src.ops.nightly_factor_repair import Repair
 
@@ -21,6 +23,7 @@ class AdjfactorStep:
     consume: Callable[[Repair, int, dict[int, tuple[int, ...]]], bool]
     # Only an explicitly dated restatement may use evidence reviewed after the sample.
     review_asof: int | None = None
+    original: Callable[[int], pd.DataFrame] | None = None
 
 
 def after_values(step: AdjfactorStep | None, through: int, ledger_for, run_stage) -> bool:
@@ -62,7 +65,8 @@ def after_values(step: AdjfactorStep | None, through: int, ledger_for, run_stage
             prior = progress.read('quote_delta', item)
             if prior is None:
                 progress.guard(stage='adjfactor', item=item)
-                result = book.read(day, asof=asof)
+                result = (book.read(day, asof=asof) if step.original is None
+                          else book.read(day, asof=asof, reader=step.original))
                 if result.issues:
                     raise ValueError(f'Unreviewed adjfactor source change on {day}: {result.issues}')
                 prior = sorted(result.applied)

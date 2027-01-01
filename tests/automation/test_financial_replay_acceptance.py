@@ -15,8 +15,9 @@ import pandas as pd
 from src.ops import financial_replay_acceptance as audit
 from src.ops import financial_replay_review as review
 from src.ops import financial_version_replay as replay
-from src.proj import PATH
+from src.proj import DB, PATH
 from src.proj.db import Save
+from src.shared.file_ops import file_sha256
 
 __all__ = []
 
@@ -259,6 +260,36 @@ class AcceptanceTest(unittest.TestCase):
                 with db:
                     db.execute("UPDATE checkpoints SET value=? WHERE item='complete'", (json.dumps(spans),))
                 self.assertEqual(self.run_check(), 0 if fit == 20261211 else 1)
+
+    def test_roster_receipt_accepts_only_added_null_rows(self):
+        name, day = 'anndt_phigh', 20250925
+        path = DB.DBPath.PathExact('stock_factor', name, day)
+        old_path = self.baseline / 'data' / path.relative_to(PATH.data)
+        new_path = self.root / replay._upper_path(path)
+        for target in (old_path, new_path):
+            target.parent.mkdir(parents=True)
+        pd.DataFrame({'secid': [1], name: [0.25]}).to_feather(old_path)
+        pd.DataFrame({'secid': [1, 301656], name: [0.25, None]}).to_feather(new_path)
+        scope = dict(commit='commit', policy='policy', source='snapshot')
+        proof = dict(factor=name, day=day, status='verified', total_value_changes=0, numerical_digest=None,
+                     snapshot='snapshot', commit='commit', policy='policy',
+                     before_sha256=file_sha256(old_path), after_sha256=file_sha256(new_path),
+                     before_rows=1, after_rows=2,
+                     securities=[dict(secid=301656, value=None, first_day_quote=True)])
+        journal = self.root / f'reviewed-universe-{name}-{day}.json'
+        journal.write_text(json.dumps(proof))
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute('CREATE TABLE frozen (scope TEXT NOT NULL)')
+            db.execute('INSERT INTO frozen VALUES (?)', (json.dumps(scope),))
+            db.execute('CREATE TABLE universe_additions (factor TEXT, day INTEGER, receipt TEXT)')
+            db.execute('INSERT INTO universe_additions VALUES (?,?,?)', (name, day, json.dumps(proof)))
+            self.assertEqual(audit._verified_roster_additions(self.root, self.baseline, db), {f'{name}/{day}'})
+            pd.DataFrame({'secid': [1, 301656], name: [0.5, None]}).to_feather(new_path)
+            proof['after_sha256'] = file_sha256(new_path)
+            journal.write_text(json.dumps(proof))
+            db.execute('UPDATE universe_additions SET receipt=?', (json.dumps(proof),))
+            with self.assertRaisesRegex(replay.ReplayDifference, 'added null rows'):
+                audit._verified_roster_additions(self.root, self.baseline, db)
 
     def test_missing_publication_even_with_valid_computed_and_other_receipts(self):
         self.completed()

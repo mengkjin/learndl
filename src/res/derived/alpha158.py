@@ -94,12 +94,9 @@ class Alpha158Updater(BasicCustomUpdater):
             return False
         return True
 
-    @classmethod
+    @staticmethod
     @torch.inference_mode()
-    def _write_batch(
-        cls, bars: DataBlock, dates: tuple[int, ...], overwrite: bool,
-        sources: list[tuple[Path, tuple[int, int, int]]],
-    ) -> None:
+    def _calculate_batch(bars: DataBlock, dates: tuple[int, ...]) -> Iterator[tuple[int, int, pd.DataFrame]]:
         """Pack valid (day, stock) windows, keeping each day's own universe and denominator."""
         indices = np.searchsorted(bars.date, dates)
         if indices[-1] >= len(bars.date) or not np.array_equal(bars.date[indices], dates) or indices[0] < _LOOKBACK:
@@ -117,6 +114,25 @@ class Alpha158Updater(BasicCustomUpdater):
         for date, index, mask, values in zip(dates, indices, valid, panel.split(counts), strict=True):
             frame = pd.DataFrame(values.numpy(), columns=ALPHA158)
             frame.insert(0, 'secid', bars.secid[mask.numpy()].astype(np.int64, copy=False))
+            yield date, int(index), frame
+
+    @classmethod
+    def calculate_replay(cls, dates: Sequence[int]) -> Iterator[tuple[int, pd.DataFrame]]:
+        """Return bounded batches to the isolated replay's journaled publisher."""
+        for _, group in groupby(dates, key=lambda d: d // 100):
+            targets = list(group)
+            first = CALENDAR.td(targets[0], -_LOOKBACK).as_int()
+            bars = _load_bars(CALENDAR.range(first, targets[-1]).tolist())
+            for batch in batched(targets, 4):
+                for day, _, frame in cls._calculate_batch(bars, batch):
+                    yield day, frame
+
+    @classmethod
+    def _write_batch(
+        cls, bars: DataBlock, dates: tuple[int, ...], overwrite: bool,
+        sources: list[tuple[Path, tuple[int, int, int]]],
+    ) -> None:
+        for date, index, frame in cls._calculate_batch(bars, dates):
             path = DB.path(cls.DB_SRC, cls.DB_KEY, date)
             with output_lock(path):
                 if not overwrite and cls._complete(date):

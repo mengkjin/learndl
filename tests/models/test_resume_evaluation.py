@@ -21,6 +21,8 @@ from src.res.model.callback.test.detail import DetailedAlphaAnalysis
 from src.res.model.data.module_data import ModuleData
 from src.res.model.evaluation.resume_evaluation import EvaluationResume
 
+__all__ = []
+
 
 class ResumeEvaluationTest(TestCase):
     def setUp(self):

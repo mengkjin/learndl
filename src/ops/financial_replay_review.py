@@ -20,7 +20,11 @@ from src.ops.financial_version_replay import (
 from src.proj import Logger
 from src.shared.file_ops import atomic_bytes
 
-__all__ = ['begin_review', 'compare_values', 'require_review', 'ReviewSummary', 'verify_review']
+__all__ = ['ReviewPending', 'begin_review', 'compare_values', 'require_review', 'ReviewSummary', 'verify_review']
+
+
+class ReviewPending(ReplayDifference):
+    """Calculation is complete but the operator has not reviewed every numerical change."""
 
 
 def _active(guard: object) -> bool:
@@ -176,4 +180,4 @@ def require_review(guard: object) -> None:
     pending = summary['pending']
     atomic_bytes(guard.root / 'value-review.json', json.dumps(summary, sort_keys=True).encode())
     if pending:
-        raise ReplayDifference(f'Isolated calculation finished with {len(pending)} factor dates pending value review')
+        raise ReviewPending(f'Isolated calculation finished with {len(pending)} factor dates pending value review')

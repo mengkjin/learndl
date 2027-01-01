@@ -6,6 +6,8 @@ import pandas as pd
 from typing import Any
 
 from src.data.download.tushare.basic import InfoFetcher , TS
+from src.data.util.industry import validate_industry_history
+from src.proj import Base, DB, Dates
 
 __all__ = ['Calendar' , 'Description' , 'SWIndustry' , 'ZXIndustry' , 'ChangeName']
 
@@ -51,15 +53,31 @@ class Description(InfoFetcher):
     
 class SWIndustry(InfoFetcher):
     """A share sw industry"""
-    DB_KEY = 'industry' 
-    def get_data(self , date = None):
+    DB_KEY = 'industry'
 
-        df1 = self.iterate_fetch(self.api.index_member_all , limit = 2000 , is_new = 'Y')
-        df2 = self.iterate_fetch(self.api.index_member_all , limit = 2000 , is_new = 'N')
-
-        df = pd.concat([df1 , df2])
-        df = TS.code_to_secid(df).fillna({'in_date':99991231 , 'out_date':99991231}).astype({'in_date':int , 'out_date':int}).reset_index(drop=True)
+    def get_data(self, date=None):
+        parts = []
+        for flag in ('Y', 'N'):
+            part = self.iterate_fetch(self.api.index_member_all, limit=2000, is_new=flag)
+            if part.empty or 'is_new' not in part or not part.is_new.eq(flag).all():
+                raise ValueError(f'Invalid SW industry response for is_new={flag}')
+            parts.append(part)
+        df = TS.code_to_secid(pd.concat(parts, ignore_index=True))
+        df['in_date'] = df['in_date'].astype(int)
+        df['out_date'] = df['out_date'].astype('Int64').fillna(99991231).astype(int)
+        previous = None
+        if DB.path(self.DB_SRC, self.DB_KEY).is_file():
+            previous = DB.load(self.DB_SRC, self.DB_KEY, missing_ok=False)
+        validate_industry_history(df, previous=previous)
         return df
+
+    def update_dates(self, dates: Base.intDates, **kwargs) -> Dates:
+        from src.data.util.stock_info import INFO
+
+        updated = super().update_dates(dates, **kwargs)
+        if len(updated):
+            INFO.clear_all()
+        return updated
 
 class ZXIndustry(InfoFetcher):
     """A share zx industry"""

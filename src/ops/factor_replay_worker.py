@@ -50,10 +50,20 @@ def replay_identity(profile: Profile) -> ReplayIdentity:
         source_inputs = supplements.replay_inputs()
         versions = active_financial_versions()
         if versions is not None:
-            from src.ops.financial_version_replay import financial_snapshot_digest
+            from src.ops.financial_version_replay import (
+                _ADJUSTED_BASE, _MOUNTED_ROOT, _cne5_sources, financial_snapshot_digest,
+            )
 
             source_inputs['version_policy'] = versions.digest
             source_inputs['versioned_source'] = financial_snapshot_digest()
+            source_inputs['full_cne5_v1'] = json.dumps(_cne5_sources(), sort_keys=True)
+            if _ADJUSTED_BASE.is_dir() and os.environ.get(REPLAY_GENERATION_ENV) == _MOUNTED_ROOT:
+                from pathlib import Path
+
+                policy = (Path(_MOUNTED_ROOT) / 'comparison.json').read_bytes()
+                evidence = PATH.resource / 'default_data' / 'supplement' / 'adjfactor' / 'records.json'
+                source_inputs['adjustment_policy'] = sha256(policy).hexdigest()
+                source_inputs['adjustment_evidence'] = sha256(evidence.read_bytes()).hexdigest()
         inputs = sha256(json.dumps(source_inputs, sort_keys=True).encode()).hexdigest()
     launch = capture_launch(PATH.main)
     return ReplayIdentity(launch['commit'], launch['dirty'], inputs, earnings)

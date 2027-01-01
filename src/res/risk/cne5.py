@@ -12,6 +12,7 @@ from typing import Any , Literal , TypeAlias
 from src.proj import CALENDAR , DB , Const , Base , Dates
 from src.proj.util.catcher import WarningCatcher
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import financial_conflict_context
 from src.shared.numeric.transform import (time_weight , descriptor , apply_ols , lm_resid , ewma_cov , ewma_sd)
 
 __all__ = [
@@ -170,7 +171,8 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         assert name in Const.Factor.RISK.style , name
         df = self.style.get(date , name)
         if df is None or df.empty:
-            df = getattr(self , f'calc_{name}')(date)
+            with financial_conflict_context(f'cne5_{name}', factor_day=int(date)):
+                df = getattr(self , f'calc_{name}')(date)
         df = df.fillna(0)
         return df
 
@@ -193,18 +195,26 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
             coef , resid = self.calc_model(date)
         return coef
 
-    def get_resid(self , date : int , read = False) -> pd.DataFrame:
-        """get resid of a given date"""
+    def _stored_residual(self, date: int) -> pd.DataFrame:
+        """Prefer this calculation's residuals, then the bound historical partition."""
         resid = self.resid.get(date)
-        if (resid is None or resid.empty) and read:
-            resid = DB.load('models' , 'tushare_cne5_res' , date)
-            if resid.empty and self.strict_history:
-                raise ValueError(f'Missing historical CNE5 residuals at {date}')
+        if resid is None:
+            resid = DB.load('models', 'tushare_cne5_res', date)
             if 'secid' in resid.columns:
                 resid = resid.set_index('secid')
-            self.resid.add(resid , date)
+            if not resid.index.is_unique or resid.index.hasnans:
+                raise ValueError(f'Invalid CNE5 residual keys at {date}')
+            if not resid.empty:
+                self.resid.add(resid, date)
+        if resid.empty and self.strict_history:
+            raise ValueError(f'Missing historical CNE5 residuals at {date}')
+        return resid
+
+    def get_resid(self , date : int , read = False) -> pd.DataFrame:
+        """get resid of a given date"""
+        resid = self._stored_residual(date) if read else self.resid.get(date)
         if resid is None or resid.empty:
-            coef , resid = self.calc_model(date)
+            _, resid = self.calc_model(date)
         return resid
 
     def calc_estuniv(self , date : int) -> pd.DataFrame:
@@ -225,15 +235,16 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
             new_list_dt = new_list_dt[~new_list_dt.index.duplicated(keep = 'last')]
         new_list_dt = new_list_dt.reindex(new_desc.index)
 
-        trd = DATAVENDOR.TRADE.get_trd(CALENDAR.td(date , -21)).loc[:,['secid','status']]
-        trd = DATAVENDOR.TRADE.get_trd(date).loc[:,['secid','status']].merge(trd , on = 'secid' , how = 'left').\
-            set_index('secid').reindex(new_desc.index).fillna(0)
+        # DB.load already maps physical IDs to the current security ID. Reject
+        # ambiguous same-session valuations before the rolling last observation.
+        observations = pd.concat([
+            DATAVENDOR.TRADE.get_val(d, ['secid', 'circ_mv', 'total_mv']) for d in dates
+        ]).reset_index()
+        if observations.duplicated(['secid', 'date']).any():
+            raise ValueError(f'Duplicate CNE5 valuations in window ending at {date}')
+        val = observations.sort_values('date').groupby('secid')[['circ_mv', 'total_mv']].last().reindex(new_desc.index)
 
-        val = pd.concat([DATAVENDOR.TRADE.get_val(d , ['secid','circ_mv','total_mv']) for d in dates]).\
-            sort_values(['secid','date']).set_index('secid').groupby('secid').ffill().\
-            groupby('secid').last().reindex(new_desc.index)
-
-        # trading status are 1.0 this day or 1 month ealier
+        # Trading status was positive at least once in the trailing quarter.
         status : pd.Series | Any = pd.concat([DATAVENDOR.TRADE.get_trd(d , ['secid','status']) for d in dates]).\
             groupby('secid')['status'].sum()
         rule0 = status.reindex(new_desc.index).fillna(0) > 0
@@ -257,11 +268,13 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         """calculate industry of a given date"""
         univ = self.get_estuniv(date)
         df = DATAVENDOR.INFO.get_indus(date)
-        self.ind_grp.add(df , date)
-
-        df = df.assign(values = 1).pivot_table('values' , 'secid' , 'indus', fill_value=0).\
-            loc[:,Const.Factor.RISK.indus]
-        df = df.reindex(univ.index).fillna(0).rename_axis(columns=None)
+        industries = Const.Factor.RISK.indus
+        if not df.index.is_unique or not df['indus'].isin(industries).all():
+            raise ValueError(f'Invalid CNE5 industry membership at {date}')
+        self.ind_grp.add(df, date)
+        df = pd.get_dummies(df['indus'], dtype=float).reindex(
+            index=univ.index, columns=industries, fill_value=0.,
+        ).rename_axis(columns=None)
         self.ind_exp.add(df , date)
 
         return df
@@ -269,7 +282,7 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
     def calc_style(self , date : int) -> None:
         """calculate style of a given date"""
         for style_name in Const.Factor.RISK.style:
-            getattr(self , f'calc_{style_name}')(date)
+            self.get_style(date, style_name)
 
     def calc_size(self , date : int) -> pd.Series:
         """calculate size of a given date"""
@@ -284,8 +297,8 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
 
         dates = CALENDAR.trailing(date , n_window , 'td')
 
-        stk_ret = DATAVENDOR.TRADE.get_returns(dates[0], dates[-1] , mask = False)
-        mkt_ret = DATAVENDOR.TRADE.get_market_return(dates[0], dates[-1])
+        stk_ret = DATAVENDOR.TRADE.get_returns(dates[0], dates[-1], mask=False).reindex(dates)
+        mkt_ret = DATAVENDOR.TRADE.get_market_return(dates[0], dates[-1]).reindex(dates)
 
         wgt = time_weight(n_window , half_life)
 
@@ -318,7 +331,7 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         wgt = time_weight(252 , 42)
 
         df_trd = pd.concat([DATAVENDOR.TRADE.get_trd(d,['secid','pctchange']) for d in dates])
-        df_trd = df_trd.pivot_table('pctchange','date','secid') / 100
+        df_trd = df_trd.pivot_table('pctchange','date','secid').reindex(dates) / 100
         dsastd = self.descriptor((df_trd * wgt.reshape(-1,1)).std() , date , 'dsastd' , 'median')
 
         df_cum = (df_trd.fillna(0) + 1).cumprod()
@@ -326,10 +339,15 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
 
         wgt = time_weight(252 , 63)
 
-        res_list = [DATAVENDOR.RISK.get_res(d) for d in dates]
-        if len([res for res in res_list if res is not None and not res.empty]) >= 63:
-            df_res = pd.concat([DATAVENDOR.RISK.get_res(d) for d in dates])
-            df_res = df_res.pivot_table('resid','date','secid').reindex(dates)
+        # The first exposure and its seed have no prior model returns.
+        # Never read a pre-start residual or reuse the process-wide RISK cache.
+        history: dict[int, pd.Series] = {}
+        for day in dates[dates >= self.START_DATE]:
+            residual = self._stored_residual(int(day))
+            if not residual.empty:
+                history[int(day)] = residual['resid']
+        if len(history) >= 63:
+            df_res = pd.DataFrame(history).T.reindex(dates)
             hsigma = self.descriptor((df_res * wgt.reshape(-1,1)).std() , date , 'hsigma' , 'median')
         else:
             hsigma = 0
@@ -426,6 +444,18 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
 
         return self.descriptor(v , date , 'leverage' , 'median')
 
+    @staticmethod
+    def regression_sample(frame: pd.DataFrame, traded: pd.Series) -> pd.Index:
+        """Only positive-weight traded names with a known industry enter WLS."""
+        industry = frame[Const.Factor.RISK.indus]
+        assigned = industry.sum(axis=1)
+        if (not frame.index.is_unique or frame.index.hasnans or not frame.index.equals(traded.index)
+                or not frame.estuniv.isin([0, 1]).all()
+                or not industry.isin([0., 1.]).to_numpy().all() or assigned.gt(1).any()
+                or not np.isfinite(frame.weight).all() or frame.weight.lt(0).any()):
+            raise ValueError('Invalid CNE5 regression inputs')
+        return frame.index[frame.estuniv.eq(1) & traded & assigned.eq(1) & frame.weight.gt(0)]
+
     def calc_model(
         self, date: int, *,
         audit_sample: Callable[[pd.DataFrame, pd.Series, pd.Index], None] | None = None,
@@ -434,15 +464,17 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         Estimate CNE5 factor returns and stock residual returns for ``date``.
 
         ``estuniv`` is used **only** as the WLS estimation sample for factor
-        returns (restricted further to names with positive trading volume so
-        halts are not imputed as ``ret=0`` inside the regression).
+        returns. Within that universe WLS requires a known industry,
+        positive weight and positive trading volume.
 
         Residual returns are applied to **every** name with previous-day
         exposure.  Names with no trade row / zero volume use ``ret=0``
         (flat price) so residual is still ``-X @ f``.
         """
         exp_date = CALENDAR.td(date , -1).as_int()
-        exp_all = self.get_exposure(exp_date , read = True)
+        # Bootstrap the first regression from source inputs, without publishing
+        # a seed or reading a stale partition outside the replay interval.
+        exp_all = self.get_exposure(exp_date, read=exp_date >= self.START_DATE)
         if 'secid' in exp_all.columns:
             exp_all = exp_all.set_index('secid')
 
@@ -450,10 +482,13 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         ret_obs = (trd['pctchange'] / 100.0).rename('ret')
         # Positive volume ⇒ observed trade; missing row or volume<=0 ⇒ flat return.
         has_volume = trd['volume'].reindex(exp_all.index).fillna(0) > 0
-        ret_all = ret_obs.reindex(exp_all.index).fillna(0.0)
+        ret_all = ret_obs.reindex(exp_all.index).where(has_volume, 0.0)
+        if not np.isfinite(ret_all).all():
+            raise ValueError(f'Non-finite traded CNE5 return at {date}')
 
-        # Estimation universe: estuniv flag ∩ positive volume today.
-        est_idx = exp_all.index[(exp_all['estuniv'] == 1) & has_volume.to_numpy()]
+        est_idx = self.regression_sample(exp_all, has_volume)
+        if est_idx.empty:
+            raise ValueError(f'Empty CNE5 regression sample at {date}')
         if audit_sample is not None:
             audit_sample(exp_all, has_volume, est_idx)
         exp_est = exp_all.loc[est_idx]

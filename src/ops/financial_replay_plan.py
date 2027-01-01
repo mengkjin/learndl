@@ -10,8 +10,8 @@ import re
 
 import portalocker
 
-from src.ops.financial_version_replay import _publication_contents
-from src.proj import Logger, PATH
+from src.ops.financial_version_replay import _ADJUSTED_GENERATION, _publication_contents, _upper_path
+from src.proj import DB, Logger, PATH
 from src.shared.file_ops import atomic_bytes, file_sha256, real_tree
 
 __all__ = ['acceptance_batch', 'main']
@@ -41,6 +41,9 @@ def _compare(root: Path, baseline: Path, batch: Path, production: dict[str, Path
             or computed['through'] != summary['through'] or computed['source'] != summary['snapshot']
             or any((root / marker).exists() for marker in ('paused.json', 'stop', 'mmap-publication.json', 'failure-sample.json'))):
         raise ValueError('Replay is no longer ready for comparison')
+    shadows = {Path(_upper_path(DB.DBPath.PathExact('trade', 'day', int(d))))
+               for d in computed.get('returns', {}).get('delta', {})}
+    raw_quotes = Path(_upper_path(DB.DBPath.Parent('trade', 'day')))
     counts = Counter()
     known: set[Path] = set()
     rows = bytearray()
@@ -49,7 +52,7 @@ def _compare(root: Path, baseline: Path, batch: Path, production: dict[str, Path
         path = Path(record['path'])
         layer, *parts = path.parts
         name = layer.removesuffix('-upper')
-        if (name not in production or layer != name + '-upper' or not parts or '..' in parts
+        if (path.is_relative_to(raw_quotes) or name not in production or layer != name + '-upper' or not parts or '..' in parts
                 or (name == 'data' and parts[0] in ('Interim', 'archive'))):
             raise ValueError(f'Unsafe candidate: {path}')
         candidate = record['receipt']
@@ -79,8 +82,9 @@ def _compare(root: Path, baseline: Path, batch: Path, production: dict[str, Path
             for item in names:
                 relative = (parent / item).relative_to(root)
                 if relative not in known:
-                    counts['unlisted'] += 1
-                    rows.extend((json.dumps(dict(path=relative.as_posix(), action='unlisted')) + '\n').encode())
+                    action = 'input_only' if relative in shadows else 'unlisted'
+                    counts[action] += 1
+                    rows.extend((json.dumps(dict(path=relative.as_posix(), action=action)) + '\n').encode())
     plan = dict(scope=summary['scope'], counts=dict(counts), inventory_sha256=sha256(rows).hexdigest(),
                 summary_sha256=file_sha256(batch / 'summary.json'), cutover_authorized=False)
     atomic_bytes(batch / 'coverage.jsonl', bytes(rows), replace=False)
@@ -95,10 +99,12 @@ def _fail(error: OSError) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('batch')
+    parser.add_argument('--adjusted', action='store_true')
     args = parser.parse_args()
     batch = acceptance_batch(args.batch)
-    root = PATH.lc_machine / 'financial_version_replays/v4'
-    baseline = PATH.lc_machine / 'financial_version_snapshots/v4'
+    generation = _ADJUSTED_GENERATION if args.adjusted else 'v4'
+    root = PATH.lc_machine / 'financial_version_replays' / generation
+    baseline = PATH.lc_machine / 'financial_version_snapshots' / generation
     with portalocker.Lock(root.parent / 'reviewed-replay.lock', mode='rb', timeout=0,
                           flags=portalocker.LOCK_SH | portalocker.LOCK_NB):
         plan = _compare(root, baseline, batch, dict(data=PATH.data, interim=PATH.interim, results=PATH.result))

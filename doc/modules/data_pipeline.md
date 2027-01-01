@@ -343,14 +343,36 @@ review_snapshot 为前一文件的 SHA-256。逐事件核对前两次、恢复�
   参考前收偏差至多半分，取供应商追上日实测因子后连续性残差绝对值最大约 1.51 基点。
   比率只用于交叉验证，补充值均来自已观察到的供应商原值。
 
-证据最早可用日设为恢复日的下一日历日，核定还受实际审阅时间限制。
-[待证清单](../../.resources/default_data/supplement/adjfactor/review.csv)的 B2 分步调整、C 持续变化、
-D 未归因和 M 缺失跨除权只供取证。不得把日期范围、比率或检测输出直接用作覆盖。
+首批证据最早可用日设为恢复日的下一日历日，核定还受实际审阅时间限制。
+
+[第二批审阅清单](../../.resources/default_data/supplement/adjfactor/review.csv)保留原 279 项的观察边界和原因。
+review 与 conclusion 为复核结论。原 confirmed 的 32 项另在 records.json 逐日列值。
+原两批合计 2,472 个证券日，覆盖 321 只证券、271 个交易日。
+第二批的可见下限还晚于恢复后两次非空报价。取证目录为本机
+`results/custom/adjfactor_governance/20261231_review_279/`。review_279 记录各证据文件摘要。
+公告依据是既有交易所公告索引的日期、标题和链接，另核对实际股本或实施分红、前收及涨跌幅。
+
+- B2 的 17 项重整转增、1 项配股及 2 项无报价期间实施权益分派，均只在恢复报价时出现一次前收断点。
+  最后一次追上日的实测值能衔接该断点。逐行核定此前 2,030 条实存报价，排除 16 个无报价证券日。
+  公告 followup 可在复牌当日发布，仅作事后佐证，不能倒推开盘时已知。
+- M 的 12 项共 38 行，限除权日至下一有效因子出现前的空值。original 显式为 null，摘要中的缺失因子用
+  nan 表示。除前序报价与恢复日外，另核最后一个非空因子所在原行。600018 旧上市主体 5 项没有可用因子锚点，
+  不能借用同代码新主体的报价。
+- C 的 206 项、D 的 36 项最初只登记断点。D 中 9 项与 C 同股联审。未核定应修订哪一侧或逐日值时，
+  不得把日期范围、比率、按首笔归一的诊断对照或检测输出直接用作覆盖。
+
+金浦钛业的两条 D 观察已合并为一次 A4 往返核定。2021-01-07 至 2022-05-27 逐笔指定
+334 个供应商重取值 4.5595。2021-01-06 原值同为 4.5595，2022-05-30 退出日保留原值 4.56。
+只在 A4 核定材料中检查三位小数舍入关系，读取时仍精确匹配退出日原值和摘要。不得仅凭舍入差自动选行。
+另核逐日清单摘要、首尾前收和重取文件出处。2020-01-02 的基准跳变另由历史复权补充处理。
+北京时间 2027-01-02 起主表共 2,806 个证券日、605 个交易日、322 只证券，独立旧主体补充另计。
+服务器隔离验收目录为 `results/custom/adjfactor_governance/20270101_jinpu/`。其中的预演文件
+基于服务器已有版本，仅核对新增案例，不能替换工作区完整补充或沿用其他批次的冻结摘要。
 
 `src.data.util.prices.supplement.AdjfactorBook` 固定一份输入及其摘要。
 `read(date, asof=...)` 在内存返回映射后的行情、实际覆盖代码及待查原因。
 默认仅选择当时已核定的记录。`preview=True` 仅供隔离审阅，仍受证据可见日限制。
-保持原始行情、常规 DB 读取、adjprice 和生产下游不变。既有第一批数据约束如下。
+保持原始行情、常规 DB 读取、adjprice 和生产下游不变。两批共用以下约束。
 
 - 在 rows 中逐日列出 trade_date、original、value、digest。每个证券日同一 revision 唯一。
   逐行核对物理代码、映射代码及来源摘要。摘要依次连接两种代码、日期和因子、前收、收盘、状态的
@@ -361,7 +383,39 @@ D 未归因和 M 缺失跨除权只供取证。不得把日期范围、比率或
   决策可见日起点取 available_from 与 approved_from 的较晚者。withdrawn 终止覆盖，旧版不再接替。
   不得按规则自动批准。原值被供应商修订、已自行恢复或代码映射变化时保留原值、返回 issues 待核。
 - 按修订时点查询和按原构建复现要分别绑定补充摘要。不得跨证券、按日期范围外推、改写原始文件或由报警直接启动重算。
-  [日更检查](../workflows/daily_update.md#复权异常)与 [v4 衔接](../workflows/financial_v4_acceptance.md#可选复权衔接)分开执行。
+  [日更检查](../workflows/daily_update.md#复权异常)与 [人工独立回放](../workflows/financial_v4_acceptance.md#可选复权衔接)分开执行。取证读口在默认证券映射前读取物理代码。回放专用行情副本只供隔离计算，验收清单排除原始行情替换。
+
+**旧上市主体没有恢复因子时的独立补充**
+
+[旧上港集箱逐日补充](../../.resources/default_data/supplement/adjfactor/closed_listing.json)只适用于
+`T600018.SH` 的旧上市期。供应商两个代码均未返回这段历史的非空因子。按 1 起步，2003-04-10
+按送转与每股派现 0.40 元核对 9.99 元的除权参考价。2005-08-22 复牌不计算除权参考价，
+按每原股持有 1.22 股并获现金 1 元核定。现金按税前理论除权价再投资。其他小额分红不调整。
+逐条指定 800 笔实存报价，末笔为 2006-09-25，不跨入新主体，不按日期范围推导补充值。
+
+在独立审阅中显式使用 [ClosedListingBook](../../src/data/util/prices/closed_listing.py)。
+`dates(asof=...)` 从北京时间 2027-01-02 起可见，`read(date, asof=..., reader=...)`
+传入同一冻结快照的物理行读取器，默认使用 read_quotes。整份文件摘要、两次事件及各自前序、
+末次报价和目标原行均受校验。出现 issues 时不得消费该批。此补充早于现有风险回放起点，
+与要求供应商恢复日的 AdjfactorBook 分开绑定，常规行情、复权价和 v4 不自动加载。
+服务器验收记录在 `results/custom/adjfactor_governance/20270101_second/accepted.json`。
+000921 的 8 个交易日沿用原 B1，不能重复补充。
+
+**保存期末锚点的历史复权补充**
+
+[历史复权补充](../../.resources/default_data/supplement/adjfactor/equity_history.json)从 2027-01-02 起可见。
+重庆实业以 2008-12-05 的 1.138 为锚，按股改及先前权益回推 2,257 笔。中毅达以 2026-11-06 的
+72.136 为锚，保留 2014 年股改和 2015 年追送，回推 6,255 笔。金浦钛业以 2020-01-02 的 4.5265
+为锚，回推 1997-01-02 至 2019-12-31 共 4,772 笔，恢复上市日沿用 6.60 元开盘参考价的收益口径。
+与 2021—2022 年 A4 的覆盖日期无交集。各案逐日保存原值、核定值与原行摘要，也保存锚点、权益日期、
+前序报价日期和比率。比率用于核验清单，读取时使用逐日值。
+
+以 `AdjfactorBook(path=...)` 显式绑定这份文件及其摘要，首笔原始报价允许是项目已有历史起点。
+读取时逐笔核对目标原行和保留的锚点。服务器逐日验收目录为
+`results/custom/adjfactor_governance/20270101_equity_history/` 和
+`results/custom/adjfactor_governance/20270101_jinpu2020/`。后者记录合并后的历史补充摘要。
+该文件包含 2005 年以前的记录，
+适用于覆盖完整价格历史的独立重建。风险回放沿用原主表；接入价格重建时另行核对停牌价格延续及上市参考价。
 
 Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.
 
@@ -846,7 +900,13 @@ This means adding a short-history block will trim dates from all other blocks. B
 `DataBlock.blocks_ffill(blocks, fillna='guess')` forward-fills factor blocks (non-OHLCV, non-y) by default. Return blocks (`y`) and intraday blocks are not filled.
 
 ### `FREQUENT_DBS` caching
-`DataBlock.load_raw()` maintains a local `.mmap` dump for `FREQUENT_DBS` (trade.day, trade.day_val, models.tushare_cne5_exp). A first read can seed the cache even when it requests one date or a subset of columns. The dump keeps all source columns. A reconstruction in the `raw_sources_only()` context reads the source tables directly and leaves the raw dump untouched. Reads of 500+ dates reuse the dump, fetch missing dates and include newly encountered columns before selecting the caller's requested features.
+The date-incremental raw mmap cache applies to `trade.day` and `trade.day_val`. Reads of 500+ dates reuse the dump and fetch missing dates. The dump keeps all source columns. The `raw_sources_only()` context bypasses raw dumps.
+
+`models.tushare_cne5_exp` stays in `FREQUENT_DBS` for rollback cleanup. Normal reads bypass its historical raw dump and use DB security mapping once. An in-memory extension rechecks overlapping source files and reloads the block when a partition changes. Old raw files can remain on disk. Existing fit and predict blocks need a separate rebuild.
+
+### CNE5 industry and historical replay
+
+SW industry membership uses inclusive `in_date` and `out_date`. An undated lookup returns open intervals. Downloads require both current and historical records, valid L2 mappings and no conflicting active industries or lost intervals. A missing or ambiguous industry remains an all-zero vector. WLS requires previous-session estimation eligibility, a positive weight, one industry and positive volume on the return date. Residuals cover the entire previous exposure roster. See [full replay acceptance](../workflows/financial_v4_acceptance.md#cne5-full).
 
 
 ## Ownership and price publication (2026-11)

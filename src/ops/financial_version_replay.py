@@ -42,6 +42,8 @@ __all__ = [
 ]
 
 _MOUNTED_ROOT = '/run/learndl-financial-replay'
+_ADJUSTED_BASE = Path(_MOUNTED_ROOT + '-original')
+_ADJUSTED_GENERATION = 'cne5_adj_v1'
 _CODE_DIRS = ('src', 'configs', '.resources', 'scripts', 'runs')
 _CORE_TABLES = ('income', 'balance', 'cashflow', 'indicator')
 _AUX_TABLES = ('dividend', 'disclosure', 'mainbz', 'forecast', 'express')
@@ -98,6 +100,63 @@ def financial_snapshot_digest() -> str:
                 raise ReplayDifference(f'Frozen financial source changed during hashing: {path}')
             digest.update(f'{table}/{path.relative_to(folder).as_posix()} {content}\n'.encode())
     return digest.hexdigest()
+
+
+def _cne5_sources(baseline: Path | None = None) -> dict[str, str]:
+    """Bind SW history, listing boundaries and IPO reference prices to the frozen generation."""
+    from src.data.util.industry import validate_industry_history
+
+    # A reviewed replay replaces the IPO reference table after values. Workers
+    # bind the immutable input and the coordinator journals the replacement.
+    if baseline is None and os.environ.get(REPLAY_GENERATION_ENV) == _MOUNTED_ROOT and _ADJUSTED_BASE.is_dir():
+        baseline = _ADJUSTED_BASE
+    hashes = {}
+    for table in ('industry', 'description', 'list_day_price'):
+        path = DB.DBPath.PathExact('information', table)
+        if baseline is not None:
+            path = baseline / 'data' / path.relative_to(PATH.data)
+        if path.is_symlink() or not path.is_file():
+            raise ReplayDifference(f'Missing or linked CNE5 source: {table}')
+        with path.open('rb') as stream:
+            hashes[table] = file_digest(stream, 'sha256').hexdigest()
+    if baseline is None or baseline == _ADJUSTED_BASE:
+        validate_industry_history(DB.load('information', 'industry', missing_ok=False))
+    return hashes
+
+
+def _quote_digest(dates: list[int], baseline: Path | None = None, *, adjusted: bool = False) -> str:
+    """Include seed momentum, the lagged beta weights and the adjusted price consumers."""
+    from src.res.risk.cne5 import TuShareCNE5_Calculator
+
+    first = next((i for i, d in enumerate(dates) if d >= TuShareCNE5_Calculator.START_DATE), None)
+    if first is None or first < 525 or dates != sorted(set(dates)):
+        raise ReplayDifference('Missing CNE5 seed trading calendar')
+    digest = sha256()
+    for key, lookback in (('day', 525), ('day_val', 253), ('adjprice', int(adjusted))):
+        for i, day in enumerate(dates[first - lookback:]):
+            if i % 40 == 0 and (progress := _VALIDATION_PROGRESS.get()):
+                progress(f'trade/{key}/{day}')
+            path = DB.DBPath.PathExact('trade', key, day)
+            if baseline is not None:
+                path = baseline / 'data' / path.relative_to(PATH.data)
+            if path.is_symlink() or path.parent.is_symlink() or not path.is_file() or not path.stat().st_size:
+                raise ReplayDifference(f'Missing or linked CNE5 quote: {key}/{day}')
+            with path.open('rb') as stream:
+                content = file_digest(stream, 'sha256').hexdigest()
+            digest.update(f'{key}/{day} {content}\n'.encode())
+    return digest.hexdigest()
+
+
+def _return_scope(policy: dict) -> dict:
+    """This launcher only consumes the frozen quotes, never an unmounted correction plan."""
+    from src.data.util.prices.supplement import AdjfactorBook
+    from src.shared.numeric.return_version import RETURN_VERSION
+
+    if policy.get('adjfactor_mode', 'frozen_raw') != 'frozen_raw' or 'review_asof' in policy:
+        raise ReplayDifference('A restatement requires an admitted adjfactor consumer')
+    book = AdjfactorBook()
+    return dict(return_version=RETURN_VERSION, adjfactor_mode='frozen_raw', supplement=book.digest,
+                visible_days=len(book.dates(asof=policy['through'])))
 
 
 def check_factor_difference(name: str, day: int, before: pd.Series, after: pd.Series) -> None:
@@ -217,6 +276,23 @@ def _verify_publications(root: Path, db: sqlite3.Connection, *, resume: bool = F
                 db.execute('DELETE FROM publications WHERE receipt IS NULL AND pending IS NULL')
     except (KeyError, sqlite3.Error, TypeError, ValueError) as exc:
         raise ReplayDifference('Replay publication ledger is invalid') from exc
+
+
+def _check_adjusted_layer(root: Path, db: sqlite3.Connection, returns: dict, *, complete: bool) -> None:
+    """Frozen originals cannot detect an extra override in the writable overlay."""
+    recorded = {p for p, in db.execute('SELECT path FROM publications WHERE receipt IS NOT NULL AND pending IS NULL')}
+    for key in ('day', 'day_val', 'adjprice'):
+        folder = root / _upper_path(DB.DBPath.Parent('trade', key))
+        expected = {_upper_path(DB.DBPath.PathExact('trade', key, day))
+                    for day in returns['targets'].get(f'trade/{key}', ())}
+        actual = {p.relative_to(root).as_posix() for p in folder.glob(f'*/{key}.*')}
+        if actual != expected.intersection(recorded) or (complete and actual != expected):
+            raise ReplayDifference(f'Unexpected or missing adjustment override: trade/{key}')
+    for table in ('description', 'industry', 'list_day_price'):
+        path = _upper_path(DB.DBPath.PathExact('information', table))
+        installed = (root / path).exists()
+        if installed != (table == 'list_day_price' and (complete or path in recorded)):
+            raise ReplayDifference(f'Unexpected adjustment input: {table}')
 
 
 def _upper_path(path: Path) -> str:
@@ -540,8 +616,9 @@ def _scan_approval(scan: Path, frozen: dict) -> str:
     return report['identity']
 
 
-def _run_inside(root: Path, *, scan_only: bool = False) -> None:
+def _run_inside(root: Path, *, scan_only: bool = False, adjusted: bool = False) -> None:
     from src.ops.financial_pit_preflight import passed, run_scan
+    from src.ops.financial_replay_review import ReviewPending
     from src.data.loader.financial_versions import active_financial_versions, verified_replay_mounts
     from src.ops.factor_replay import worker_limit
     from src.ops.factor_replay_worker import replay_identity
@@ -556,6 +633,9 @@ def _run_inside(root: Path, *, scan_only: bool = False) -> None:
     if versions is None:
         raise ValueError('Reviewed replay requires Feather version corrections')
     policy = _policy(root)
+    original = _ADJUSTED_BASE if adjusted else None
+    if adjusted != _ADJUSTED_BASE.is_dir() or adjusted != (policy.get('adjfactor_mode') == 'reviewed'):
+        raise ReplayDifference('Adjustment policy and frozen original mount disagree')
     formula_digest = sha256((root / _FORMULA_LEDGER).read_bytes()).hexdigest()
     if formula_digest != policy.get('formula_sha256'):
         raise ReplayDifference('Comparison policy does not match the frozen formula ledger')
@@ -584,9 +664,25 @@ def _run_inside(root: Path, *, scan_only: bool = False) -> None:
             identity = replay_identity('financial')
             if identity.dirty is not False:
                 raise ReplayDifference('A verified checkout is required for resumable replay')
+            quote_days = list(map(int, CALENDAR.range(0, policy['through'], 'td', until_today=False)))
+            step = None
+            if original is not None:
+                from src.data.util.prices.supplement import AdjfactorBook
+                from src.ops.maintenance_jobs.financial_adjustments import make_step, review_scope, reviewed_quotes
+
+                book = AdjfactorBook()
+                returns = review_scope(policy, book, original, quote_days)
+                for day in returns['targets']['trade/day']:
+                    guard(item=f'adjfactor/verify/{day}')
+                    reviewed_quotes(book, original, returns, day)
+                step = make_step(original, returns)
+            else:
+                returns = _return_scope(policy)
             frozen: dict = dict(source=policy['snapshot'], policy=sha256((root / 'comparison.json').read_bytes()).hexdigest(),
                                 commit=identity.commit, inputs=identity.inputs, versions=versions.digest,
                                 through=policy['through'], formula=formula_digest, financial_source=financial_snapshot_digest(),
+                                full_cne5_v1=_cne5_sources(), returns=returns,
+                                quotes=_quote_digest(quote_days, original, adjusted=adjusted),
                                 st_source=STHistory.load(policy['through']).fingerprint(policy['through']),
                                 indicator_import=_verify_indicator_import(root))
             if scan_only:
@@ -598,24 +694,39 @@ def _run_inside(root: Path, *, scan_only: bool = False) -> None:
             _VALIDATION_PROGRESS.set(lambda item: guard(item=item))
             with _open_admission(root, frozen) as admission:
                 guard.admission = admission
+                if adjusted:
+                    _check_adjusted_layer(root, admission, returns, complete=False)
                 guard(task='financial_history_replay', stage='frozen_inputs')
                 if worker_limit(guard, 'financial', 4) < 4:
                     raise MaintenanceYield('Waiting for headroom for four financial date workers')
                 atomic_bytes(root / 'disclosure-boundaries.json', (scan / 'disclosures.json').read_bytes())
                 with isolated_mmap_publication(PATH.interim, root / 'mmap-publication.json'):
                     with replay_conflict_archive():
-                        state, detail = run_reviewed(guard)
+                        state, detail = run_reviewed(guard) if step is None else run_reviewed(guard, adjfactor=step)
                     if state != 'complete':
                         raise ReplayDifference(detail)
                     guard(stage='factor_sequence', item='')
-                    sequence_state, sequence_detail = build_factor_sequence(guard, time(), allow_repair=False)
+                    try:
+                        sequence_state, sequence_detail = build_factor_sequence(guard, time(), allow_repair=False)
+                    except ReviewPending as exc:
+                        if not adjusted:
+                            raise
+                        # A manual replay has no scheduler to retry it. Keep all evidence
+                        # and require the same manual command after decisions arrive.
+                        raise MaintenanceYield(str(exc)) from exc
                 guard(stage='validation', item='')
                 financial_snapshot_digest.cache_clear()
+                if _quote_digest(quote_days, original, adjusted=adjusted) != frozen['quotes']:
+                    raise ReplayDifference('Frozen CNE5 quotes changed during replay')
+                if _cne5_sources() != frozen['full_cne5_v1']:
+                    raise ReplayDifference('Frozen CNE5 sources changed during replay')
                 if replay_identity('financial') != identity:
                     raise ReplayDifference('Checkout or inputs changed during the reviewed replay')
                 if sequence_state != 'complete':
                     raise ReplayDifference(sequence_detail)
                 _verify_publications(root, admission)
+                if adjusted:
+                    _check_adjusted_layer(root, admission, returns, complete=True)
                 atomic_bytes(root / 'computed.json', json.dumps(dict(
                     state=state, detail=detail, factor_sequence=sequence_detail, **frozen,
                 )).encode())
@@ -633,6 +744,8 @@ def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: st
     if not baseline.is_dir() or root.is_relative_to(baseline) or baseline.is_relative_to(root) or baseline == PATH.production:
         raise ValueError('Use a separate frozen baseline and replay directory')
     policy = _policy(root)
+    if policy.get('adjfactor_mode') == 'reviewed' and baseline.name != _ADJUSTED_GENERATION:
+        raise ReplayDifference('The managed generation cannot consume adjustment inputs')
     if (baseline / 'snapshot-id').read_text().strip() != policy['snapshot']:
         raise ValueError('Baseline identity differs from the reviewed comparison policy')
     formula = baseline / _FORMULA_LEDGER
@@ -655,6 +768,9 @@ def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: st
     for name in _checkout_mounts(checkout):
         args.extend(['--ro-bind', str(checkout / name), str(PATH.main / name)])
     args.extend(['--bind', str(root), _MOUNTED_ROOT])
+    adjusted = policy.get('adjfactor_mode') == 'reviewed'
+    if adjusted:
+        args.extend(['--ro-bind', str(baseline / 'data'), str(_ADJUSTED_BASE / 'data')])
     if scan_output is not None:
         args.extend(['--bind', str(scan_output), f'{_MOUNTED_ROOT}/pit-scan'])
     if receipts := indicator_import_receipts():
@@ -666,6 +782,8 @@ def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: st
                  '--unsetenv', 'LEARNDL_MAINTENANCE_FD', '--unsetenv', 'LEARNDL_MANAGED_RUN',
                  '--chdir', str(PATH.main), '--', sys.executable, '-B', '-m',
                  'src.ops.financial_version_replay', '--inside', _MOUNTED_ROOT])
+    if adjusted:
+        args.append('--start-adjusted')
     if scan_output is not None:
         args.append('--scan-only')
     return args
@@ -884,13 +1002,23 @@ def _stage_checkout(checkout: Path, commit: str, head: str) -> None:
     Logger.info(f'Resuming isolated financial replay at {commit} under coordinator {head}')
 
 
-def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = False, force: bool = False) -> None:
+def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = False, force: bool = False,
+            adjusted: bool = False) -> None:
     """Run a pinned overlay while the parent holds the ordinary production compute gate."""
     from src.ops.financial_pit_preflight import passed, queue_report
     from src.ops.scheduling.config import runtime_dir
     from src.ops.patch_admission import business_lease
     from src.ops.patch_ledger import git
 
+    if adjusted:
+        if (not isinstance(guard, _ManualCheckpoint)
+                or root != PATH.lc_machine / 'financial_version_replays' / _ADJUSTED_GENERATION
+                or baseline != PATH.lc_machine / 'financial_version_snapshots' / _ADJUSTED_GENERATION
+                or root.resolve() != root or baseline.resolve() != baseline
+                or _policy(root).get('adjfactor_mode') != 'reviewed'):
+            raise ReplayDifference('Manual adjustment replay requires its own frozen generation')
+    elif root.name == _ADJUSTED_GENERATION:
+        raise ReplayDifference('Adjustment replay requires an explicit separate manual launch')
     with portalocker.Lock(root.parent / 'reviewed-replay.lock', timeout=0):
         scan = root / 'pit-scan'
         if scan.is_symlink():
@@ -917,7 +1045,8 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
                 if _scan_approval(scan, frozen) != identity:
                     raise ReplayDifference('Preserving admitted replay: scan differs from admission')
             if completed or (report.is_file() and not passed(json.loads(report.read_bytes()))):
-                queue_report(scan)
+                if not adjusted:
+                    queue_report(scan)
                 if completed and scan_only and not force:
                     return
             _stage_checkout(checkout, commit, head)
@@ -942,7 +1071,8 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
                     _scan_approval(scan, json.loads((scan / 'clearance.json').read_bytes())['scope'])
                 if not result['errors']:
                     atomic_bytes(stamp, (request + sha256(raw).hexdigest()).encode())
-                queue_report(scan)
+                if not adjusted:
+                    queue_report(scan)
             if scan_only:
                 return
             if not passed(result):
@@ -960,6 +1090,11 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
             except ReplayDifference as exc:
                 atomic_bytes(root / 'paused.json', json.dumps(dict(at=time(), reason=str(exc))).encode())
                 raise
+            if adjusted and not (root / 'operator-start.json').exists():
+                policy = _policy(root)
+                atomic_bytes(root / 'operator-start.json', json.dumps(dict(
+                    policy=sha256((root / 'comparison.json').read_bytes()).hexdigest(),
+                    snapshot=policy['snapshot'], through=policy['through'], commit=commit)).encode(), replace=False)
             command = _isolated_command(root, baseline, checkout, executable)
             code = _coordinate(root, root, command, guard)
             if code or not (root / 'computed.json').is_file():
@@ -1011,6 +1146,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('--baseline', type=Path)
+    parser.add_argument('--start-adjusted', action='store_true', help='Manually run the separate reviewed adjustment generation')
     parser.add_argument('--prioritize', action='store_true', help='Request a safe handoff from Huatai backfill')
     parser.add_argument('--scan-only', action='store_true', help='Check frozen statements without resuming any replay')
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
@@ -1020,15 +1156,18 @@ def main():
         from src.ops.financial_version_replay import _run_inside as run_isolated
 
         try:
-            run_isolated(root, scan_only=args.scan_only)
+            run_isolated(root, scan_only=args.scan_only, adjusted=args.start_adjusted)
         except MaintenanceYield as exc:
             Logger.info(str(exc))
             return _DEFERRED
         return 0
-    expected = PATH.lc_machine / 'financial_version_replays' / 'v4'
-    baseline = PATH.lc_machine / 'financial_version_snapshots' / 'v4'
+    generation = _ADJUSTED_GENERATION if args.start_adjusted else 'v4'
+    if args.start_adjusted and args.prioritize:
+        parser.error('Manual adjustment replay cannot request v4 priority')
+    expected = PATH.lc_machine / 'financial_version_replays' / generation
+    baseline = PATH.lc_machine / 'financial_version_snapshots' / generation
     if root != expected or args.baseline is None or args.baseline.resolve() != baseline:
-        parser.error('Use the designated managed v4 generation and frozen baseline')
+        parser.error(f'Use the designated {generation} generation and frozen baseline')
     if args.scan_only and args.prioritize:
         parser.error('A diagnostic scan cannot request replay priority')
     if args.prioritize:
@@ -1041,8 +1180,11 @@ def main():
         if args.scan_only:
             from src.ops.financial_pit_preflight import passed
 
-            _launch(root, baseline, guard, scan_only=True, force=True)
+            _launch(root, baseline, guard, scan_only=True, force=True, adjusted=args.start_adjusted)
             return 0 if passed(json.loads((root / 'pit-scan' / 'report.json').read_bytes())) else 1
+        if args.start_adjusted:
+            _launch(root, baseline, guard, adjusted=True)
+            return 0 if (root / 'computed.json').is_file() else 1
         status, detail = run_managed(guard, time())
         Logger.info(detail)
         return 1 if status == 'paused' or not (root / 'computed.json').is_file() else 0

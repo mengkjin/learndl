@@ -4,6 +4,14 @@
 
 历史版本　[v0.7.x](doc/changelog/v0.7.md)　·　[维护规则](doc/README.md#版本日志)
 
+## v0.8.28
+
+- **生产切换需单独验收。** [前瞻收益](doc/modules/factor_engine.md#forward-return-cutover)按简单日收益复利计算，采用 `simple-compound-v2`。新版拒绝混用旧版日周统计和模型详细报告。已开启 [master 自动更新](configs/automation/README.md#automatic-master-updates)的主机可能先拉到新代码，相关日更读取旧产物时会报错。保留旧代码及配套产物，在独立目录重建统计、核验[模型评估](doc/workflows/training_run.md#resume-testing)和 FactorSeq，获准后再成套切换。旧结果不能直接补版本号。
+- 开盘和均价收益按同一证券相邻交易日各复权一次，市值加权只用有效样本。[分析师一致预期](doc/workflows/consensus_repair.md)修正未来十二个月权重、年度估值单位和缺失预测分母，存量因子需另行评估。
+- [复权补充](doc/modules/data_pipeline.md#复权因子补充与隔离读取)主清单在 2027 年 1 月 1 日可见 404 个证券日，1 月 2 日起含金浦钛业 A4 共 2,806 个证券日。旧上港集箱和三只股票的早期股本历史各用独立清单，须显式读取。多日 K 线按证券前填，修复跨证券污染。
+- 修正申万行业历史区间、上市退市边界和 CNE5 回归样本。CNE5 数据块绕开旧磁盘缓存，按实际读取的分区识别同日替换及快照切换。
+- [财务回放验收](doc/workflows/financial_v4_acceptance.md#可选复权衔接)增加完整 CNE5 和手动复权代次 `cne5_adj_v1`，仅接入主清单。供应商已追平或原行冲突时须先核对输入。在途 v4 继续使用原提交和回执。本版无新增版本补丁或调度，不自动启动历史重建、训练或生产切换。
+
 ## v0.8.27
 
 - [复权因子补充](doc/modules/data_pipeline.md#复权因子补充与隔离读取)核定 302 只证券、29 个交易日的 404 条记录，保留原候选及逐日证据。核定版自 2027 年 1 月 1 日起可供隔离读取。原始日表、生产复权价及现有派生数据保持原样。[日更检测](doc/workflows/daily_update.md#复权异常)仅在有疑点或检查不完整时告警。财务 v4 预留因子值完成后的可选衔接，默认关闭，不改在途回放。

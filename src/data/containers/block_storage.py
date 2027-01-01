@@ -11,18 +11,21 @@ import pandas as pd
 import polars as pl
 import torch
 
-from src.proj import Base, Dates, Load, Save
+from src.proj import Base, DB, Dates, Load, Save
 from src.proj.db.basic.const import canonical_db_source
 from src.proj.db.io.dataframe import dfIOHandler
+from src.proj.db.io.snapshot import snapshot_read_path
 
 if TYPE_CHECKING:
     from .data_block import DataBlock
 
-__all__ = ['DumpSuffix', 'FREQUENT_DBS', 'fill_trade_cache', 'load_dict', 'load_dump', 'load_raw',
+__all__ = ['DumpSuffix', 'FREQUENT_DBS', 'exposure_versions', 'fill_trade_cache', 'load_dict', 'load_dump', 'load_raw',
            'preprocess_dates', 'raw_sources_only', 'save_dict', 'save_dump']
 
 DumpSuffix: TypeAlias = Literal['.mmap', '.pt', '.feather']
-FREQUENT_DBS = ('trade.day', 'trade.day_val', 'models.tushare_cne5_exp')
+# Rollback also invalidates legacy CNE5 dumps, even though readers now bypass them.
+_CNE5_EXPOSURE = 'models.tushare_cne5_exp'
+FREQUENT_DBS = ('trade.day', 'trade.day_val', _CNE5_EXPOSURE)
 _raw_sources: ContextVar[bool] = ContextVar('datablock_raw_sources', default=False)
 
 
@@ -75,6 +78,25 @@ def load_dict(file_path : Base.strPath , keys = None) -> dict[str,Any]:
     return data
 
 
+def exposure_versions(db_src: str, db_key: str, dates: Dates, use_alt: bool) -> dict[int, tuple[int, ...] | None]:
+    """Track requested CNE5 partitions for a process-local block, including absent dates."""
+    if f'{canonical_db_source(db_src)}.{db_key}' != _CNE5_EXPOSURE:
+        return {}
+    table = DB.DBPath(db_src, db_key)
+    versions: dict[int, tuple[int, ...] | None] = {}
+    for day in dates:
+        path = table.existing_path(day, use_alt=use_alt)
+        versions[day] = None
+        if path is None:
+            continue
+        # Fingerprint the same copy that the DB reader sees in a read snapshot.
+        source = Path(snapshot_read_path(path))
+        if source.is_file():
+            stat = source.stat()
+            versions[day] = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return versions
+
+
 def fill_trade_cache(df: pd.DataFrame | pl.DataFrame, db_src: str, db_key: str) -> None:
     """Reuse bulk-loaded quotes in the process-local trading cache."""
     source = canonical_db_source(db_src)
@@ -103,16 +125,17 @@ def load_raw(
     """
     Load a block from the database, with smart caching for frequent DB keys.
 
-    For DB keys listed in ``FREQUENT_DBS``, a local ``.mmap`` dump is
-    maintained and only missing dates are fetched from the database.
-    All other keys are loaded directly on each call.
+    Quote caches are extended by date. A historical CNE5 partition can
+    be replaced without changing its date, so read exposures through DB
+    on every request and align them after the standard security mapping.
     """
     dates = Dates(dates , start , end)
     db_src = canonical_db_source(db_src)
-    if _raw_sources.get():
+    source = f'{db_src}.{db_key}'
+    if _raw_sources.get() or source == _CNE5_EXPOSURE:
         block = cls.load_from_db(db_src, db_key, dates=dates, use_alt=use_alt, vb_level=vb_level)
         return block.align(date=dates.dates, feature=feature, inplace=True)
-    if f'{db_src}.{db_key}' in FREQUENT_DBS:
+    if source in FREQUENT_DBS:
         if dates.size >= cache_min_dates:
             block = cls.load_dump(category = 'raw' , db_src = db_src , db_key = db_key)
             loaded = True

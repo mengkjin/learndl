@@ -26,7 +26,7 @@ class STCNE5Test(unittest.TestCase):
         self.ids = pd.Index([1, 2, 3, 4, 5, 6, 7], name='secid')
         self.baseline = pd.DataFrame(dict(
             estuniv=[1, 0, 1, 0, 1, 1, 1], weight=1., market=1., leverage=np.arange(7.),
-            earnings_yield=0., growth=0., residual_volatility=0.,
+            earnings_yield=0., growth=0., residual_volatility=0., estate=1.,
         ), index=self.ids)
         self.tables = {d: self.baseline.copy() for d in [self.seed, *self.days]}
         self.info = Mock()
@@ -53,15 +53,18 @@ class STCNE5Test(unittest.TestCase):
 
         self.enterContext(patch.object(job, '_publish', side_effect=publish))
         common = ['market', 'leverage', 'earnings_yield', 'growth', 'residual_volatility']
-        risk = SimpleNamespace(common=common, style=common[1:], list_days=30)
+        risk = SimpleNamespace(common=[*common, 'estate'], style=common[1:], indus=['estate'], list_days=30)
+        self.enterContext(patch.object(job, 'Const', SimpleNamespace(Factor=SimpleNamespace(RISK=risk))))
+        self.info.get_indus.return_value = pd.DataFrame({'indus': 'estate'}, index=self.ids[:-1])
         self.enterContext(patch.object(cne5, 'Const', SimpleNamespace(Factor=SimpleNamespace(RISK=risk))))
         # Avoid the production directory creation in the calculator constructor.
         self.model = object.__new__(cne5.TuShareCNE5_Calculator)
         self.model.START_DATE = self.days[0]
         self.model.strict_history = False
-        for name in ('exposure', 'estuniv', 'coef', 'resid'):
+        for name in ('exposure', 'estuniv', 'coef', 'resid', 'ind_grp', 'ind_exp'):
             setattr(self.model, name, cne5.DateDfs())
         self.enterContext(patch.object(job, 'TuShareCNE5_Calculator', return_value=self.model))
+        self.model.style = cne5.DateSeriesDict()
         for name in common[1:]:
             self.enterContext(patch.object(self.model, 'calc_' + name, return_value=self.baseline[name]))
         self.enterContext(patch.object(self.model, 'calc_common_risk', return_value=self.baseline))
@@ -94,31 +97,33 @@ class STCNE5Test(unittest.TestCase):
             self.replay()
         self.assertEqual(self.replay(), set(self.days))
         self.use_history.assert_called_with(self.days[-1])
-        self.assertEqual(self.check.call_count, 8)
+        self.assertEqual(self.check.call_count, 6)
+        self.assertEqual({call.args[1] for call in self.check.call_args_list},
+                         {'cne5_estuniv', 'cne5_weight', 'cne5_estate'})
         self.assertEqual(len(self.published), 10)
         self.assertFalse(any(day == self.seed for _, day in self.published))
         pd.testing.assert_frame_equal(self.tables[self.seed], self.baseline)
         for prev, day in zip([self.seed, self.days[0]], self.days):
             self.assertEqual(self.ledger().read('st_sample', str(day)), dict(
-                exposure=prev, rows=7, size=4, added=[2], removed=[3],
+                exposure=prev, rows=7, size=4, added=[] if prev == self.seed else [2, 4],
+                removed=[] if prev == self.seed else [3], skipped=[7],
             ))
             delta = self.ledger().read('st_estuniv', str(day))
             assert delta is not None
-            self.assertEqual(delta['retained'], [4])
+            self.assertEqual(delta['unclassified'], [7])
             self.assertEqual(delta['removed'], [1, 3])
             self.assertEqual(delta['weight_differences'], 7)
-            expected = self.baseline.assign(estuniv=[0, 1, 0, 0, 1, 1, 1])
+            expected = self.baseline.assign(estuniv=[0, 1, 0, 1, 1, 1, 1], weight=2.)
+            expected.loc[7, 'estate'] = 0.
             pd.testing.assert_frame_equal(self.tables[day], expected)
         self.replay()
         self.assertEqual(len(self.published), 10)
 
     def test_missing_seed_bootstraps_inside_st_scope_without_publication(self):
         self.tables[self.seed] = pd.DataFrame()
-        with (patch.object(self.model, 'get_industry', return_value=pd.DataFrame(index=self.ids)),
-              patch.object(self.model, 'get_style', side_effect=lambda d, name: self.baseline[name])):
-            self.replay()
+        self.replay()
         self.assertEqual(self.ledger().read('st_sample', str(self.days[0])), dict(
-            exposure=self.seed, size=5, rows=7, added=[], removed=[],
+            exposure=self.seed, size=4, rows=7, added=[], removed=[], skipped=[7],
         ))
         self.assertFalse(any(day == self.seed for _, day in self.published))
 
@@ -138,21 +143,22 @@ class STCNE5Test(unittest.TestCase):
             self.replay()
         self.assertNotIn(('tushare_cne5_exp', self.days[0]), self.published)
         self.check.side_effect = None
-        self.tables[self.days[0]].loc[2, 'weight'] = 100.
+        self.replay()
+        changed = self.tables[self.days[0]].copy()
+        changed.loc[2, 'weight'] = 100.
         with self.assertRaisesRegex(ValueError, 'estimation input changed'):
-            self.replay()
+            job._record_exposure(self.ledger(), self.days[0], changed, self.baseline)
 
     def test_missing_or_duplicate_estimation_keys_block_publication(self):
-        for bad in (self.baseline.iloc[1:], pd.concat([self.baseline, self.baseline])):
-            with (patch.object(self.model, 'get_estuniv', return_value=bad),
-                  self.assertRaisesRegex(ValueError, 'CNE5 estimation')):
-                job._repair_estuniv(self.model, self.ledger(), self.days[0], self.baseline.copy())
+        for bad in (self.baseline.drop(columns='weight'), pd.concat([self.baseline, self.baseline])):
+            with self.assertRaisesRegex(ValueError, 'CNE5 estimation'):
+                job._record_exposure(self.ledger(), self.days[0], bad, self.baseline)
         self.assertEqual(self.ledger().receipts('st_estuniv'), {})
 
     def test_prior_chronology_cannot_be_relabelled_as_st_aware(self):
         previous = dict(exposures=self.days, regressions=self.days, prior=[], inherited=[])
         self.ledger().mark('scope', 'chronology', previous)
-        with self.assertRaisesRegex(RuntimeError, 'predates the ST repair'):
+        with self.assertRaisesRegex(RuntimeError, 'predates the full CNE5 rebuild'):
             self.replay()
         self.assertEqual(self.published, [])
         self.assertEqual(self.ledger().read('scope', 'chronology'), previous)

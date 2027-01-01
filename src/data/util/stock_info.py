@@ -18,8 +18,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from src.data.util.industry import industry_labels
 from src.data.util.st_history import STHistory
-from src.proj import MACHINE , CALENDAR , DB , Base
+from src.proj import CALENDAR , DB , Base , Logger
 
 __all__ = ['INFO', 'InfoDataAccess', 'use_st_history']
 
@@ -62,10 +63,8 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
     cname : pd.DataFrame
         Name-change history sorted by ``(secid, ann_date, start_date)``,
         used to detect ST and suspension events.
-    indus_dict : pd.DataFrame
-        Mapping from Tushare ``l2_name`` to internal ``indus`` codes.
     indus_data : pd.DataFrame
-        Industry membership history: ``secid``, ``in_date``, ``indus``.
+        Industry membership history: ``secid``, ``in_date``, ``out_date``, ``indus``.
     """
     def __init__(self , * , indent: int = 0 , vb_level: int = 1 , **kwargs):
         super().__init__(indent=indent, vb_level=vb_level, **kwargs)
@@ -91,18 +90,14 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
             sort_values(['secid','entry_dt','remove_dt']).\
             drop_duplicates(['secid','change_reason','entry_dt'] , keep = 'first').reset_index(drop=True)
 
-        self._indus_dict : pd.DataFrame | Any = pd.DataFrame(MACHINE.dfdata.get('mapping/industry/tushare'))
-        self._indus_data : pd.DataFrame | Any = DB.load('information' , 'industry')
-
-        self._indus_data['indus'] = self._indus_dict.loc[self._indus_data['l2_name'],'indus'].values
-        self._indus_data = self._indus_data.sort_values(['secid','in_date'])
+        history = DB.load('information', 'industry', missing_ok=False)
+        self._indus_data = history.assign(indus=industry_labels(history)).sort_values(['secid', 'in_date'])
 
     def clear_all(self):
         """clear all the data"""
         self._desc = None
         self._cname = None
-        self._indus_dict = None
-        self._indus_data = None
+        self._indus_data = pd.DataFrame()
         self.initiated = False
 
     def get_desc(self , date : Base.intDateNone = None , set_index : bool = True , listed = True , exchange = ['SZSE', 'SSE', 'BSE']):
@@ -227,9 +222,10 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
 
     def get_indus(self , date : Base.intDateNone = None):
         """
-        Return the most recent Tushare L2 industry classification for each secid.
+        Return the effective Tushare L2 industry classification for each secid.
 
-        Point-in-time: only records with ``in_date <= date`` are considered.
+        Membership includes the last day. Without a date, select open intervals.
+        Omit securities with no effective or unambiguous industry.
         Returns a secid-indexed DataFrame with a single ``indus`` column.
         """
         self.ensure_initiation()
@@ -237,9 +233,22 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
 
     @staticmethod
     def _industry_as_of(history: pd.DataFrame, date: Base.intDateNone) -> pd.DataFrame:
-        if date is not None:
-            history = history.loc[history.in_date.le(int(date))]
-        return history.groupby('secid')[['indus']].last()
+        day = int(date) if date is not None else 99991231
+        effective = history.in_date.le(day)
+        if 'out_date' in history:
+            effective &= history.out_date.ge(day)
+        else:
+            # Legacy event histories have starts only. The next start supersedes the last.
+            starts = history.loc[effective]
+            effective = history.in_date.eq(history.secid.map(starts.groupby('secid').in_date.max()))
+        result = history.loc[effective, ['secid', 'indus']].drop_duplicates().set_index('secid')
+        conflict = result.index.duplicated(keep=False)
+        if conflict.any():
+            ids = result.index[conflict].unique()
+            Logger.only_once(f'Omitting conflicting SW industries on {day}, count={len(ids)}, sample={ids[:5].tolist()}',
+                             mark='conflicting_sw_industries', printer='warning')
+            result = result.loc[~conflict]
+        return result
 
     def iter_daily_industry(self, dates: Iterable[int]) -> Iterator[tuple[int, pd.DataFrame]]:
         """Load one point-in-time industry history for a batch of requested dates."""

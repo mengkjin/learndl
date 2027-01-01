@@ -208,7 +208,7 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(names), 245)
         self.assertLessEqual(set(job._groups(True)['values']), set(groups['values']))
-        self.assertTrue(set(job.momentum_umr_new.__all__).issubset(groups['values']))
+        self.assertTrue(set(job.momentum_umr_new.__all__).issubset(groups['residuals']))
         self.assertNotIn('dtop_rank3y', names)
         self.assertTrue(set(job._RESIDUALS).isdisjoint(groups['values']))
         for name in names:
@@ -309,7 +309,7 @@ class ReplayTest(unittest.TestCase):
         expected.update({'dtop_stability': {'daily': days, 'weekly': []}, intraday: {'daily': [], 'weekly': days[:1]}})
         self.assertEqual(stats.call_args.kwargs['pending'], expected)
         self.assertCountEqual(published, [(frame, key) for frame in ('fit', 'predict')
-                                          for key in ('quality', 'style', 'y', 'y_lag0', 'hf_momentum')])
+                                          for key in ('quality', 'style', 'indus', 'y', 'y_lag0', 'y_open', 'y_vwap', 'hf_momentum')])
 
     def test_full_cne5_recomputes_all_stored_days_even_if_exposure_is_unchanged(self):
         days = [20250901, 20250902, 20250903]
@@ -318,7 +318,7 @@ class ReplayTest(unittest.TestCase):
         for field in ('leverage', 'earnings_yield', 'growth', 'residual_volatility'):
             getattr(model, 'calc_' + field).return_value = pd.Series([0.], index=[1])
         model.calc_model.return_value = frame, frame
-        model.calc_growth.side_effect = [InterruptedError, *[pd.Series([0.], index=[1]) for _ in days]]
+        model.get_exposure.side_effect = [InterruptedError, *[frame.set_index('secid') for _ in days]]
 
         def ledger(name):
             return job.Repair(self.db, self.guard, 0, revision=name, scoped=True)

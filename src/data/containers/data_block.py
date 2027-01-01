@@ -967,17 +967,37 @@ class DataBlock:
         """
         Extend this block by loading missing dates from the database.
 
-        Only dates in ``dates`` (or ``start``–``end``) that are absent from
-        ``self.date`` are fetched.  Price/volume adjustment flags are forwarded
-        to the newly loaded block before merging.
+        Quotes are extended only for absent dates. Recheck overlapping CNE5
+        partitions, since replacing one can remove securities or change IDs.
         """
         dates = Dates(dates , start , end)
+        versions = block_storage.exposure_versions(db_src, db_key, dates, use_alt)
+        if versions and self.initiated:
+            previous = self.flags.get('exposure_versions', {})
+            overlap = np.intersect1d(self.date, dates.dates)
+            selected = Base.ensure_name_list(feature)
+            if selected:
+                feature = list(dict.fromkeys([*self.feature, *selected]))
+            revised = any(day not in previous or previous[day] != versions[day] for day in overlap)
+            if not previous or revised or (selected and set(selected).difference(self.feature)):
+                # Merging only the new rows would retain removed cells on the old axes.
+                all_dates = dates + self.date
+                versions = block_storage.exposure_versions(db_src, db_key, all_dates, use_alt)
+                fresh = self.load_raw(db_src, db_key, dates=all_dates, feature=feature,
+                                      use_alt=use_alt, vb_level=vb_level)
+                target = self.update(**fresh.to_dict()) if inplace else fresh
+                return target.set_flags(exposure_versions=versions)
+            if len(overlap) == len(dates):
+                return self
+            versions = previous | versions
         block = self.load_raw(db_src , db_key , dates = dates - self.date , feature = feature , use_alt = use_alt , vb_level = vb_level)
         if self.price_adjusted:
             block = block.adjust_price()
         if self.volume_adjusted:
             block = block.adjust_volume()
         self = self.merge_others(block , inplace = inplace)
+        if versions:
+            self.set_flags(exposure_versions=versions)
         return self
 
     @classmethod
@@ -1176,9 +1196,8 @@ class DataBlock:
         """
         Load a block from the database, with smart caching for frequent DB keys.
 
-        For DB keys listed in ``FREQUENT_DBS``, a local ``.mmap`` dump is
-        maintained and only missing dates are fetched from the database.
-        All other keys are loaded directly on each call.
+        Only quote caches are extended by date. CNE5 exposures always use
+        current DB partitions, including for historical dates.
         """
         return block_storage.load_raw(cls, db_src, db_key, start, end, dates=dates, feature=feature,
                                       cache_min_dates=FREQUENT_MIN_DATES, use_alt=use_alt, vb_level=vb_level)

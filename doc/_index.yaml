@@ -191,6 +191,8 @@
     - tests/data/test_trade_returns.py
     - .resources/default_data/supplement/adjfactor/
     - tests/data/test_adjfactor_quality.py
+    - src/data/util/prices/closed_listing.py
+    - tests/data/test_closed_listing.py
     - .resources/default_data/mapping/code/secid.json
     - .resources/default_data/supplement/financial/
     - configs/automation/nightly.yaml
@@ -255,7 +257,16 @@
 
 - doc: doc/workflows/financial_v4_acceptance.md
   sources:
+    - src/ops/maintenance_jobs/financial_returns.py
+    - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/factor_replay_worker.py
+    - tests/automation/test_cne5_returns.py
+    - tests/automation/test_cne5_downstream.py
     - src/ops/maintenance_jobs/adjfactor_handoff.py
+    - src/ops/maintenance_jobs/financial_adjustments.py
+    - src/data/transform/multi_kline.py
+    - src/res/derived/alpha158.py
+    - tests/automation/test_financial_adjustments.py
     - tests/automation/test_adjfactor_handoff.py
     - src/ops/financial_replay_acceptance.py
     - src/ops/financial_replay_review.py

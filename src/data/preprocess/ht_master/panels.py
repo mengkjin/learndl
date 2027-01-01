@@ -1,6 +1,7 @@
 """Manual and incremental daily panel construction for the Huatai research schedules."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from itertools import groupby
 
 import numpy as np
@@ -15,7 +16,7 @@ from .flow import money_flow
 from .fundamental import accounts, revisions, technical
 from src.shared.numeric.ht_master import COLUMNS, MISSING
 
-__all__ = ['prepare', 'clean', 'partial_alpha', 'read_panel']
+__all__ = ['calculate_panels', 'prepare', 'clean', 'partial_alpha', 'read_panel']
 
 _PRICES = ('open', 'close', 'high', 'low', 'vwap')
 
@@ -132,15 +133,13 @@ def _source(key: str, date: int, src: str = 'trade') -> pd.DataFrame:
     return source.set_index('secid')
 
 
-def _build(days: list[int], keys: list[str], overwrite: bool) -> int:
-    todo = {d: [k for k in keys if _needed(k, d, overwrite)] for d in days}
-    todo = {d: missing for d, missing in todo.items() if missing}
+def calculate_panels(todo: dict[int, list[str]]) -> Iterator[tuple[int, str, pd.DataFrame]]:
+    """Yield cleaned panels for an ordered batch, leaving persistence to the caller."""
     if not todo:
-        return 0
+        return
     year = _year(list(todo)) if any(k != 'htmf93' for v in todo.values() for k in v) else {}
     fdays = [d for d in todo if 'htf64' in todo[d]]
     estimates = revisions(fdays) if fdays else {}
-    count = 0
     for date, pending in todo.items():
         day = _source('day', date)
         ids = day.index[day.close.gt(0) & day.volume.gt(0)].sort_values()
@@ -165,12 +164,20 @@ def _build(days: list[int], keys: list[str], overwrite: bool) -> int:
             frame = clean(raw.reindex(index=ids, columns=list(COLUMNS[key])), risk)
             if not frame.notna().any().any():
                 raise ValueError(f'No usable {key} at {date}')
-            with output_lock(DB.path('exposure', key, date)):
-                if overwrite or not DB.path('exposure', key, date).exists():
-                    if not DB.save(frame.rename_axis('secid').reset_index(), 'exposure', key, date, vb_level='never'):
-                        raise OSError(f'Cannot save {key} at {date}')
-                    count += 1
-        if date == days[-1] or count % 20 == 0:
+            yield date, key, frame.rename_axis('secid').reset_index()
+
+
+def _build(days: list[int], keys: list[str], overwrite: bool) -> int:
+    todo = {d: [k for k in keys if _needed(k, d, overwrite)] for d in days}
+    todo = {d: missing for d, missing in todo.items() if missing}
+    count = 0
+    for date, key, frame in calculate_panels(todo):
+        with output_lock(DB.path('exposure', key, date)):
+            if overwrite or not DB.path('exposure', key, date).exists():
+                if not DB.save(frame, 'exposure', key, date, vb_level='never'):
+                    raise OSError(f'Cannot save {key} at {date}')
+                count += 1
+        if key == todo[date][-1] and (date == days[-1] or count % 20 == 0):
             Logger.stdout(f'HTM through {date}, {count} panels written this year')
     return count
 

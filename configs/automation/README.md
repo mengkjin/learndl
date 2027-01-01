@@ -1939,9 +1939,11 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 
 服务器已完成[五阶段 ST 历史补算](../../doc/workflows/st_repair_plan.md)。v0.8.24 起移除一次性任务。保留 `PATH.lc_machine/st_history_v1/progress.sqlite` 和备份，日更照常更新线上数据。
 
-`financial_history_replay` 在 `financial_versions` 完成后使用冻结的上市、简称、交易日历和财务表。线上表更新不触发重新准入。CNE5 在原风险阶段按冻结来源更新估计池。切换前检查新增交易日和历史修订。
+`financial_history_replay` 在 `financial_versions` 完成后使用冻结的上市、简称、交易日历和财务表。线上表更新不触发重新准入。原 v4 按冻结提交运行。新准入带 `full_cne5_v1` 的代次在同一风险阶段按交易日重算完整 CNE5，固定行业及上市历史摘要，按[全量重算验收](../../doc/workflows/financial_v4_acceptance.md#cne5-full)核对下游。切换前检查新增交易日和历史修订。
 
 ### 财务版本隔离回放
+
+[复权与 CNE5 联合回放](../../doc/workflows/financial_v4_acceptance.md#可选复权衔接)使用独立的 `cne5_adj_v1` 快照和运行目录，默认停止。只允许人工指定 `--start-adjusted`，不注册持续维护，不使用 `--prioritize`，不沿用 v4 凭据。以下 v4 命令及运行标记仅用于原代次。
 
 生产日更继续运行并过滤已确认的坏行。v0.8.13 将持续维护的 `financial_history_replay` 切到 v4，待运行的 v3 在既有升级检查点交接，保留进度库和生产分区。v4 只在 Linux Bubblewrap 的独立覆盖层计算，接受日更、周更和版本维护的既有优先级。
 

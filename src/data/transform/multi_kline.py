@@ -77,7 +77,7 @@ def nday_kline(date : int , n_day : int) -> pd.DataFrame:
         return pd.DataFrame()
     with np.errstate(invalid='ignore' , divide = 'ignore'):
         data = pd.concat(datas , axis = 0).sort_values(['secid','date'])
-        data.loc[:,'adjfactor'] = data.loc[:,'adjfactor'].ffill().fillna(1)
+        data.loc[:,'adjfactor'] = data.groupby('secid')['adjfactor'].ffill().fillna(1)
         data.loc[:,price_feat] = data.loc[:,price_feat] * data.loc[:,'adjfactor'].to_numpy(float)[:,None]
         data['pctchange'] = data['pctchange'] / 100 + 1
         data['vwap'] = data['vwap'] * data['volume']
