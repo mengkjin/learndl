@@ -1202,6 +1202,10 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
                     or review.effective.keys() - book.receipts('earnings_disclosures_20261226').keys()):
                 raise RuntimeError('Sealed factor receipts predate the earnings review. Check the replay scope.')
     if adjfactor is not None:
+        from src.ops.financial_version_replay import _IsolatedCheckpoint
+
+        if isinstance(guard, _IsolatedCheckpoint):
+            guard.check_before_risk()
         _risk_stages(guard, run_stage, ledger_for, inherit_legacy=False, full_through=through, verify_returns=True)
     else:
         _risk_stages(guard, run_stage, ledger_for, inherit_legacy=False, full_through=through)

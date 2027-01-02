@@ -66,6 +66,26 @@ class JointHistoryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             history.set_hold(self.directory, pause=False)
 
+    def test_reviewed_hold_yields_at_boundary_without_completing_generation(self):
+        from src.ops.financial_version_replay import _IsolatedCheckpoint
+
+        class CheckpointProbe(_IsolatedCheckpoint):
+            def __init__(self, root: Path):
+                self.root = root
+                self.calls: list[dict] = []
+
+            def __call__(self, **position):
+                self.calls.append(position)
+
+        guard = CheckpointProbe(self.root)
+        guard.check_before_risk()
+        self.assertFalse(guard.calls)
+        (self.root / history.BEFORE_RISK_HOLD).touch()
+        with self.assertRaisesRegex(control.MaintenanceYield, 'before full CNE5'):
+            guard.check_before_risk()
+        self.assertEqual(guard.calls, [dict(stage='composite', item='hold before full CNE5')])
+        self.assertFalse((self.root / 'computed.json').exists())
+
     def test_no_old_receipt_or_pending_release_opens_training(self):
         work.reconcile_continuous('head')
         jobs = {j.identity: j for j in work._continuous()}

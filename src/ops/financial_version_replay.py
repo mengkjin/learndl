@@ -346,6 +346,14 @@ class _IsolatedCheckpoint(Checkpoint):
         self.formula_ledger = root / _FORMULA_LEDGER
         self.factor_replay_job = JOB_KEY
 
+    def check_before_risk(self) -> None:
+        """Release the lease after composite receipts, before starting full CNE5."""
+        from src.ops.history_control import BEFORE_RISK_HOLD
+
+        if (self.root / BEFORE_RISK_HOLD).exists():
+            self(stage='composite', item='hold before full CNE5')
+            raise MaintenanceYield('Operator hold after components and composite, before full CNE5')
+
     def verify_formula_carry(self, actual: dict) -> None:
         """Require the declared scope even when the overlay is missing baseline files."""
         expected = _policy(self.root).get('formula_carry')
