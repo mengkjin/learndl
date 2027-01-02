@@ -12,7 +12,7 @@ import pandas as pd
 
 from src.data.util.prices.closed_listing import ClosedListingBook
 from src.data.util.prices.supplement import AdjfactorBook
-from src.ops.maintenance_jobs.financial_price_history import PriceHistory, published_followup
+from src.ops.maintenance_jobs.financial_price_history import FOLLOWUP_ASOF, PriceHistory, published_followup
 from src.proj import Logger, PATH
 
 __all__ = ['audit', 'windows']
@@ -31,7 +31,7 @@ def audit(scope: Path, calendar: Path, bars: Path, asof: int) -> Path:
     with ZipFile(scope) as bundle, bundle.open('day.csv') as data:
         prior = pd.read_csv(data, float_precision='round_trip').set_index(['day', 'sid'])
     carry: set[int] = set()
-    if asof >= 20270103:
+    if asof >= FOLLOWUP_ASOF:
         followup = published_followup()
         carry.update(map(int, followup.loc[followup.carry, 'day']))
         prior = pd.concat([prior, followup.loc[~followup.carry].set_index(['day', 'sid'])])
@@ -39,7 +39,7 @@ def audit(scope: Path, calendar: Path, bars: Path, asof: int) -> Path:
     known = pd.read_csv(bars)
     if not prior.index.is_unique or not days or days[-1] > asof:
         raise ValueError('Duplicate publication keys or invalid review horizon')
-    archived = asof < 20270103
+    archived = asof < FOLLOWUP_ASOF
     folder = PATH.resource / ('default_data/audit/adjfactor/20270102' if archived else 'default_data/supplement/adjfactor')
     main = AdjfactorBook(folder / 'records.json')
     books = {'main': main}

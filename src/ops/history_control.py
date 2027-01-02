@@ -14,7 +14,7 @@ from src.shared.file_ops import file_sha256, real_tree
 
 __all__ = [
     'JOINT', 'GENERATION', 'HT', 'HT_KEY', 'HOLD', 'CONSUMERS', 'held', 'set_hold',
-    'history_status', 'release_id', 'handoff', 'phase_summary', 'require_hold', 'BEFORE_RISK_HOLD',
+    'history_status', 'release_id', 'handoff', 'phase_summary', 'require_hold', 'BEFORE_RISK_HOLD', 'AFTER_PRICES_HOLD',
 ]
 
 JOINT = 'joint_history_acceptance'
@@ -23,6 +23,7 @@ HT = 'ht_master_backfill'
 HT_KEY = HT + '/ht_master_panels_v1'
 HOLD = 'Operator hold: ht_master_backfill'
 BEFORE_RISK_HOLD = 'hold-before-risk'
+AFTER_PRICES_HOLD = 'hold-after-prices'
 CONSUMERS = (HT, 'factorseq_stock_blocks', 'factorseq_tracking_ready')
 _PHASES = (
     'bse', 'inventory', 'values', 'adjfactor', 'components', 'composite', 'exposure',
@@ -173,6 +174,8 @@ def history_status(directory: Path, machine: Path) -> str:
                 status.append('publication revoked')
             elif (root / 'paused.json').exists() or (root / 'stop').exists():
                 status.append('manual generation paused')
+            elif (root / AFTER_PRICES_HOLD).exists() and phases['adjfactor'] == 'complete':
+                status.append('operator hold after adjusted prices')
             elif (root / BEFORE_RISK_HOLD).exists() and phases['composite'] == 'complete':
                 status.append('operator hold before full CNE5')
             elif pending:

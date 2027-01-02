@@ -346,6 +346,14 @@ class _IsolatedCheckpoint(Checkpoint):
         self.formula_ledger = root / _FORMULA_LEDGER
         self.factor_replay_job = JOB_KEY
 
+    def check_after_prices(self) -> None:
+        """Release the lease after adjusted price dependents and before components."""
+        from src.ops.history_control import AFTER_PRICES_HOLD
+
+        if (self.root / AFTER_PRICES_HOLD).exists():
+            self(stage='adjfactor', item='hold after adjusted prices')
+            raise MaintenanceYield('Operator hold after adjusted prices, before components')
+
     def check_before_risk(self) -> None:
         """Release the lease after composite receipts, before starting full CNE5."""
         from src.ops.history_control import BEFORE_RISK_HOLD

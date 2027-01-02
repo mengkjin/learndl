@@ -41,7 +41,7 @@ class HistoryTest(TestCase):
     def test_reject_reintroduced_overlap_and_archive_drift(self):
         archive = self.base / 'first240.zip'
         with self.assertRaisesRegex(ValueError, 'predates'):
-            hp.PriceHistory(AdjfactorBook(), archive, 20270102, 20261231)
+            hp.PriceHistory(AdjfactorBook(), archive, hp.FOLLOWUP_ASOF - 1, 20261231)
         with patch.object(hp, 'published_followup', return_value=pd.DataFrame(
                 dict(day=[20251031], sid=[920305], raw=[920305], fresh=[3.2584], carry=False))):
             with self.assertRaisesRegex(ValueError, 'Cannot override published'):

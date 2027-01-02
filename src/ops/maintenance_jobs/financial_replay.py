@@ -1186,6 +1186,10 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
 
             if not after_values(adjfactor, through, ledger_for, run_stage):
                 return 'waiting on data', 'Incomplete adjfactor handoff'
+            from src.ops.financial_version_replay import _IsolatedCheckpoint
+
+            if isinstance(guard, _IsolatedCheckpoint):
+                guard.check_after_prices()
             DATAVENDOR.clear_all()
         if not reviewed and phase == 'values' and EARNINGS_FACTORS.intersection(groups[phase]):
             book = ledger_for(phase)

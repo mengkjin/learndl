@@ -54,8 +54,8 @@ class SupplementTest(unittest.TestCase):
     def test_active_book_is_self_contained_and_preserves_last_decision(self):
         book = supplement.AdjfactorBook()
         previous = supplement.AdjfactorBook(_ARCHIVE / 'records.json')
-        self.assertEqual(book.dates(asof=20270102), ())
-        self.assertEqual(book.dates(asof=20270103), (20251031,))
+        self.assertEqual(book.dates(asof=20270101), ())
+        self.assertEqual(book.dates(asof=20270102), (20251031,))
         self.assertEqual(book.select(20251031, asof=20270103), previous.select(20251031, asof=20270103))
         self.assertEqual(set(book.select(20251031, asof=20270103, preview=True)), {920305})
         active = PATH.resource / 'default_data/supplement/adjfactor'

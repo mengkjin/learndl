@@ -15,11 +15,14 @@ from src.data.util.prices.closed_listing import ClosedListingBook
 from src.data.util.prices.supplement import AdjfactorBook
 from src.proj import DB, PATH
 
-__all__ = ['PriceHistory', 'FIRST_PUBLICATION', 'history_sources', 'published_followup']
+__all__ = ['PriceHistory', 'FIRST_PUBLICATION', 'history_sources', 'published_followup', 'FOLLOWUP_ASOF']
 
 # This particular archive has been matched to the server-side transaction and cold readback.
 FIRST_PUBLICATION = 'df5f3b583344c75a2319e5a0728613d638fd9e392b13d2288931aa66b9e39463'
 _FOLLOWUP = '481af7f1bc24aeff2ecdd1abc16d10b8a5c5889e32213d2947017c0f6ebb01cd'
+
+
+FOLLOWUP_ASOF = 20270102
 
 
 def _publication_path() -> Path:
@@ -39,7 +42,7 @@ def history_sources(archive: Path, *, asof: int = 0) -> dict[str, str]:
     folder = PATH.resource / 'default_data' / 'supplement' / 'adjfactor'
     paths = {'first240': archive,
              'closed': folder / 'closed_listing.json', 'mapping': folder.parents[1] / 'mapping/code/secid.json'}
-    if asof >= 20270103:
+    if asof >= FOLLOWUP_ASOF:
         paths['followup'] = _publication_path()
     if (folder / 'equity_history.json').exists():
         raise ValueError('Retired equity book in active supplement directory')

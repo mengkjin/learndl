@@ -85,6 +85,10 @@ class JointHistoryTest(unittest.TestCase):
             guard.check_before_risk()
         self.assertEqual(guard.calls, [dict(stage='composite', item='hold before full CNE5')])
         self.assertFalse((self.root / 'computed.json').exists())
+        (self.root / history.AFTER_PRICES_HOLD).touch()
+        with self.assertRaisesRegex(control.MaintenanceYield, 'before components'):
+            guard.check_after_prices()
+        self.assertEqual(guard.calls[-1], dict(stage='adjfactor', item='hold after adjusted prices'))
 
     def test_no_old_receipt_or_pending_release_opens_training(self):
         work.reconcile_continuous('head')

@@ -36,8 +36,8 @@ class ClosedListingTest(unittest.TestCase):
 
     def test_active_anchor_retains_all_physical_checks(self):
         book = ClosedListingBook()
-        self.assertEqual(book.dates(asof=20270102), ())
-        self.assertEqual(book.dates(asof=20270103), (20030410,))
+        self.assertEqual(book.dates(asof=20270101), ())
+        self.assertEqual(book.dates(asof=20270102), (20030410,))
         self.assertEqual(book.coverage(asof=20270103), self.book.coverage(asof=20270103))
         for day in (20030410, 20050822, 20060925):
             actual = book.read(day, asof=20270103, reader=self.frames.__getitem__)

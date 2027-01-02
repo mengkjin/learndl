@@ -16,7 +16,7 @@ __all__ = ['ClosedListingBook']
 
 # The entire reviewed inventory, including its last quote, is fixed. Changing even
 # one date requires a new review. There is no extrapolation to a successor listing.
-_REVIEW = 'e811fcd10e290af970e2360e349ffabcbb174e5d2c221cdedd162d031c4b805c'
+_REVIEW = '6fd023066cc7fdcffd39459935e10dcf543504d0c611ceb06e5cd37221fcdbde'
 _ARCHIVED = '5897cf74c0121579c4f17fdda0db15d0f8dedf29143feb2670893cb742ef1b21'
 
 
