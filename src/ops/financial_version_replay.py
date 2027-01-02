@@ -38,7 +38,7 @@ from src.shared.file_ops import atomic_bytes
 
 __all__ = [
     'ReplayDifference', 'check_factor_difference', 'check_pit_conflict',
-    'financial_snapshot_digest', 'verify_disclosure_boundaries', 'run_managed', 'main',
+    'financial_snapshot_digest', 'verify_disclosure_boundaries', 'run_managed', 'run_joint_managed', 'main',
 ]
 
 _MOUNTED_ROOT = '/run/learndl-financial-replay'
@@ -909,7 +909,8 @@ def _coordinate(root: Path, work: Path, command: list[str], guard: Checkpoint) -
     marker = work / 'yield'
     marker.unlink(missing_ok=True)
     guard.position.pop('factor_replay', None)
-    guard(task='financial_history_replay', stage='isolated_replay', item='')
+    task = guard.position.get('task') or 'financial_history_replay'
+    guard(task=task, stage='isolated_replay', item='')
     progress = work / 'progress.json'
     # A resumed generation can still contain the previous process's last report.
     previous = progress.read_bytes() if progress.is_file() else None
@@ -1069,15 +1070,18 @@ def _check_values_hold(root: Path) -> None:
 
 
 def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = False, force: bool = False,
-            adjusted: bool = False) -> None:
+            adjusted: bool = False, managed: bool = False) -> None:
     """Run a pinned overlay while the parent holds the ordinary production compute gate."""
     from src.ops.financial_pit_preflight import passed, queue_report
     from src.ops.scheduling.config import runtime_dir
     from src.ops.patch_admission import business_lease
     from src.ops.patch_ledger import git
 
+    from src.ops.history_control import JOINT_COMPUTE, MANAGED_OWNER, managed_commit
+
     if adjusted:
-        if (not isinstance(guard, _ManualCheckpoint)
+        if ((managed and (guard.position.get('task') != JOINT_COMPUTE or isinstance(guard, _ManualCheckpoint)))
+                or (not managed and not isinstance(guard, _ManualCheckpoint))
                 or root != PATH.lc_machine / 'financial_version_replays' / _ADJUSTED_GENERATION
                 or baseline != PATH.lc_machine / 'financial_version_snapshots' / _ADJUSTED_GENERATION
                 or root.resolve() != root or baseline.resolve() != baseline
@@ -1086,6 +1090,9 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
     elif root.name == _ADJUSTED_GENERATION:
         raise ReplayDifference('Adjustment replay requires an explicit separate manual launch')
     with portalocker.Lock(root.parent / 'reviewed-replay.lock', timeout=0):
+        if adjusted and not managed and (root / MANAGED_OWNER).exists():
+            raise ReplayDifference('The joint generation belongs to continuous maintenance')
+        pinned_commit = managed_commit(root) if managed else None
         if not scan_only:
             _check_values_hold(root)
         scan = root / 'pit-scan'
@@ -1100,6 +1107,11 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
             if git(PATH.main, 'status', '--porcelain', '--untracked-files=normal'):
                 raise ReplayDifference('Commit the reviewed replay inputs before launching this generation')
             commit = _generation_commit(root, head)
+            if pinned_commit is not None:
+                git(PATH.main, 'merge-base', '--is-ancestor', pinned_commit, head)
+                if any((root / name).exists() for name in ('operator-start.json', 'admission.sqlite')) and commit != pinned_commit:
+                    raise ReplayDifference('Continuous owner differs from the admitted replay commit')
+                commit = pinned_commit
             request = _scan_request(commit, root, baseline)
             stamp = scan / 'reviewed-input'
             report = scan / 'report.json'
@@ -1169,6 +1181,30 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
             if code or not (root / 'computed.json').is_file():
                 atomic_bytes(root / 'paused.json', json.dumps(dict(code=code, at=time())).encode())
                 raise ReplayDifference(f'Financial replay paused at {root}')
+
+
+def run_joint_managed(guard: Checkpoint, _slot: float) -> tuple[str, str]:
+    """Run the existing authorized joint replay through the managed progress and lease path."""
+    from src.ops.history_control import compute_wait_reason
+
+    root = PATH.lc_machine / 'financial_version_replays' / _ADJUSTED_GENERATION
+    baseline = PATH.lc_machine / 'financial_version_snapshots' / _ADJUSTED_GENERATION
+    if reason := compute_wait_reason(root):
+        return 'paused', reason
+    try:
+        _launch(root, baseline, guard, adjusted=True, managed=True)
+    except portalocker.LockException:
+        return 'waiting on data', 'Joint replay is handing over the coordinator lock'
+    except MaintenanceYield:
+        if reason := compute_wait_reason(root):
+            return 'paused', reason
+        raise
+    except (ReplayDifference, OSError, ValueError, sqlite3.Error) as exc:
+        if not (root / 'paused.json').exists():
+            atomic_bytes(root / 'paused.json', json.dumps(dict(at=time(), reason=str(exc))).encode(),
+                         replace=False)
+        return 'paused', str(exc)
+    return 'waiting on data', 'Joint replay awaiting acceptance and production cutover'
 
 
 def run_managed(guard: Checkpoint, _slot: float) -> tuple[str, str]:

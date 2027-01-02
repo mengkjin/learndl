@@ -90,6 +90,19 @@ class JointHistoryTest(unittest.TestCase):
             guard.check_after_prices()
         self.assertEqual(guard.calls[-1], dict(stage='adjfactor', item='hold after adjusted prices'))
 
+    def test_continuous_compute_requires_owner_and_stops_at_price_hold(self):
+        jobs = {job.identity: job for job in work._continuous()}
+        compute = jobs[history.JOINT_COMPUTE]
+        versions = jobs['financial_versions']
+        selected = [versions, compute]
+        state = {versions.key: ('complete', '', 0.)}
+        self.assertEqual(work._remaining(selected, state)[compute.key], float('inf'))
+        (self.root / history.MANAGED_OWNER).touch()
+        self.assertEqual(work._remaining(selected, state)[compute.key], 0.)
+        (self.root / history.AFTER_PRICES_HOLD).touch()
+        self._ledger(self.root, ['adjfactor'])
+        self.assertEqual(work._remaining(selected, state)[compute.key], float('inf'))
+
     def test_no_old_receipt_or_pending_release_opens_training(self):
         work.reconcile_continuous('head')
         jobs = {j.identity: j for j in work._continuous()}

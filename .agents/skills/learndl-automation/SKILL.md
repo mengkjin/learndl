@@ -60,7 +60,8 @@ Before project initialization/code-lock admission, use the lightweight standard-
   Check the loaded worker version, focus-v4 and prioritize-v4 before resuming
   independent maintenance. See the [handoff checklist](../../../doc/workflows/history_governance.md#下一阶段的-polars-合并准备).
   Keep the [reviewed adjustment generation](../../../doc/workflows/financial_v4_acceptance.md#可选复权衔接)
-  manual only. Never attach it to v4 or export its quote shadows as candidates.
+  operator-authorized. Use the continuous ownership record for managed execution.
+  Never attach it to v4 or export its quote shadows as candidates.
   Follow the [joint handoff](../../../doc/workflows/history_governance.md#编排和放行).
   Verify the Huatai-only hold and old writer exit before the adjusted launch.
   Keep monthly backfill receipts for audit. The manual replay owns all six panels.

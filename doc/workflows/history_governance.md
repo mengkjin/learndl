@@ -37,7 +37,7 @@ LC_ALL=C comm -12 <(git diff --name-only "$base" "$left" | LC_ALL=C sort) <(git 
 ### 编排和放行
 
 - [控制入口](../../src/ops/joint_history.py)为 `.venv/bin/python -B -m src.ops.joint_history status`。按隔离账本列 13 阶段，最后一项以完算凭据为准。持续维护面板列出停点和待办。对已初始化的维护账本，`pause-ht` 只登记华泰暂停，重载任务图后保留，工作进程在安全检查点让出。禁止手工删除回执。
-- [任务图](../../configs/automation/continuous.yaml)中旧 v4 与联合发布验收均接在 financial_versions 后面。旧 v4 留在原值停点。新代次的计算需按[人工准入](financial_v4_acceptance.md#人工准入与启动)发起。持续维护只在生产切换有凭据时运行 joint_history_acceptance，不调用计算、切换或清理。发布验证通过后旧任务从待运行集合退出，保留旧状态。无发布凭据时不轮询重算。
+- [任务图](../../configs/automation/continuous.yaml)将联合计算登记为持续维护的 `joint_history_compute`。经人工准入并确认上一个协调进程已退出后，`continuous-owner.json` 绑定原计算提交、比较政策与原值交接摘要。持续维护接手隔离预检和计算，以安全断点续跑，任务中心通过受托运行显示进度。无所有权凭据时不派发。独立入口不接受已交接代次。旧 v4 留在原值停点。生产切换后由独立任务 `joint_history_acceptance` 验证正式凭据，其他消费者随后只读核对。
 - [原值交接](../../src/ops/history_control.py)需要先核实 v4 的原值完成回执、两份同内容停点、旧写入方已退出、华泰暂停仍生效、无独占或优先请求。另行批准后才可在 v4 目录留 `values-review.md` 及 `values-handoff.json`。后者记录非空 operator、approved 为 true、publish_old 为 false、target 为 cne5_adj_v1、target_policy 为新 comparison.json 摘要。evidence 按文件名绑定旧 hold-after-values.json、comparison.json、operator-start.json、progress.json、values-review.md 的 SHA-256。两道旧停点都保留，旧代次不签完算。未核准的同名分区不得跳过计算。
 - 只运行财务原值与行情衔接时，在联合运行目录放置 `hold-after-prices`。行情衔接回执完成后在组件前让出。若需继续到综合因子，再使用下述停点。分段运行时，在联合运行目录放置 `hold-before-risk` 空文件。行情衔接、组件和综合完成后，隔离进程在完整 CNE5 前让出，保留阶段回执。北交所两日股票和市场风险是行情衔接内的组件输入，随前段处理。既有准入固定计算提交，Polars 合入后的继续计算须先验证跨版本交接，不能把已有回执改记为新提交。实际恢复须核对同一阶段、发布摘要及写入方后再决定是否移除标记。
 - **生产交接**须另行批准。按[验收包](financial_v4_acceptance.md#可选复权衔接)导出新批次并完成追赶、备份、切换、读回和回退验证。新运行目录的 `production.json` 记录 generation 为 cne5_adj_v1、非空 operator、published 为 true、batch 为正式批次名，handoff_sha256、computed_sha256、summary_sha256、plan_sha256 分别绑定上一步交接、完算、正式验收摘要和三方对照。evidence 按文件名绑定正式批次内 review.md、adjprice-review.md、catchup.md、backup.md、cutover.md、readback.md 和 rollback.md 的 SHA-256。核对清单、行情来源与比较摘要、阶段完成、前瞻复利版本和生产严格持有期。归档审批独立。生产切换前没有此凭据，回退时先用新运行目录的 revoked 标记关闭新准入。
@@ -56,7 +56,7 @@ LC_ALL=C comm -12 <(git diff --name-only "$base" "$left" | LC_ALL=C sort) <(git 
 
 1. **先隔离华泰。** 原月度回执只留存追溯，不能据此放行九路训练。确认旧进程退出并检查新版单项暂停后再交接。
 2. **一个冻结输入，一份任务清单。** 完成 Polars 同源对照、v4 原值封存交接和下方准入审查。以代次、产物、业务键、频率或用途、日期为唯一计算目标，把财务、复权、前瞻收益、旧公式待办登记为同一目标的多个原因。保存实现、输入及输出摘要。两个计划给出不同口径时先裁决，不能同时发布。旧账本不直接搬作新凭据。
-3. **一个计算入口。** 仍由人工授权的 `cne5_adj_v1` 负责隔离计算，持续维护只展示阶段、阻塞原因及已验收结果。旧 v4 需有独立的原值交接终态。新代次验收和获准切换后，两项序列检查只读核验同版发布。不能解除旧停点后让两代同时续算。
+3. **一个计算入口。** `cne5_adj_v1` 负责隔离计算。经原值交接和算力准入后，持续维护可以协调该代次的预检、计算和安全断点续跑。交接保留已校验分区及同一冻结提交。生产验收和切换分别核准，序列验证只读核验同版发布。
 4. **按依赖分流。** 依下节顺序完成行情、因子及 CNE5。风险与各自输入就绪后，华泰面板可与标签和风险后因子分开计算。须先实现独立阶段、相互排斥的写入目标和资源限制。现代码在统计后的 datablocks 阶段串行重建华泰。华泰范围改成每张表的冻结实存日与获准补缺应有日并集，保留原来不存在的键用于回退，生产者与验收分别生成清单。发布后原补缺任务只读核验同版覆盖，缺口回到唯一生产者。
 5. **按收益读口验收。** [前瞻复利](../modules/factor_engine.md#forward-return-cutover)改动直接影响因子分析、日周统计和使用这些评估的模型。按原表业务日、应算日及旧待办取并集，日频至 T−1、周频至 T−5。过期、停更和缺原值单列，逐表从空候选构建并验纯 `simple-compound-v2`。范围不限于 385 个因子。标签另验端点和严格残差窗口，FactorPerf 直接读相邻复权收盘价。模型详细报告、FactorSeq 各折 `realized_returns.npz`、图表和评估缓存另列，优先复用锁定的预测做复评。训练、重推、组合、回测均另行决定。
 6. **一次追赶与切换。** 对账单个业务键只有一个已验产物，旧快照后新增和双改都有处置。验证缺件、部分月份、重复派发、检查点续跑、两次日更追加和回退。切换单独核准，训练入口只接受匹配发布代次的输入。历史读者保留原版本。

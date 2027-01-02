@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import closing
 from hashlib import sha256
 import json
+import re
 from pathlib import Path
 import sqlite3
 
@@ -13,11 +14,14 @@ from src.ops.tasks.readonly_sqlite import read_connection
 from src.shared.file_ops import file_sha256, real_tree
 
 __all__ = [
-    'JOINT', 'GENERATION', 'HT', 'HT_KEY', 'HOLD', 'CONSUMERS', 'held', 'set_hold',
+    'JOINT', 'JOINT_COMPUTE', 'MANAGED_OWNER', 'GENERATION', 'HT', 'HT_KEY', 'HOLD', 'CONSUMERS', 'held', 'set_hold',
     'history_status', 'release_id', 'handoff', 'phase_summary', 'require_hold', 'BEFORE_RISK_HOLD', 'AFTER_PRICES_HOLD',
+    'compute_wait_reason', 'managed_commit',
 ]
 
 JOINT = 'joint_history_acceptance'
+JOINT_COMPUTE = 'joint_history_compute'
+MANAGED_OWNER = 'continuous-owner.json'
 GENERATION = 'cne5_adj_v1'
 HT = 'ht_master_backfill'
 HT_KEY = HT + '/ht_master_panels_v1'
@@ -152,6 +156,34 @@ def phase_summary(root: Path) -> dict[str, str]:
     if (root / 'computed.json').is_file() and _json(root / 'computed.json').get('state') == 'complete':
         done.add('factor_sequence')
     return {stage: 'complete' if stage in done else 'pending' for stage in _PHASES}
+
+
+def compute_wait_reason(root: Path) -> str | None:
+    """Watch the operator's admission and durable holds without dispatching repeatedly."""
+    if not (root / MANAGED_OWNER).is_file():
+        return 'Joint replay awaits explicit continuous-maintenance admission'
+    if any((root / name).exists() for name in ('paused.json', 'stop', 'failure-sample.json')):
+        return 'Joint replay paused pending review'
+    if (root / 'computed.json').exists():
+        return 'Joint replay awaiting acceptance and production cutover'
+    holds = {AFTER_PRICES_HOLD: ('adjfactor', 'prices'), BEFORE_RISK_HOLD: ('composite', 'composite')}
+    if any((root / marker).exists() for marker in holds):
+        phases = phase_summary(root)
+        for marker, (stage, label) in holds.items():
+            if (root / marker).exists() and phases[stage] == 'complete':
+                return f'Joint replay held after {label}'
+    return None
+
+
+def managed_commit(root: Path) -> str:
+    """Bind continuous maintenance to the same operator decision and frozen checkout."""
+    owner = _json(root / MANAGED_OWNER)
+    commit = owner.get('commit')
+    if (not isinstance(commit, str) or not re.fullmatch('[0-9a-f]{40}', commit)
+            or owner.get('handoff_sha256') != handoff(root)
+            or owner.get('policy_sha256') != file_sha256(real_tree(root / 'comparison.json'))):
+        raise ValueError('Invalid joint replay owner or frozen scope')
+    return commit
 
 
 def history_status(directory: Path, machine: Path) -> str:

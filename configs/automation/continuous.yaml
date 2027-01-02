@@ -133,7 +133,14 @@ tasks:
     after: [financial_versions]
     stages:
       publication: {revision: v1}
-  # The manual generation owns all computation. No automatic launch or cutover.
+  # Joint calculation requires a generation-specific operator handoff.
+  - id: joint_history_compute
+    revision: cne5_adj_v1
+    handler: src.ops.financial_version_replay:run_joint_managed
+    after: [financial_versions]
+    stages:
+      compute: {revision: v1}
+  # Verification and production cutover remain separate from computation.
   - id: joint_history_acceptance
     revision: cne5_adj_v1
     handler: src.ops.joint_history:run

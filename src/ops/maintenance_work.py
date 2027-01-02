@@ -20,7 +20,7 @@ from typing import NamedTuple, NotRequired, TYPE_CHECKING, TypedDict
 import yaml
 
 from src.ops.financial_replay_admission import JOB_KEY, VALUES_HOLD, WAITING_FOR_BASELINE, baseline_ready
-from src.ops.history_control import CONSUMERS, HOLD, HT_KEY, JOINT, release_id
+from src.ops.history_control import CONSUMERS, GENERATION, HOLD, HT_KEY, JOINT, JOINT_COMPUTE, compute_wait_reason, release_id
 from src.ops.mail_policy import routine_maintenance
 from src.ops.paths import ROOT
 from src.ops.scheduling.config import read_yaml, runtime_dir
@@ -148,6 +148,11 @@ def _remaining(jobs, states):
         resumed = exclusive and not (root / 'paused.json').exists()
 
     def retry_at(job):
+        if job.identity == JOINT_COMPUTE:
+            from src.proj import PATH
+
+            if compute_wait_reason(PATH.lc_machine / 'financial_version_replays' / GENERATION):
+                return float('inf')
         if job.identity == JOINT and not publication:
             return float('inf')
         if job.key == HT_KEY and states.get(job.key, ())[:2] == ('paused', HOLD):
