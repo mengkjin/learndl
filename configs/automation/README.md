@@ -1943,7 +1943,7 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 
 ### 财务版本隔离回放
 
-[复权与 CNE5 联合回放](../../doc/workflows/financial_v4_acceptance.md#可选复权衔接)使用独立的 `cne5_adj_v1` 快照和运行目录，默认停止。只允许人工指定 `--start-adjusted`，不注册持续维护，不使用 `--prioritize`，不沿用 v4 凭据。以下 v4 命令及运行标记仅用于原代次。
+[复权与 CNE5 联合回放](../../doc/workflows/financial_v4_acceptance.md#可选复权衔接)使用独立的 `cne5_adj_v1` 快照和运行目录，默认停止。只允许人工指定 `--start-adjusted`，持续维护只核验联合发布，不使用 `--prioritize`，不沿用 v4 凭据。以下 v4 命令及运行标记仅用于原代次。
 
 生产日更继续运行并过滤已确认的坏行。v0.8.13 将持续维护的 `financial_history_replay` 切到 v4，待运行的 v3 在既有升级检查点交接，保留进度库和生产分区。v4 只在 Linux Bubblewrap 的独立覆盖层计算，接受日更、周更和版本维护的既有优先级。
 
@@ -1960,9 +1960,11 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 .venv/bin/python -m src.ops.financial_version_replay <v4-generation-directory> --baseline <v4-snapshot-directory> --scan-only
 ```
 
-基线和比较清单就绪时，持续维护跳过之前因缺基线登记的等待间隔。显式使用 `--prioritize` 时，华泰回补在月度检查点交还计算租约，之后按原月度回执续跑。日更等既有优先工作仍可让 v4 交还租约。
+基线和比较清单就绪时，持续维护跳过之前因缺基线登记的等待间隔。旧版显式使用 `--prioritize` 时，华泰回补在月度检查点交还计算租约。新编排不再用旧回补写入面板。日更等既有优先工作仍可让 v4 交还租约。
 
-自 v0.8.29 起，v4 下现有 `hold-after-values.json` 单独阻止原值后续跑、优先请求及手动复权计算。受托维护不自动重试该项。保留 `paused.json`，旧进程只识别常规暂停。此停点不能替代运行中进程的安全让行，也不会清除独占标记、旧优先请求或回执。交接前核对新旧进程及标记，见[下一阶段准备](../../doc/workflows/history_governance.md#下一阶段的-polars-合并准备)。
+v0.8.29 的 v4 下现有 `hold-after-values.json` 单独阻止原值后续跑、优先请求及手动复权计算。受托维护不自动重试该项。保留 `paused.json`，旧进程只识别常规暂停。此停点不能替代运行中进程的安全让行，也不会清除独占标记、旧优先请求或回执。交接前核对新旧进程及标记，见[下一阶段准备](../../doc/workflows/history_governance.md#下一阶段的-polars-合并准备)。
+
+[联合编排与华泰单项暂停](../../doc/workflows/history_governance.md#编排和放行)保留旧停点，只有独立的原值交接核准、华泰停写并通过原有预检后，才接受新代次人工计算。用 `.venv/bin/python -B -m src.ops.joint_history status` 核对阶段和暂停。持续维护不自动启动新代次。
 
 在已准入的 v4 目录放置 `focus-v4`，其他前置任务完成后只调度 v4。前置任务完成后，即使 v4 因冲突暂停，其他持续维护也保留原回执等待。核定新输入并恢复时，跳过旧暂停的重试间隔。出现 `computed.json`、`stop` 或移出该标记即解除限制。日更、周更和夜间任务保持原调度。
 

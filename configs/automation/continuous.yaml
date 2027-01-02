@@ -133,10 +133,17 @@ tasks:
     after: [financial_versions]
     stages:
       publication: {revision: v1}
+  # The manual generation owns all computation. No automatic launch or cutover.
+  - id: joint_history_acceptance
+    revision: cne5_adj_v1
+    handler: src.ops.joint_history:run
+    after: [financial_versions]
+    stages:
+      publication: {revision: v1}
   - id: factorseq_stock_blocks
     revision: factorseq_stock_reviewed_v4
     handler: src.ops.maintenance_jobs.factor_sequence:verify_stock
-    after: [financial_history_replay]
+    after: [joint_history_acceptance]
     stages:
       verify: {revision: v1}
   - id: factorseq_tracking_ready
@@ -153,5 +160,6 @@ tasks:
   - id: ht_master_backfill
     revision: ht_master_panels_v1
     handler: src.ops.maintenance_jobs.ht_master:run
+    after: [joint_history_acceptance]
     stages:
-      panels: {revision: v1}
+      verify: {revision: v1}

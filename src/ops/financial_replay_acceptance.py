@@ -311,18 +311,30 @@ def _verified_roster_additions(root: Path, baseline: Path, db: sqlite3.Connectio
     return verified
 
 
-def _check_frozen_dependents(baseline: Path, through: int, panels: dict, blocks: dict, *, adjusted: bool = False) -> None:
+def _check_frozen_dependents(baseline: Path, through: int, panels: dict, blocks: dict, *,
+                             adjusted: bool = False, created: dict | None = None) -> None:
     """A lost scope entry and its missing publication must not disappear together."""
     from src.data.util import DataBlock
+    from src.ops.maintenance_jobs.ht_scope import HT_END, HT_START
     from src.shared.numeric.ht_master import COLUMNS
 
+    required: set[int] = set()
+    if adjusted:
+        dates = set(_frozen_dates(baseline, through))
+        required = {d for d in dates if HT_START <= d <= HT_END}
+        if HT_START not in required or min(through, HT_END) not in required:
+            raise ReplayDifference('Incomplete frozen Huatai calendar')
+        if created is None or set(created) != set(COLUMNS):
+            raise ReplayDifference('Incomplete new Huatai partition inventory')
     for key in COLUMNS:
-        folder = baseline / 'data' / DB.DBPath.Parent('exposure', key).relative_to(PATH.data)
+        folder = real_tree(baseline / 'data' / DB.DBPath.Parent('exposure', key).relative_to(PATH.data))
         suffix = DB.DBPath.PathExact('exposure', key, through).suffix
-        expected = sorted(int(d) for year in folder.glob('[0-9][0-9][0-9][0-9]')
-                          for d in DB.flat_dates(year, prefix=f'{key}.', suffix=suffix, year=int(year.name))
-                          if 20100101 <= d <= through)
-        if panels.get(key) != expected:
+        stored = {int(d) for year in folder.glob('[0-9][0-9][0-9][0-9]')
+                  for d in DB.flat_dates(real_tree(year), prefix=f'{key}.', suffix=suffix, year=int(year.name))
+                  if 20100101 <= d <= through}
+        if adjusted and created is not None and created[key] != sorted(required - stored):
+            raise ReplayDifference(f'Frozen Huatai creation scope changed: {key}')
+        if panels.get(key) != sorted(stored | required):
             raise ReplayDifference(f'Frozen CNE5 panel coverage changed: {key}')
     keys = ['y', 'y_lag0', 'y_open', 'y_vwap']
     if adjusted:
@@ -352,6 +364,26 @@ def _check_frozen_dependents(baseline: Path, through: int, panels: dict, blocks:
                 index = Load.mmap(real_tree(source), values=False, index=True)['index']
                 if blocks[item] != sorted(int(d) for d in index['date'] if d <= through):
                     raise ReplayDifference(f'Incomplete frozen label dates: {item}')
+
+
+def _check_panel_publications(root: Path, panels: dict[str, list[int]], publications: set[str]) -> None:
+    """Reject unplanned files and published dates even when no checkpoint names them."""
+    from src.shared.numeric.ht_master import COLUMNS
+
+    if set(panels) != set(COLUMNS):
+        raise ReplayDifference('Incomplete Huatai panel keys')
+    expected = set()
+    actual = set()
+    prefixes = []
+    for key, days in panels.items():
+        folder = replay._upper_path(DB.DBPath.Parent('exposure', key))
+        prefixes.append(folder + '/')
+        expected.update(replay._upper_path(DB.DBPath.PathExact('exposure', key, d)) for d in days)
+        actual.update(real_tree(path).relative_to(root).as_posix()
+                      for path in real_tree(root / folder).glob(f'????/{key}.*'))
+    roots = tuple(prefixes)
+    if actual != expected or {p for p in publications if p.startswith(roots)} != expected:
+        raise ReplayDifference('Huatai output files or publication receipts differ from the frozen plan')
 
 
 def _coverage(root: Path, baseline: Path, through: int, db: sqlite3.Connection) -> dict[str, int]:
@@ -427,8 +459,13 @@ def _coverage(root: Path, baseline: Path, through: int, db: sqlite3.Connection) 
         if (not {*momentum_umr_new.__all__, *_RESIDUALS, *EVENT_FACTORS} <= set(plan['groups']['residuals'])
                 or not set(MARKET_FACTORS) <= market_phases):
             raise ReplayDifference('Missing CNE5 or market return dependencies')
-        _check_frozen_dependents(baseline, through, receipt(f'{REVIEWED_REPLAY}_datablocks/scope', 'ht_panels'), blocks,
-                                 adjusted=adjustment is not None)
+        panels = receipt(f'{REVIEWED_REPLAY}_datablocks/scope', 'ht_panels')
+        created = receipt(f'{REVIEWED_REPLAY}_datablocks/scope', 'ht_created') if adjustment is not None else None
+        _check_frozen_dependents(baseline, through, panels, blocks, adjusted=adjustment is not None, created=created)
+        if created is not None:
+            _check_panel_publications(root, panels, publications)
+            counts['ht_panels'] = sum(map(len, panels.values()))
+            counts['ht_created'] = sum(map(len, created.values()))
         if plan.get('return_stats') != statistics_inventory(baseline):
             raise ReplayDifference('Statistics inventory differs from frozen history')
         if adjustment is not None:
@@ -520,7 +557,11 @@ def _verify(root: Path, baseline: Path, export: str | None) -> dict:
         count, manifest = _candidates(root, db)
     summary = dict(status='verified', full_cne5='full_cne5_v1' in scope, scope=review['scope'], commit=scope['commit'], snapshot=scope['source'],
                    through=scope['through'], publications=count, publications_sha256=sha256(manifest).hexdigest(),
-                   batches=review['batches'], rows=review['rows'], factor_dates=coverage, cutover_authorized=False)
+                   batches=review['batches'], rows=review['rows'], factor_dates={k: coverage[k] for k in _PHASES},
+                   cutover_authorized=False)
+    if 'ht_panels' in coverage:
+        summary['ht_panel_dates'] = dict(total=coverage['ht_panels'], created=coverage['ht_created'],
+                                         replaced=coverage['ht_panels'] - coverage['ht_created'])
     chain = None
     if 'returns' in scope:
         returns = scope['returns']

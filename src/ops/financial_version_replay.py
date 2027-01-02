@@ -1039,9 +1039,17 @@ def _stage_checkout(checkout: Path, commit: str, head: str) -> None:
 
 
 def _check_values_hold(root: Path) -> None:
-    for generation in {root, root.parent / 'v4'}:
-        if (generation / VALUES_HOLD).exists():
-            raise ReplayDifference(f'Financial replay held after values pending operator handoff: {generation}')
+    if (root / VALUES_HOLD).exists() or (root / 'values-handoff.json').exists():
+        raise ReplayDifference(f'Financial replay held after values pending operator handoff: {root}')
+    if root.name == _ADJUSTED_GENERATION:
+        from src.ops.history_control import handoff, require_hold
+        from src.ops.scheduling.config import runtime_dir
+
+        try:
+            handoff(root)
+            require_hold(runtime_dir() / 'data-maintenance')
+        except (ValueError, OSError, TypeError, AttributeError, sqlite3.Error) as exc:
+            raise ReplayDifference(f'Financial replay held after values pending operator handoff: {exc}') from exc
 
 
 def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = False, force: bool = False,
@@ -1153,7 +1161,7 @@ def run_managed(guard: Checkpoint, _slot: float) -> tuple[str, str]:
 
     root = PATH.lc_machine / 'financial_version_replays' / 'v4'
     baseline = PATH.lc_machine / 'financial_version_snapshots' / 'v4'
-    if (root / VALUES_HOLD).exists():
+    if (root / VALUES_HOLD).exists() or (root / 'values-handoff.json').exists():
         return 'paused', f'Financial replay held after values pending operator handoff: {root}'
     if (root / 'paused.json').exists():
         if (root / 'admission.sqlite').is_file():

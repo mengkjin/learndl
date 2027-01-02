@@ -157,9 +157,10 @@ def build(guard, _slot: float, *, allow_repair: bool = True) -> tuple[str, str]:
 
 
 def verify(guard, _slot: float) -> tuple[str, str]:
-    return _run(guard, _READY, KEYS)
+    # The stock parent already confirmed factorseq and factorperf for this publication.
+    return _run(guard, _READY, KEYS[2:], allow_repair=False)
 
 
 def verify_stock(guard, _slot: float) -> tuple[str, str]:
     """Verify published stock sequence blocks without rebuilding them."""
-    return _run(guard, 'factorseq_stock_reviewed_v4', KEYS[:2])
+    return _run(guard, 'factorseq_stock_reviewed_v4', KEYS[:2], allow_repair=False)

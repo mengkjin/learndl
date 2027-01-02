@@ -122,7 +122,17 @@ def snapshot(directory):
             'status': 'stopped', 'reason': '15 minutes without a safe checkpoint',
             'head': quarantine['head'], 'run': quarantine['run'],
         }
-    _add_notices(directory / 'data-maintenance', result)
+    from src.ops.history_control import history_status
+
+    folder = directory / 'data-maintenance'
+    if (folder / 'work.sqlite').exists():
+        from src.proj import PATH
+
+        summary = history_status(folder, PATH.lc_machine)
+        if summary:
+            channel = result.setdefault(TASK, {'status': 'waiting'})
+            channel['reason'] = ' · '.join(filter(None, (channel.get('reason'), summary)))
+    _add_notices(folder, result)
     return result
 
 
@@ -306,6 +316,12 @@ class Checkpoint:
         self.position['checkpoint_at'] = reached_at
         if reason := _system_request():
             raise MaintenanceYield(reason)
+        if self.position.get('task') == 'ht_master_backfill':
+            from src.ops.history_control import held
+
+            if held(_directory()):
+                self.close()
+                raise MaintenanceYield('Huatai operator hold')
         if self.acquired and self.position.get('task') == 'ht_master_backfill':
             from src.ops.financial_replay_admission import priority_requested
             from src.proj import PATH

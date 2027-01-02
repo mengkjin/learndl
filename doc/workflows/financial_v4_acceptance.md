@@ -4,6 +4,8 @@
 
 原值已完成时保留 `paused.json` 和 `hold-after-values.json`，按[交接边界](history_governance.md#联合下游与交接边界)另审。此时不能套用下面的漏行恢复或正常完算步骤。
 
+服务器和本机以 `PATH.rslt_custom` 为根。原值停点预验包放在 `financial_pit_review/v4_acceptance/20270102_values_preflight/`，复权预验包放在 `adjfactor_governance/acceptance/20270102_joint_preflight/`。先核 SHA256SUMS 与 README.md。前者含历史操作包，只供追溯，不应用旧补丁。两包均无批准效力，不能在同一目录追加审批或复用为正式导出批次。旧 v4 的 241,460 项有原值回执，123,331 批变化仍待审。
+
 ## v4 暂停日上市漏行复核
 
 仅用于已准入的 `2695b0d9` 回放和 `a480d8a9…` 范围，执行入口为 [financial_listing_recovery](../../src/ops/financial_listing_recovery.py)。先在 Linux 服务器预检。原调度仍拥有续跑权，不并发运行旧单项恢复脚本。
@@ -20,7 +22,7 @@
 
 ## 可选复权衔接
 
-**当前 v4 保持原提交和回执。新代次 `cne5_adj_v1` 默认停用，只有人工命令可以启动或续算。** 持续维护仍只识别 v4。新代次没有优先级请求、自动恢复或自动投递。不要向旧代次复制政策、绑定复权输入或补插阶段。
+**当前 v4 保持原提交和回执。新代次 `cne5_adj_v1` 默认停用，只有人工命令可以启动或续算。** 持续维护只读[联合交接](history_governance.md#编排和放行)与已切换的发布凭据。新代次没有优先级请求、自动恢复或自动投递。不要向旧代次复制政策、绑定复权输入或补插阶段。
 
 **2027-01-02 复核准入条件。** 先读[统一历史重算决策](history_governance.md)。240 股已发布的供应商修订优先，重合补充已移除。手动代次接入现行单日、旧主体首锚、首批及后续实发影响窗口，已撤销早期股权簿。本轮补入 22 个一致预期原值的计划与独立验收，预检检查证券网格，协调进程和工作进程绑定研报指纹，验收核 forecast 块。发现源漂移、网格差异或缺分区必须单独处理。以下命令仅为之后的操作入口，当前不具备准入条件。
 
@@ -28,8 +30,10 @@
 
 ### 人工准入与启动
 
+先核对[旧代次交接、华泰暂停及生产凭据格式](history_governance.md#编排和放行)。原值停点下允许独立预检。启动或续算必须核实交接，不能修改旧停点。华泰六表逐表覆盖冻结实存与训练日历 20100104 至 min(T, 20261223) 的并集。验收独立生成新增和替换清单，核对 `ht_panel_dates` 的 total、created、replaced，回退时单列原本不存在的文件。正式批次的 adjprice-review.md 应给出[价格双端核对](history_price_evidence.md#服务器预验与清理边界)逐项决定及差异证据。切换须使生产残差标签策略与本代一致，旧口径下不放行。
+
 1. 按[冻结基线和比较政策](../../configs/automation/README.md#财务版本隔离回放)准备独立快照和同名运行目录。两处目录名均用 `cne5_adj_v1`。使用已核验的新提交、全新快照标识、同一交易日截止的底表、公式账本、ST 摘要和六期 indicator 凭据。保留当前 v4 的锁、运行目录及进度，不能复用它的准入或审批。
-2. 在新目录 `comparison.json` 显式指定 `adjfactor_mode` 为 `reviewed`、`numeric_review` 为 `before_acceptance`、整数 `review_asof` 和 `supplement_sha256`。摘要取冻结提交中 [records.json](../../.resources/default_data/supplement/adjfactor/records.json) 的原文件字节。样本截止日 `through` 不随复核日期后移。复核日不得早于截止日或晚于北京当天。北京审阅日 20270103 起主簿仅含 920305 的 20251031。新代次另核旧上港集箱首锚及 800 行原报。两份 JSON 的 proofs_sha256 及对应 CSV 须与冻结版本一致，历史审计包只供显式复查。另核中毅达、20251031 的 46 笔和后续 41 项实发清单 followup 的摘要、生产来源和失效日期。把核验过的首批发布清单 scope.zip 作为只读快照根目录 first240.zip，按[行情核查](history_price_evidence.md)复跑日期清单，将输出 price_history.json 中的摘要映射绑定到 comparison.json 的 price_history，另按[证券差集流程](history_consensus_coverage.md)核准 consensus_roster。这是事后修订研究，不能据此声称交易当时可见。
+2. 在新目录 `comparison.json` 显式指定 `adjfactor_mode` 为 `reviewed`、`numeric_review` 为 `before_acceptance`、整数 `review_asof` 和 `supplement_sha256`。摘要取冻结提交中 [records.json](../../.resources/default_data/supplement/adjfactor/records.json) 的原文件字节。样本截止日 `through` 不随复核日期后移。复核日不得早于截止日或晚于北京当天。北京审阅日 20270103 起主簿仅含 920305 的 20251031。新代次另核旧上港集箱首锚及 800 行原报。两份 JSON 的 proofs_sha256 及对应 CSV 须与冻结版本一致，历史审计包只供显式复查。另核中毅达、20251031 的 46 笔、后续 41 项及[八股 61 行](history_price_evidence.md#北交所八股实报修复)实发清单 followup 的摘要、生产来源和失效日期。把核验过的首批发布清单 scope.zip 作为只读快照根目录 first240.zip，按[行情核查](history_price_evidence.md)复跑日期清单，将输出 price_history.json 中的摘要映射绑定到 comparison.json 的 price_history，另按[证券差集流程](history_consensus_coverage.md)核准 consensus_roster。这是事后修订研究，不能据此声称交易当时可见。
 3. 按[北交所行情范围](history_bse_sources.md)和[下游准入](history_bse_dependents.md)冻结量价、日估值及分钟源。重新生成 price_history.json，移除旧北交所补充表摘要。准入的 `bse` 项单独记录 `bse_download_202111_v2`、代码映射、修复后七份北交所投影的合并摘要及七份全市场文件摘要。新手动代次的 review_asof 至少为 20270103，现行补充目录不得再有 equity_history.json，后续实发须匹配独立清单摘要。新代次在 comparison.json 显式填写 [residual_policy](history_residual_audit.md) 为 `holding_complete_v1`，绑定到 returns.plan 和标签阶段 scope/residual_policy，缺失、旧口径或中途更改不准续用。要求 (d0,d1] 恰有 N 日，单券不足 N 笔残差留空，保留收盘收益轴。手工代次另查每个交易日的 exposure/residual_returns 回执，按前日暴露乘系数加残差复原当日收益，逐证券与独立读取的同版日行情比较，绝对误差上限 1e−10。零量或缺行按模型规则核对平价，仍须单独核实漏采。上线须使日更与模型的 ACTIVE_RESIDUAL_POLICY 和候选一致。当前生产默认仍为旧版。
 4. 确认旧代次已交付并留档，且具备单独启动授权后，才在服务器仓库根目录执行下列命令。预检在临时覆盖层进行，核对报告后再手动执行计算。计算耗用同一独占协调锁，禁止抢占 v4。
 

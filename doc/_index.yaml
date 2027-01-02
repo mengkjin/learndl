@@ -174,12 +174,24 @@
 
 - doc: doc/workflows/history_governance.md
   sources:
+    - src/ops/history_control.py
+    - src/ops/joint_history.py
+    - src/ops/maintenance_stages.py
+    - src/ops/maintenance_jobs/ht_scope.py
+    - src/ops/maintenance_jobs/factor_sequence.py
+    - src/ops/scheduling/data_maintenance.py
+    - tests/automation/test_joint_history.py
     - src/ops/financial_version_replay.py
     - src/ops/financial_replay_acceptance.py
     - src/ops/factor_replay_worker.py
     - src/ops/maintenance_jobs/financial_consensus.py
     - src/ops/financial_replay_plan.py
     - src/ops/maintenance_jobs/financial_price_sources.py
+    - src/ops/maintenance_jobs/ht_master.py
+    - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/maintenance_jobs/financial_returns.py
+    - configs/schedule/worklists/ht_master_round1.yaml
+    - configs/automation/continuous.yaml
     - diagnostics/history_202701/README.md
     - src/ops/financial_replay_admission.py
     - src/ops/maintenance_work.py
@@ -268,6 +280,7 @@
 - doc: doc/workflows/history_lineage.md
   sources:
     - src/ops/maintenance_jobs/financial_price_dependents.py
+    - src/shared/numeric/ht_master.py
     - diagnostics/history_202701/check_financial_price_dependents.py
     - src/ops/maintenance_jobs/financial_adjustments.py
     - src/ops/maintenance_jobs/financial_replay.py

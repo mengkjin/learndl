@@ -19,7 +19,7 @@ __all__ = ['PriceHistory', 'FIRST_PUBLICATION', 'history_sources', 'published_fo
 
 # This particular archive has been matched to the server-side transaction and cold readback.
 FIRST_PUBLICATION = 'df5f3b583344c75a2319e5a0728613d638fd9e392b13d2288931aa66b9e39463'
-_FOLLOWUP = '679828d0d8feef207817f3fea1b7a6dee59d03544dd7d6baa9eeecfe4e9c7fdc'
+_FOLLOWUP = '481af7f1bc24aeff2ecdd1abc16d10b8a5c5889e32213d2947017c0f6ebb01cd'
 
 
 def _publication_path() -> Path:

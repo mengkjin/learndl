@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Literal, TextIO
 if TYPE_CHECKING:
     from src.ops.maintenance_work import Job
 
+from src.ops.history_control import HOLD, HT_KEY
 from src.ops.maintenance_logs import mirror_console
 from src.ops.scheduling.config import runtime_dir
 from src.ops.scheduling.data_maintenance import TASK, Checkpoint
@@ -149,6 +150,8 @@ def reconcile(jobs, mechanism, head):
                     affected.add(job.identity)
             for job in jobs:
                 if job.identity in affected:
+                    if job.key == HT_KEY and _states(db, TASK).get(job.key, ())[:2] == ('paused', HOLD):
+                        continue
                     db.execute('UPDATE work SET status=?,retry=0 WHERE channel=? AND job=?',
                                ('pending', TASK, job.key))
             last = db.execute("SELECT position FROM continuous_stages WHERE state='active' ORDER BY rowid DESC LIMIT 1").fetchone()

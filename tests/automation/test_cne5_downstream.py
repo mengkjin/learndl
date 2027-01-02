@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -71,6 +72,97 @@ class CNE5DownstreamTest(TestCase):
             job._risk_panels(self.book, 20250103)
         self.assertEqual(publish.call_count, 4)
         self.assertEqual(set(self.book.receipts('ht_panels')), {'htpv1/20250102', 'htpv1/20250103', 'hta158/20250102'})
+
+    def test_adjusted_panels_fill_training_gaps_only_and_resume_one_owner(self):
+        from src.ops import financial_replay_acceptance as audit
+        from src.ops.maintenance_jobs import financial_price_dependents as dep
+        from src.shared.numeric.ht_master import COLUMNS
+
+        base = PATH.data.resolve() / 'snapshot'
+        upper = PATH.data.resolve() / 'replay'
+        dates = [20100104, 20100105, 20261223, 20261224, 20261225]
+        through = dates[-1]
+        stored = {'hta158': [20100104, 20261224], 'htpv5': [20261223, 20261225, 20261228]}
+        for key, days in stored.items():
+            for day in days:
+                path = base / 'data' / DB.DBPath.PathExact('exposure', key, day).relative_to(PATH.data)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+        publications = set()
+        calls = []
+
+        def calculate(todo):
+            for day, keys in todo.items():
+                for key in keys:
+                    yield day, key, pd.DataFrame({'secid': [1]})
+
+        def publish(book, frame, src, key, day):
+            calls.append((key, day))
+            name = replay._upper_path(DB.DBPath.PathExact(src, key, day))
+            path = upper / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch(exist_ok=False)
+            publications.add(name)
+            self.db.execute('INSERT INTO publications VALUES (?,?,NULL)',
+                            (name, json.dumps(replay._publication_contents(path))))
+            if len(calls) == 2:
+                raise InterruptedError
+
+        with self.assertRaisesRegex(RuntimeError, 'admitted'):
+            job._risk_panels(self.book, through, adjusted=True)
+        guard = Mock(spec=replay._IsolatedCheckpoint)
+        guard.admission = self.db
+        guard.root = upper
+        self.db.execute('CREATE TABLE frozen (scope TEXT)')
+        self.db.execute('CREATE TABLE publications (path TEXT PRIMARY KEY, receipt TEXT, pending TEXT)')
+        self.db.execute('INSERT INTO frozen VALUES (?)',
+                        (json.dumps(dict(through=through, returns={'adjfactor_mode': 'reviewed'})),))
+        self.book.guard = guard
+        with (patch.object(replay, '_ADJUSTED_BASE', base),
+              patch.object(dep, 'active_financial_versions', return_value=object()),
+              patch.object(job.CALENDAR, 'range', return_value=dates),
+              patch.object(panels, 'calculate_panels', side_effect=calculate),
+              patch.object(job, '_publish', side_effect=publish)):
+            with self.assertRaisesRegex(ValueError, 'cutoff'):
+                job._risk_panels(self.book, through - 1, adjusted=True)
+            with self.assertRaises(InterruptedError):
+                job._risk_panels(self.book, through, adjusted=True)
+            self.assertEqual(len(self.book.receipts('ht_panels')), 1)
+            partial = upper / replay._upper_path(DB.DBPath.PathExact('exposure', *calls[-1]))
+            partial.write_bytes(b'drift')
+            with self.assertRaisesRegex(ValueError, 'Changed Huatai publication'):
+                job._risk_panels(self.book, through, adjusted=True)
+            partial.write_bytes(b'')
+            job._risk_panels(self.book, through, adjusted=True)
+            job._risk_panels(self.book, through, adjusted=True)
+            original_created = self.book.read('scope', 'ht_created')
+            self.book.mark('scope', 'ht_created', {})
+            with self.assertRaisesRegex(ValueError, 'Changed frozen Huatai'):
+                job._risk_panels(self.book, through, adjusted=True)
+        required = {(key, day) for key in COLUMNS for day in dates[:3]}
+        expected = required | {('hta158', 20261224), ('htpv5', 20261225)}
+        self.assertCountEqual(calls, expected)
+        plan = self.book.read('scope', 'ht_panels')
+        assert isinstance(plan, dict)
+        self.assertEqual(plan['htpv1'], dates[:3])
+        created = {key: sorted(set(dates[:3]) - set(stored.get(key, ()))) for key in COLUMNS}
+        self.assertEqual(original_created, created)
+        with (patch.object(PATH, 'interim', PATH.data), patch.object(audit, '_frozen_dates', return_value=dates)):
+            audit._check_frozen_dependents(base, through, plan, {}, adjusted=True, created=created)
+            with self.assertRaisesRegex(audit.ReplayDifference, 'creation scope'):
+                audit._check_frozen_dependents(base, through, plan, {}, adjusted=True,
+                                               created={**created, 'hta158': dates[:3]})
+            for wrong in (dates[:2], dates, [*dates[:3], 20261224]):
+                with self.assertRaisesRegex(audit.ReplayDifference, 'panel coverage'):
+                    audit._check_frozen_dependents(base, through, {**plan, 'htpv1': wrong}, {},
+                                                   adjusted=True, created=created)
+        audit._check_panel_publications(upper, plan, publications)
+        with self.assertRaisesRegex(audit.ReplayDifference, 'publication receipts'):
+            audit._check_panel_publications(upper, plan, set())
+        extra = replay._upper_path(DB.DBPath.PathExact('exposure', 'htpv1', 20261224))
+        (upper / extra).touch()
+        with self.assertRaisesRegex(audit.ReplayDifference, 'publication receipts'):
+            audit._check_panel_publications(upper, plan, publications | {extra})
 
     def test_frozen_industry_and_description_are_bound(self):
         for key in ('industry', 'description', 'list_day_price'):

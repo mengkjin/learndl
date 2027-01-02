@@ -1012,18 +1012,91 @@ def _verify_risk_block(book: Repair, frame: Literal['fit', 'predict'], key: str,
     book.mark('verified_risk', item, days)
 
 
-def _risk_panels(book: Repair, through: int) -> None:
-    """Rebuild only existing Huatai panel partitions neutralized against industry and size."""
+def _adjusted_panel_plan(book: Repair, through: int) -> dict[str, list[int]]:
+    """Give the admitted replay sole ownership of both stored and missing training dates."""
+    from src.ops.financial_version_replay import _ADJUSTED_BASE, _frozen_admission
+    from src.shared.file_ops import real_tree
+    from src.shared.numeric.ht_master import COLUMNS
+    from .financial_price_dependents import _isolated
+    from .ht_scope import HT_START, HT_END
+
+    guard = _isolated(book)
+    if _frozen_admission(guard.admission)['through'] != through:
+        raise ValueError('Adjusted Huatai cutoff differs from admission')
+    sessions = set(map(int, CALENDAR.range(HT_START, through, until_today=False)))
+    if HT_START not in sessions or min(through, HT_END) not in sessions or through not in sessions:
+        raise ValueError('Incomplete Huatai training calendar')
+    required = {day for day in sessions if day <= HT_END}
+    targets = {}
+    created = {}
+    for key in COLUMNS:
+        # Always inventory the original mount. The upper layer may already
+        # contain dates created before a checkpoint or an interrupted month.
+        folder = real_tree(_ADJUSTED_BASE / 'data' / DB.DBPath.Parent('exposure', key).relative_to(PATH.data))
+        suffix = DB.DBPath.PathExact('exposure', key, through).suffix
+        stored = set()
+        for path in folder.glob(f'????/{key}.????????{suffix}'):
+            day = int(path.stem.split('.')[-1])
+            if not 20100101 <= day <= through:
+                continue
+            if day not in sessions or path.parent.name != str(day // 10000) or not real_tree(path).is_file():
+                raise ValueError(f'Invalid frozen Huatai partition: {path}')
+            stored.add(day)
+        targets[key] = sorted(stored | required)
+        created[key] = sorted(required - stored)
+    for name, value in [('ht_created', created), ('ht_panels', targets)]:
+        prior = book.read('scope', name)
+        if prior is None:
+            book.mark('scope', name, value)
+        elif prior != value:
+            raise ValueError(f'Changed frozen Huatai scope: {name}')
+    return targets
+
+
+def _resume_panel_writes(book: Repair, plan: dict[str, list[int]], done: set[str]) -> None:
+    """Join the two journals if interrupted after installation but before the stage checkpoint."""
+    from src.ops.financial_version_replay import _publication_contents, _upper_path
+
+    guard = book.guard
+    installed = set()
+    for key, days in plan.items():
+        folder = _upper_path(DB.DBPath.Parent('exposure', key))
+        expected = {_upper_path(DB.DBPath.PathExact('exposure', key, d)): f'{key}/{d}' for d in days}
+        rows = guard.admission.execute('SELECT path,receipt,pending FROM publications WHERE path GLOB ?',
+                                       (folder + '/*',))
+        for path, raw, pending in rows:
+            if path not in expected or pending is not None or not raw:
+                raise ValueError(f'Unexpected or pending Huatai publication: {path}')
+            item = expected[path]
+            if item not in done:
+                guard(item=f'ht_panels/recover/{item}')
+                contents = _publication_contents(guard.root / path)
+                if not contents or contents != json.loads(raw):
+                    raise ValueError(f'Changed Huatai publication: {item}')
+                book.mark('ht_panels', item)
+                done.add(item)
+            installed.add(item)
+    if done != installed:
+        raise ValueError('Missing Huatai publication receipt')
+
+
+def _risk_panels(book: Repair, through: int, *, adjusted: bool = False) -> None:
+    """Neutralize Huatai panels after risk. Only the adjusted generation may fill holes."""
     from src.data.preprocess.ht_master.panels import calculate_panels
     from src.shared.numeric.ht_master import COLUMNS
 
-    plan = book.read('scope', 'ht_panels')
+    plan = _adjusted_panel_plan(book, through) if adjusted else book.read('scope', 'ht_panels')
     if plan is None:
         plan = {key: sorted(int(d) for d in DB.dates('exposure', key) if 20100101 <= d <= through)
                 for key in COLUMNS}
         book.mark('scope', 'ht_panels', plan)
     targets = {f'{key}/{day}' for key, days in plan.items() for day in days}
-    done = set(book.receipts('ht_panels'))
+    receipts = book.receipts('ht_panels')
+    done = set(receipts)
+    if not done <= targets or any(value is not True for value in receipts.values()):
+        raise ValueError('Invalid Huatai panel receipts')
+    if adjusted:
+        _resume_panel_writes(book, plan, done)
     todo: dict[int, list[str]] = defaultdict(list)
     for item in sorted(targets - done):
         key, date = item.split('/')
@@ -1033,7 +1106,7 @@ def _risk_panels(book: Repair, through: int) -> None:
         for day, key, frame in calculate_panels({day: todo[day] for day in days}):
             item = f'{key}/{day}'
             book.guard(item=f'ht_panels/{item}')
-            if item not in targets or item in done:
+            if item not in targets or item in done or day // 100 != month:
                 raise ValueError(f'Unexpected CNE5 panel {item}')
             _publish(book, frame, 'exposure', key, day)
             book.mark('ht_panels', item)
@@ -1180,7 +1253,7 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
 
     def blocks(book):
         if reviewed:
-            _risk_panels(book, through)
+            _risk_panels(book, through, adjusted=adjfactor is not None)
         targets = book.read('scope', 'blocks')
         if targets is None:
             # The dependent factorseq_stock_blocks job owns factorseq and

@@ -57,7 +57,7 @@
 | 分类 | 范围与实际入口 | 依赖及验收 |
 |---|---|---|
 | 必须重算 | [已有日、周统计](../../src/ops/maintenance_jobs/financial_returns.py)，最早已有统计或新因子计划日至 T−1、T−5 | `factor_stats_daily/weekly` 的业务日期并入新因子计划和旧公式待办，原表仅供取日期。还原对应日因子、未来简单日收益复利和行业 IC。分批从空表开始，检查日期、行数、覆盖、分组、收益和 `simple-compound-v2`。若统计日缺对应原值，须先补原值或立案。统计重建不能修复旧因子本身。 |
-| 必须重算 | [华泰 MASTER 已有面板](../../src/data/preprocess/ht_master/panels.py)，2010 起 | `exposure/hta158, htf64, htmf93` 按各自已有日期。最多 480 日行情，Alpha158 查看 61 根，财务和研报修订另读 450 自然日。资金流另用分钟与日表。三者用 CNE5 行业和规模清洗，查 float32、缺失、证券集和中性化。这里的研报修订走独立的 FY1 机构末次报告均值，两端相隔 90 自然日，不直接复用三项一致预期公式。 |
+| 必须重算 | [华泰 MASTER 面板](../../src/data/preprocess/ht_master/panels.py)，2010 起 | [六表](../../src/shared/numeric/ht_master.py)均按当日 CNE5 行业与规模做截面清洗。htpv1/5/20 用复权价、前收基准与调整量，hta158 优先读既有 Alpha158 并对缺股用 61 日行情现场算，htf64 另含财务、研报、技术输入，htmf93 用资金流、日估值、日行情与分钟数据。行情最多读 480 日，研报回看 450 自然日。冻结前逐表核实已有日、缺口及写入方，验 float32、证券集、掩码与中性化。见[补缺交接方案](history_governance.md#财务复权与前瞻收益合并方案)。 |
 | 必须重算 | [风险块](../../src/data/preprocess/processors/risk.py) | `fit/style, indus` 从 20070101 至 T，predict 从 T−100 至 T。按月直接读模型分区，比对上市掩码、证券轴、特征顺序和数值。进程重启或清理旧 DataBlock，避免旧 raw 直接命中。 |
 | 必须重算 | [标签块](../../src/data/preprocess/processors/labels.py) | `fit/predict` 既有 `y, y_lag0, y_open, y_vwap, y_raw5` 逐日期重建。前四类另读 CNE5 规模和行业，验证中性化、排名、缩尾及末端掩码。`y_raw5` 只取滞后五日原收益。现有准入强制 y 和 y_lag0，其他不存在的块不会自动创建。有明确消费请求才另列创建计划。 |
 | 必须重算 | [行情块](../../src/data/preprocess/processors/trade.py)及[市场块](../../src/data/preprocess/processors/market.py) | 既有 `day/dayohlcv/week` 读 `day`，week 由 5 日窗口及首栏前收构造，不读 `trade/5day`。`dayohlcv` 默认按需读取。`market` 合并沪深 300、中证 500/1000 和微盘收益以及 8 维日风险的 120 日滚动标准化，最少 60 个样本。验首尾、月分片首日、停牌和缺失。 |

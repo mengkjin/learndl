@@ -61,6 +61,11 @@ Before project initialization/code-lock admission, use the lightweight standard-
   independent maintenance. See the [handoff checklist](../../../doc/workflows/history_governance.md#下一阶段的-polars-合并准备).
   Keep the [reviewed adjustment generation](../../../doc/workflows/financial_v4_acceptance.md#可选复权衔接)
   manual only. Never attach it to v4 or export its quote shadows as candidates.
+  Follow the [joint handoff](../../../doc/workflows/history_governance.md#编排和放行).
+  Verify the Huatai-only hold and old writer exit before the adjusted launch.
+  Keep monthly backfill receipts for audit. The manual replay owns all six panels.
+  Continuous consumers require a verified production identity, including the holding
+  policy. Preflight packages cannot authorize publication, training or cleanup.
   Check [BSE inputs and dependents](../../../doc/workflows/history_bse_dependents.md)
   before values. Verify the repaired snapshot without applying a BSE supplement.
   Bind the manual generation to holding_complete_v1, preserve both

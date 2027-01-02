@@ -25,7 +25,7 @@
 - [统一历史重算的启动决策及 Polars 对照基准](workflows/history_governance.md) · [北交所定向重取及取证](workflows/history_bse_sources.md) · [北交所下游准入](workflows/history_bse_dependents.md) · [残差持有期](workflows/history_residual_audit.md)
 - [分析师一致预期审计与历史修复](workflows/consensus_repair.md)
 - [财务数据冲突处理与 PIT 补充](workflows/financial_pit_review.md)
-- [v4 完算、生产切换与退役归档](workflows/financial_v4_acceptance.md)
+- [联合编排与华泰单项暂停](workflows/history_governance.md#编排和放行) · [复权预验与清理边界](workflows/history_price_evidence.md#服务器预验与清理边界) · [v4 完算、生产切换与退役归档](workflows/financial_v4_acceptance.md)
 - [v4 前的 ST、Universe 与重要下游历史修复](workflows/st_repair_plan.md)
 - [百度网盘备份与恢复](../runs/baidu_backup/README.md)
 - [东方分钟与 L2 字段字典](references/dongfang_ms_l2_chars.md)与 [RCQuant 数据接入说明](references/rcquant_readme.md)

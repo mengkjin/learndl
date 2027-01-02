@@ -1,54 +1,59 @@
-"""Prepare the frozen Huatai MASTER training panels before idle training."""
+"""Verify published Huatai training panels without writing or rebuilding historical data."""
 from __future__ import annotations
 
 from contextlib import closing
 from itertools import groupby
 import sqlite3
 
-from src.data.preprocess.ht_master.panels import prepare
-from src.ops.maintenance_stages import namespace, progress, stage
+from src.data.preprocess.ht_master.panels import read_panel
+from src.ops.history_control import release_id
+from src.ops.maintenance_stages import namespace
 from src.ops.nightly_factor_repair import Repair
-from src.ops.nightly_maintenance import disk_reserve_gib
-from src.ops.scheduling.data_maintenance import checkpoint_item
-from src.proj import CALENDAR, DB, MACHINE, PATH
+from src.ops.scheduling.data_maintenance import checkpoint_item, show_progress
+from src.proj import CALENDAR, DB, PATH
+from src.shared.file_ops import file_stat_fingerprint
+from src.shared.numeric.ht_master import COLUMNS
+
+from .ht_scope import HT_START, HT_END
 
 __all__ = ['run']
 
-_REVISION = 'ht_master_panels_v1'
-_START = 20100104
-_END = 20261223
 
-
-def _panels(ledger: Repair) -> None:
-    dates = CALENDAR.range(_START, _END, until_today=False).tolist()
-    done = 0
-    for month, group in groupby(dates, key=lambda day: day // 100):
-        days = list(group)
-        checkpoint_item(ledger.guard, str(month))
-        if not ledger.read('panels', str(month)):
-            ledger.check_space(DB.path('exposure', 'hta158', days[0]).parent,
-                               len(days) * (16 << 20), operation=f'Huatai MASTER panels {month}')
-            prepare(days[0], days[-1])
-            ledger.mark('panels', str(month))
-        done += len(days)
-        progress(ledger.guard, done, f'{done}/{len(dates)} Huatai MASTER dates prepared')
-    ledger.mark('panels', 'complete')
+def _stamps(days: list[int]) -> dict:
+    return {key: [file_stat_fingerprint(DB.DBPath.PathExact('exposure', key, d)) for d in days] for key in COLUMNS}
 
 
 def run(guard, _slot: float) -> tuple[str, str]:
-    """Resume the registered monthly batches using durable partition and stage receipts."""
-    if (DB.max_date('trade', 'day', use_alt=True) or 0) < _END:
-        return 'waiting on data', f'Huatai MASTER requires daily quotes through {_END}'
-    root = PATH.local / MACHINE.name / _REVISION
+    """Only resume the same release's readbacks. The old backfill ledger remains untouched."""
+    identity = release_id(PATH.lc_machine)
+    if not identity:
+        return 'waiting on data', 'Huatai requires a published joint generation'
+    dates = CALENDAR.range(HT_START, HT_END, until_today=False).tolist()
+    if not dates or dates[0] != HT_START or dates[-1] != HT_END or dates != sorted(set(dates)):
+        raise ValueError('Incomplete Huatai trading calendar')
+    root = PATH.lc_machine / 'ht_master_verify'
     root.mkdir(parents=True, exist_ok=True)
-    revision = namespace(guard, 'panels', _REVISION)
+    revision = namespace(guard, 'verify', 'ht_master_panels_v1')
+    done = 0
     with closing(sqlite3.connect(root / 'progress.sqlite')) as db:
-        ledger = Repair(db, guard, disk_reserve_gib() * (1 << 30), revision=revision, scoped=True)
-        try:
-            finished = stage(guard, 'panels', 'panels', _REVISION,
-                             lambda: ledger.read('panels', 'complete'), lambda: _panels(ledger))
-        except FileNotFoundError as exc:
-            return 'waiting on data', str(exc)
-    if not finished:
-        return 'waiting on data', 'Huatai MASTER panel preparation pending'
-    return 'complete', f'Huatai MASTER panels prepared for {_START} through {_END}'
+        ledger = Repair(db, guard, 0, revision=revision, scoped=True)
+        for month, group in groupby(dates, lambda d: d // 100):
+            checkpoint_item(guard, str(month))
+            days = list(group)
+            stamps = _stamps(days)
+            if ledger.read(identity, str(month)) != stamps:
+                for day in days:
+                    checkpoint_item(guard, str(day))
+                    for key in COLUMNS:
+                        try:
+                            read_panel(key, day)
+                        except FileNotFoundError:
+                            return 'waiting on data', f'Joint publication missing {key}/{day}. Review cutover.'
+                if _stamps(days) != stamps:
+                    raise ValueError(f'Huatai panels changed during readback of {month}')
+                ledger.mark(identity, str(month), stamps)
+            done += len(days)
+            show_progress(guard, 'verify', done, len(dates), 'dates', last_completed=str(days[-1]))
+    if release_id(PATH.lc_machine) != identity:
+        raise ValueError('Huatai input release changed during validation')
+    return 'complete', f'Verified {len(dates)} Huatai dates across {len(COLUMNS)} panels'

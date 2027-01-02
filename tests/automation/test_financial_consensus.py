@@ -89,8 +89,10 @@ class ConsensusAdmissionTest(TestCase):
             live = base / 'live'
             (live / 'blocks' / 'fit' / 'X_day.mmap').mkdir(parents=True)
             with (patch.object(PATH, 'interim', live), patch.object(PATH, 'datablock', live / 'blocks'),
+                  patch.object(audit, '_frozen_dates', return_value=[20100104, 20250422]),
                   patch.object(audit.Load, 'mmap', return_value={'index': {'date': [20250422]}})):
-                panels = {key: [] for key in COLUMNS}
+                panels = {key: [20100104, 20250422] for key in COLUMNS}
                 with self.assertRaisesRegex(audit.ReplayDifference, 'fit/day'):
-                    audit._check_frozen_dependents(base, 20250422, panels, {}, adjusted=True)
-                audit._check_frozen_dependents(base, 20250422, panels, {'fit/day': [20250422]}, adjusted=True)
+                    audit._check_frozen_dependents(base, 20250422, panels, {}, adjusted=True, created=panels)
+                audit._check_frozen_dependents(base, 20250422, panels, {'fit/day': [20250422]}, adjusted=True,
+                                               created=panels)

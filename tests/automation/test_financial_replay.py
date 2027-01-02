@@ -164,12 +164,15 @@ class ReplayTest(unittest.TestCase):
     def test_full_replay_retains_input_order_and_retires_old_calculations(self):
         jobs = _continuous()
         by_id = {j.identity: j for j in jobs}
-        order = ['financial_replay', 'financial_versions', 'financial_history_replay', 'factorseq_stock_blocks']
+        order = ['financial_replay', 'financial_versions', 'financial_history_replay']
         states = {j.key: ('complete', '', 0) for j in jobs if j.identity not in order}
-        for name in order:
-            ready = _remaining(jobs, states)
-            self.assertEqual([j.identity for j in jobs if ready.get(j.key) == 0], [name])
-            states[by_id[name].key] = ('complete', '', 0)
+        with patch('src.ops.maintenance_work.release_id', return_value=''):
+            for name in order:
+                ready = _remaining(jobs, states)
+                self.assertEqual([j.identity for j in jobs if ready.get(j.key) == 0], [name])
+                states[by_id[name].key] = ('complete', '', 0)
+            self.assertFalse(any(t == 0 for t in _remaining(jobs, states).values()))
+        self.assertEqual(by_id['factorseq_stock_blocks'].after, ('joint_history_acceptance',))
         self.assertEqual(by_id['financial_replay'].revision, job._REVISION)
         self.assertTrue(by_id['financial_replay'].handler.endswith(':retired'))
         with patch.object(job, '_run', side_effect=AssertionError):

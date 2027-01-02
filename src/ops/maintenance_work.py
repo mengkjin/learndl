@@ -20,6 +20,7 @@ from typing import NamedTuple, NotRequired, TYPE_CHECKING, TypedDict
 import yaml
 
 from src.ops.financial_replay_admission import JOB_KEY, VALUES_HOLD, WAITING_FOR_BASELINE, baseline_ready
+from src.ops.history_control import CONSUMERS, HOLD, HT_KEY, JOINT, release_id
 from src.ops.mail_policy import routine_maintenance
 from src.ops.paths import ROOT
 from src.ops.scheduling.config import read_yaml, runtime_dir
@@ -126,17 +127,31 @@ def _states(db, channel):
 def _remaining(jobs, states):
     done = {job.identity for job in jobs if states.get(job.key, ('',))[0] == 'complete'}
     replay = next((job for job in jobs if job.key == JOB_KEY), None)
+    joint = next((job for job in jobs if job.identity == JOINT), None)
+    publication = ''
+    if joint:
+        from src.proj import PATH
+
+        publication = release_id(PATH.lc_machine)
+        for job in jobs:
+            if job.identity in (JOINT, *CONSUMERS) and (not publication or
+                    states.get(job.key, ('', ''))[1] != publication):
+                done.discard(job.identity)
     exclusive = resumed = held = False
     if replay and replay.identity not in done and set(replay.after) <= done:
         from src.proj import PATH
 
         root = PATH.lc_machine / 'financial_version_replays' / 'v4'
-        held = (root / VALUES_HOLD).exists()
+        held = (root / VALUES_HOLD).exists() or (root / 'values-handoff.json').exists()
         exclusive = ((root / 'focus-v4').is_file() and baseline_ready(PATH.lc_machine)
                      and not (root / 'computed.json').exists() and not (root / 'stop').exists())
         resumed = exclusive and not (root / 'paused.json').exists()
 
     def retry_at(job):
+        if job.identity == JOINT and not publication:
+            return float('inf')
+        if job.key == HT_KEY and states.get(job.key, ())[:2] == ('paused', HOLD):
+            return float('inf')
         if (held and job.key == JOB_KEY) or (exclusive and job.key != JOB_KEY):
             return float('inf')
         if not set(job.after) <= done:
@@ -151,7 +166,9 @@ def _remaining(jobs, states):
                 return 0.
         return retry
 
-    return {job.key: retry_at(job) for job in jobs if job.identity not in done}
+    # A published successor retires the old queue item without forging a complete v4 receipt.
+    return {job.key: retry_at(job) for job in jobs if job.identity not in done
+            and not (job.key == JOB_KEY and held and JOINT in done)}
 
 
 def reconcile_continuous(commit):
@@ -180,15 +197,22 @@ def continuous_wait_reason(identity: str) -> str | None:
         path = runtime_dir() / 'data-maintenance' / 'work.sqlite'
         if not path.is_file():
             return f'{waiting}: no ledger'
+        joint = next((job for job in jobs if job.identity == JOINT), None)
         # Reconciliation can invalidate a receipt without changing the job revision.
         # Read both parts in one snapshot, even while the maintenance worker is active.
         with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=.2)) as db:
             row = db.execute("""
-                SELECT m.value, w.status FROM continuous_manifest m
-                LEFT JOIN work w ON w.channel=? AND w.job=? WHERE m.singleton=1
-            """, (TASK, target.key)).fetchone()
+                SELECT m.value, w.status, w.detail, j.status, j.detail FROM continuous_manifest m
+                LEFT JOIN work w ON w.channel=? AND w.job=?
+                LEFT JOIN work j ON j.channel=w.channel AND j.job=? WHERE m.singleton=1
+            """, (TASK, target.key, joint.key if joint else None)).fetchone()
         if not row or row[1] != 'complete':
             return f'{waiting}: {row and row[1] or "pending"}'
+        if identity in CONSUMERS and joint:
+            from src.proj import PATH
+
+            if not row[2] or row[3:] != ('complete', row[2]) or row[2] != release_id(PATH.lc_machine):
+                return f'{waiting}: no matching joint production release'
         manifest = json.loads(row[0])
         if (not isinstance(manifest, dict) or manifest.get('schema') != SCHEMA
                 or manifest.get('mechanism') != config.get('mechanism', 1)):
@@ -232,7 +256,14 @@ def _idle(db, channel, jobs, *, email):
     if not row or row[0] != state:
         sequence = row[1] + 1 if row else 1
         states = _states(db, channel)
-        detail = '\n'.join(f'{job.identity}: {states[job.key][1]}' for job in jobs) or 'No enabled work.'
+        details = []
+        for job in jobs:
+            if job.key == JOB_KEY and states.get(job.key, ('',))[0] != 'complete' and any(
+                    j.identity == JOINT for j in jobs):
+                details.append(f'{job.identity}: held after values, successor published')
+            else:
+                details.append(f'{job.identity}: {states[job.key][1]}')
+        detail = '\n'.join(details) or 'No enabled work.'
         candidate = None
         if channel == TASK and jobs:
             candidate = db.execute("""
@@ -368,7 +399,19 @@ def run_work(channel, jobs, execute: Callable, guard, *, night=None, stages: Sta
             report(channel, status='running', task=job.identity, completed=len(jobs) - len(remaining), total=len(jobs))
             try:
                 guard()
-                status, detail = execute(job)
+                if job.identity in CONSUMERS and any(j.identity == JOINT for j in jobs):
+                    from src.proj import PATH
+
+                    token = release_id(PATH.lc_machine)
+                    if not token or token != states[next(j.key for j in jobs if j.identity == JOINT)][1]:
+                        continue
+                    status, detail = execute(job)
+                    if status == 'complete':
+                        if release_id(PATH.lc_machine) != token:
+                            raise ValueError('Joint publication changed during verification')
+                        detail = token
+                else:
+                    status, detail = execute(job)
             except MaintenanceYield:
                 raise
             except Exception as exc:
@@ -386,6 +429,10 @@ def run_work(channel, jobs, execute: Callable, guard, *, night=None, stages: Sta
                 completed_work = True
             with stages.log_lock if stages is not None else nullcontext():
                 with db:
+                    if job.key == HT_KEY:
+                        db.execute('BEGIN IMMEDIATE')
+                        if _states(db, channel).get(job.key, ())[:2] == ('paused', HOLD):
+                            raise MaintenanceYield('Huatai operator hold')
                     if status not in ('deadline deferred', 'skipped'):
                         db.execute('INSERT OR REPLACE INTO work VALUES (?,?,?,?,?)',
                                (channel, job.key, status, detail, retry))
@@ -446,6 +493,10 @@ def run_continuous():
             handler = getattr(import_module(module), name)
             reports.job = job
             reports.parents = reports.dependency_contract(job, by_id)
+            if job.identity in CONSUMERS and JOINT in by_id:
+                from src.proj import PATH
+
+                reports.parents['production'] = release_id(PATH.lc_machine)
             details = []
             scopes = reports.work_scopes(job)
             for scope in scopes:
