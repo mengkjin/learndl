@@ -10,6 +10,7 @@ import re
 
 import portalocker
 
+from src.ops.financial_replay_admission import VALUES_HOLD
 from src.ops.financial_version_replay import _ADJUSTED_GENERATION, _publication_contents, _upper_path
 from src.proj import DB, Logger, PATH
 from src.shared.file_ops import atomic_bytes, file_sha256, real_tree
@@ -39,11 +40,13 @@ def _compare(root: Path, baseline: Path, batch: Path, production: dict[str, Path
     computed = json.loads(real_tree(root / 'computed.json').read_bytes())
     if (computed.get('state') != 'complete' or computed['commit'] != summary['commit']
             or computed['through'] != summary['through'] or computed['source'] != summary['snapshot']
-            or any((root / marker).exists() for marker in ('paused.json', 'stop', 'mmap-publication.json', 'failure-sample.json'))):
+            or any((root / marker).exists() for marker in (VALUES_HOLD, 'paused.json', 'stop', 'mmap-publication.json', 'failure-sample.json'))):
         raise ValueError('Replay is no longer ready for comparison')
     shadows = {Path(_upper_path(DB.DBPath.PathExact('trade', 'day', int(d))))
                for d in computed.get('returns', {}).get('delta', {})}
-    raw_quotes = Path(_upper_path(DB.DBPath.Parent('trade', 'day')))
+    shadows.update(Path(_upper_path(DB.DBPath.PathExact('trade', 'day_val', d)))
+                   for d in computed.get('returns', {}).get('bse', {}).get('dates', ()))
+    raw_quotes = [Path(_upper_path(DB.DBPath.Parent('trade', k))) for k in ('day', 'day_val', 'day_limit')]
     counts = Counter()
     known: set[Path] = set()
     rows = bytearray()
@@ -52,7 +55,8 @@ def _compare(root: Path, baseline: Path, batch: Path, production: dict[str, Path
         path = Path(record['path'])
         layer, *parts = path.parts
         name = layer.removesuffix('-upper')
-        if (path.is_relative_to(raw_quotes) or name not in production or layer != name + '-upper' or not parts or '..' in parts
+        if (any(path.is_relative_to(raw_dir) or raw_dir.is_relative_to(path) for raw_dir in raw_quotes)
+                or name not in production or layer != name + '-upper' or not parts or '..' in parts
                 or (name == 'data' and parts[0] in ('Interim', 'archive'))):
             raise ValueError(f'Unsafe candidate: {path}')
         candidate = record['receipt']
@@ -87,6 +91,16 @@ def _compare(root: Path, baseline: Path, batch: Path, production: dict[str, Path
                     rows.extend((json.dumps(dict(path=relative.as_posix(), action=action)) + '\n').encode())
     plan = dict(scope=summary['scope'], counts=dict(counts), inventory_sha256=sha256(rows).hexdigest(),
                 summary_sha256=file_sha256(batch / 'summary.json'), cutover_authorized=False)
+    if 'sources' in computed.get('returns', {}):
+        from src.ops.maintenance_jobs.financial_price_sources import compare_sources, source_chain
+
+        sources = real_tree(batch / 'price-sources.jsonl').read_bytes()
+        if sources != source_chain(root, baseline, computed['returns']):
+            raise ValueError('Changed quote inputs after price acceptance')
+        impacts, evidence = compare_sources(sources, summary['price_sources_sha256'], production['data'])
+        plan['price_sources'] = impacts
+        plan['price_comparison_sha256'] = sha256(evidence).hexdigest()
+        atomic_bytes(batch / 'price-comparison.jsonl', evidence, replace=False)
     atomic_bytes(batch / 'coverage.jsonl', bytes(rows), replace=False)
     atomic_bytes(batch / 'plan.json', json.dumps(plan, indent=2).encode(), replace=False)
     return plan

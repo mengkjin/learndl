@@ -60,8 +60,15 @@ def replay_identity(profile: Profile) -> ReplayIdentity:
             if _ADJUSTED_BASE.is_dir() and os.environ.get(REPLAY_GENERATION_ENV) == _MOUNTED_ROOT:
                 from pathlib import Path
 
+                from src.ops.maintenance_jobs.financial_consensus import report_digest
+                from src.ops.maintenance_jobs.financial_price_history import history_sources
+
                 policy = (Path(_MOUNTED_ROOT) / 'comparison.json').read_bytes()
+                comparison = json.loads(policy)
+                sources = history_sources(_ADJUSTED_BASE / 'first240.zip', asof=comparison['review_asof'])
+                source_inputs['price_history'] = json.dumps(sources, sort_keys=True)
                 evidence = PATH.resource / 'default_data' / 'supplement' / 'adjfactor' / 'records.json'
+                source_inputs['analyst_reports'] = report_digest(comparison['through'])
                 source_inputs['adjustment_policy'] = sha256(policy).hexdigest()
                 source_inputs['adjustment_evidence'] = sha256(evidence.read_bytes()).hexdigest()
         inputs = sha256(json.dumps(source_inputs, sort_keys=True).encode()).hexdigest()
@@ -133,6 +140,13 @@ def _run_worker(fd: int, profile: Profile, threads: int) -> None:
     # Resolve lazy definitions before certifying this checkout to the coordinator.
     FactorCalculator.import_definitions()
     identity = replay_identity(profile)
+    if profile == 'financial' and os.environ.get(REPLAY_GENERATION_ENV):
+        from src.ops.financial_version_replay import _ADJUSTED_BASE, _MOUNTED_ROOT
+        from src.ops.maintenance_jobs.financial_bse import verify_visible
+        from src.proj import PATH
+
+        if os.environ[REPLAY_GENERATION_ENV] == _MOUNTED_ROOT and _ADJUSTED_BASE.is_dir():
+            verify_visible(_ADJUSTED_BASE, PATH.data)
     Logger.stdout(f'Factor replay worker launch | {identity}', vb_level=0)
     summaries = {}
     cold = True

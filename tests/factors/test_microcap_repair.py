@@ -141,8 +141,9 @@ class MicrocapRepairTest(unittest.TestCase):
                              "adjfactor": [1., 2., np.nan], "status": [1, 1, 1], "volume": [1., 1., 1.]})
         day1 = pd.DataFrame({"secid": [1, 2], "close": [10.1, 20.],
                              "adjfactor": [1., 2.], "status": [1, 0], "volume": [1., 0.]})
+        listing = pd.DataFrame({"secid": [3], "list_dt": [20041231], "delist_dt": [99991231]})
         with tempfile.TemporaryDirectory() as name:
-            with (patch.object(repair.DB, "load", side_effect=[day0, pd.DataFrame(), day1,
+            with (patch.object(repair.DB, "load", side_effect=[day0, pd.DataFrame(), listing, day1,
                       pd.DataFrame({"secid": [2], "close": [40.]})]) as load,
                   patch.object(repair.Logger, "stdout") as log):
                 with self.assertRaisesRegex(ValueError, "missing/nonfinite holdings returns"):
@@ -161,8 +162,9 @@ class MicrocapRepairTest(unittest.TestCase):
             self.assertIn('suspension flag', end.suspension_evidence)
             absent = evidence.query("secid == 3 and endpoint == 'end'").iloc[0]
             self.assertEqual(absent.day_row_count, 0)
+            self.assertTrue(pd.isna(absent.effective_adjfactor))
             self.assertIn('unknown', absent.suspension_evidence)
-            self.assertEqual(load.call_count, 4)
+            self.assertEqual(load.call_count, 5)
             printed = '\n'.join(str(call.args[0]) for call in log.call_args_list)
             self.assertIn('"secid": 2', printed)
             self.assertIn('"secid": 3', printed)
@@ -214,14 +216,15 @@ class MicrocapRepairTest(unittest.TestCase):
 
     def test_missing_adjfactor_matches_production_with_and_without_adjprice(self):
         day = pd.DataFrame({"secid": [1, 2], "close": [11.0, 5.0], "adjfactor": [np.nan, 2.0]})
+        listing = pd.DataFrame({"secid": [1], "list_dt": [20041231], "delist_dt": [99991231]})
         valid = pd.DataFrame({"secid": [1, 2], "close": [11.0, 10.0]})
         for adj in (valid, pd.DataFrame()):
             with (self.subTest(adjprice_present=not adj.empty),
-                  patch.object(adjprice, 'listing_description', return_value=pd.DataFrame(columns=["secid", "list_dt", "delist_dt"])),
-                  patch.object(repair.DB, "load", side_effect=[day, adj])):
+                  patch.object(adjprice, 'listing_description', return_value=listing),
+                  patch.object(repair.DB, "load", side_effect=[day, listing, adj])):
                 repair.check_prices(20041231)
-        with (patch.object(adjprice, 'listing_description', return_value=pd.DataFrame(columns=["secid", "list_dt", "delist_dt"])),
-              patch.object(repair.DB, "load", side_effect=[day, valid.assign(close=[12., 10.])])):
+        with (patch.object(adjprice, 'listing_description', return_value=listing),
+              patch.object(repair.DB, "load", side_effect=[day, listing, valid.assign(close=[12., 10.])])):
             with self.assertRaisesRegex(ValueError, "stale adjprice.*secid=1"):
                 repair.check_prices(20041231)
 

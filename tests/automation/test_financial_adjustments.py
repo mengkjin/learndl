@@ -13,19 +13,17 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pandas as pd
 
-from src.data.loader import financial_versions
 from src.data.transform.multi_kline import nday_kline
 from src.data.util.prices.supplement import AdjfactorBook
 from src.ops import financial_replay_acceptance as audit, financial_version_replay as launcher
 from src.ops.maintenance_jobs import financial_adjustments as adj, financial_replay as job
-from src.ops.maintenance_jobs.adjfactor_handoff import after_values
 from src.ops.nightly_factor_repair import Repair
 from src.proj import CALENDAR, DB, PATH
 
-__all__ = []
+__all__ = ['AdjustmentFixture', 'AdjustmentTest']
 
 
-class AdjustmentTest(TestCase):
+class AdjustmentFixture(TestCase):
     def setUp(self):
         self.base = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.days = list(map(int, CALENDAR.range(20250217, 20250630, 'td', until_today=False)))
@@ -42,14 +40,23 @@ class AdjustmentTest(TestCase):
         self.guard.admission = self.db
         self.guard.record_publication.side_effect = lambda *a: launcher._IsolatedCheckpoint.record_publication(self.guard, *a)
         self.db.execute('CREATE TABLE publications (path TEXT PRIMARY KEY, receipt TEXT, pending TEXT)')
-        self.book = AdjfactorBook()
-        self.policy = dict(through=20261231, review_asof=20270101, adjfactor_mode='reviewed',
-                           supplement_sha256=self.book.digest, numeric_review='before_acceptance')
+        self.policy = dict(through=20261231, review_asof=20270103, adjfactor_mode='reviewed',
+                           supplement_sha256=AdjfactorBook().digest, numeric_review='before_acceptance')
         self.enterContext(patch.object(adj, 'DATAVENDOR'))
         self.addCleanup(launcher._policy.cache_clear)
 
     def ledger(self, phase):
         return Repair(self.db, self.guard, 0, revision=phase, scoped=True)
+
+
+class AdjustmentTest(AdjustmentFixture):
+    def test_adjusted_inventory_rejects_two_owners(self):
+        def duplicate(groups):
+            groups['residuals'].append(groups['components'][0])
+
+        with patch.object(adj.financial_bse_dependents, 'expand_groups', side_effect=duplicate):
+            with self.assertRaisesRegex(ValueError, 'Duplicate adjusted factor'):
+                job._inventory_groups(reviewed=True, adjusted=True)
 
     def test_no_managed_or_implicit_start(self):
         new = PATH.lc_machine / 'financial_version_replays' / launcher._ADJUSTED_GENERATION
@@ -118,24 +125,11 @@ class AdjustmentTest(TestCase):
         self.assertTrue(set(adj.PRICE_FACTORS).issubset(groups['components']))
         self.assertTrue(set(adj.PRICE_FACTORS).isdisjoint(groups['values']))
         self.assertEqual(sum(map(len, groups.values())), len(manifest['values']))
+        self.assertTrue(job._matches_adjusted_inventory(manifest))
+        manifest['values']['anndt_phigh'].append(self.days[-1])
+        self.assertFalse(job._matches_adjusted_inventory(manifest))
 
-    def test_dated_evidence_and_exact_union_of_windows(self):
-        dates = sorted({*self.book.dates(asof=20270102), 20261231})
-        scope = adj.review_scope(self.policy, self.book, self.original, dates)
-        self.assertEqual(sum(map(len, scope['delta'].values())), 404)
-        self.assertEqual(scope['visible_days'], 29)
-        with patch.object(adj, 'datetime') as clock:
-            clock.now.return_value.strftime.return_value = '20270102'
-            second = adj.review_scope({**self.policy, 'review_asof': 20270102}, self.book, self.original, dates)
-        self.assertEqual(second['visible_days'], 605)
-        self.assertEqual(sum(map(len, second['delta'].values())), 2806)
-        self.assertNotEqual(scope['plan'], second['plan'])
-        with self.assertRaisesRegex(ValueError, 'control outside'):
-            adj.review_scope({**self.policy, 'through': 20230519}, self.book, self.original, [20230519])
-        for change in [dict(review_asof=20261231), dict(review_asof=20990101),
-                       dict(supplement_sha256='changed'), dict(adjfactor_mode='frozen_raw')]:
-            with self.assertRaises(ValueError):
-                adj.review_scope({**self.policy, **change}, self.book, self.original, dates)
+    def test_exact_union_of_windows(self):
         path = adj._source(self.original, 'exposure', 'alpha158', self.days[62])
         path.parent.mkdir(parents=True)
         path.touch()
@@ -146,61 +140,44 @@ class AdjustmentTest(TestCase):
         self.assertEqual(targets['trade/adjprice'], self.days)
         self.assertEqual(targets['exposure/alpha158'], [self.days[62]])
 
-    def test_real_shadow_halt_chain_resume_and_no_vendor_candidate(self):
-        day, following = self.days[:2]
-        def quote(code, factor, close, preclose):
-            return pd.DataFrame(dict(secid=[code], adjfactor=[factor], close=[close], preclose=[preclose],
-                                     status=[1.], high=[close], low=[close], open=[close], vwap=[close]))
-        first = quote(302132, 1., 68.01, 72.18)
-        for date, raw in [(20250214, quote(300114, 5.976, 72.18, 72.30)), (day, first),
-                          (20250224, quote(302132, 5.976, 64.80, 65.8))]:
-            path = adj._source(self.original, 'trade', 'day', date)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            raw.to_feather(path)
-        frozen = adj._source(self.original, 'trade', 'day', day)
-        before = frozen.read_bytes()
-        for key, date, raw in [('day', day, first), ('day', following, quote(2, 1., 10., 10.)),
-                               ('adjprice', 20250214, quote(300114, 1., 10., 10.))]:
-            path = DB.DBPath.PathExact('trade', key, date)
-            self.assertTrue(path.is_relative_to(self.root))
-            path.parent.mkdir(parents=True, exist_ok=True)
-            raw.to_feather(path)
-        targets = {'trade/day': [day], 'trade/adjprice': [day, following], 'information/list_day_price': [],
-                   'trade/5day': [], 'trade/10day': [], 'trade/20day': [], 'exposure/alpha158': []}
-        scope = dict(supplement=self.book.digest, review_asof=20270101, plan='test',
-                     delta={str(day): [302132]}, targets=targets)
-        step = adj.make_step(self.original, scope)
-        self.ledger('values').mark('complete', 'values')
-        def stage(name, run):
-            if not run(self.ledger(name)):
-                return False
-            self.ledger(name).mark('complete', name)
-            return True
-        listing = pd.DataFrame(dict(secid=[302132], adj_list_price=[20.]))
-        with (patch.object(financial_versions, 'active_financial_versions', return_value=Mock()),
-              patch.object(AdjfactorBook, 'dates', return_value=(day,)),
-              patch.object(adj, 'build_listing_prices', side_effect=[InterruptedError, listing]),
-              patch('src.data.util.prices.adjusted.listing_description',
-                    return_value=pd.DataFrame(columns=['secid', 'list_dt', 'delist_dt']))):
-            with self.assertRaises(InterruptedError):
-                after_values(step, following, self.ledger, stage)
-            self.assertEqual(DB.load('trade', 'day', day).adjfactor.item(), 5.976)
-            self.assertTrue(after_values(step, following, self.ledger, stage))
-            self.assertTrue(after_values(step, following, self.ledger, stage))
-        self.assertEqual(frozen.read_bytes(), before)
-        for date in (day, following):
-            prices = DB.load('trade', 'adjprice', date).set_index('secid')
-            self.assertAlmostEqual(prices['close'].to_dict()[302132], 68.01 * 5.976)
-        count, manifest = audit._candidates(self.root, self.db)
-        self.assertEqual(count, 3)
-        self.assertNotIn(b'/day/', manifest)
-        self.assertEqual(self.ledger('adjfactor').receipts('quote_delta'), scope['delta'])
-        DB.DBPath.PathExact('trade', 'day', day).write_bytes(before)
-        with self.assertRaisesRegex(launcher.ReplayDifference, 'publication changed'):
-            audit._candidates(self.root, self.db)
-        first.assign(close=99.).to_feather(frozen)
-        with self.assertRaisesRegex(ValueError, 'source_changed'):
-            adj.reviewed_quotes(self.book, self.original, scope, day)
+    def test_holding_label_across_physical_bse_symbol_change(self):
+        from src.data.loader import DATAVENDOR, TRADE, RISK
+        from src.data.util.stock_info import INFO
+
+        dates = [20250930, 20251009, 20251010, 20251013, 20251014, 20251015]
+        self.enterContext(patch.object(CALENDAR, 'update_to', return_value=dates[-1]))
+        for loader in (TRADE, RISK):
+            loader.clear_all()
+            self.addCleanup(loader.clear_all)
+        for i, d in enumerate(dates):
+            sid = 837821 if not i else 920821
+            DB.save(pd.DataFrame({'secid': [sid], 'close': [10. + i]}),
+                    'trade', 'adjprice', d, vb_level='never')
+            DB.save(pd.DataFrame({'secid': [920821], 'resid': [.4 if not i else .01]}),
+                    'models', 'tushare_cne5_res', d, vb_level='never')
+        with (patch.object(DATAVENDOR, 'get_list_day_price', return_value=pd.DataFrame()),
+              patch.object(INFO, 'mask_list_dt', side_effect=lambda data: data)):
+            result = job.ClassicLabelsUpdater.calculate(20250929, 5, True, residual_policy=job.ResidualPolicy.HOLDING)
+        assert result is not None
+        self.assertEqual(result.secid.tolist(), [920821])
+        self.assertAlmostEqual(result.rtn_lag1_5.item(), .5)
+        self.assertAlmostEqual(result.res_lag1_5.item(), .05)
+
+    def test_residual_identity_catches_flat_return_at_mapped_traded_security(self):
+        names = job.Const.Factor.RISK.common
+        exposure = pd.DataFrame(0., index=pd.Index([920821, 2, 3], name='secid'), columns=names)
+        exposure['market'] = 1.
+        coef = pd.DataFrame(dict(factor_name=names, coef=[.01 if n == 'market' else 0. for n in names]))
+        quotes = pd.DataFrame(dict(secid=[2, 920821], volume=[0., 1.], pctchange=[np.nan, -27.9576]))
+        resid = pd.DataFrame(dict(resid=[-.289576, -.01, -.01]), index=exposure.index)
+        with patch.object(DB, 'load', return_value=quotes):
+            job._verify_residual_returns(20250407, exposure, coef, resid)
+            resid.loc[920821, 'resid'] = -.01
+            with self.assertRaisesRegex(ValueError, 'mismatch.*920821'):
+                job._verify_residual_returns(20250407, exposure, coef, resid)
+            quotes.loc[0, 'secid'] = 920821
+            with self.assertRaisesRegex(ValueError, 'keys'):
+                job._verify_residual_returns(20250407, exposure, coef, resid)
 
     def test_all_label_families_mature_without_reusing_raw_columns(self):
         dates = self.days[:23]
@@ -213,6 +190,8 @@ class AdjustmentTest(TestCase):
             vendor.RISK.get_exret.side_effect = lambda a, b: dates[dates.index(a):dates.index(b) + 1]
             self.assertTrue(job._adjusted_labels(ledger, dates, dates[-1]))
             self.assertTrue(job._adjusted_labels(ledger, dates, dates[-1]))
+            with self.assertRaisesRegex(ValueError, 'changed residual policy'):
+                job._adjusted_labels(ledger, dates, dates[-1], job.ResidualPolicy.HOLDING)
             self.assertEqual(len(ledger.read('scope', 'labels') or {}), 13)
             expected = {(key, day) for days, lag, _, key in job.ClassicLabelsUpdater.label_jobs()
                         for day in dates[:-(days + int(lag))]}

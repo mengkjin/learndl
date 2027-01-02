@@ -28,7 +28,7 @@ import portalocker
 from src.data.loader.financial_pit import FinancialPIT
 from src.data.util.st_history import STHistory
 from src.ops.financial_replay_admission import (
-    JOB_KEY, PRIORITY_REQUEST, REPLAY_GENERATION_ENV, WAITING_FOR_BASELINE, baseline_ready,
+    JOB_KEY, PRIORITY_REQUEST, REPLAY_GENERATION_ENV, VALUES_HOLD, WAITING_FOR_BASELINE, baseline_ready,
 )
 from src.ops.scheduling.autofix_sandbox import preflight
 from src.ops.scheduling.data_maintenance import Checkpoint, MaintenanceYield, show_progress
@@ -133,7 +133,12 @@ def _quote_digest(dates: list[int], baseline: Path | None = None, *, adjusted: b
         raise ReplayDifference('Missing CNE5 seed trading calendar')
     digest = sha256()
     for key, lookback in (('day', 525), ('day_val', 253), ('adjprice', int(adjusted))):
-        for i, day in enumerate(dates[first - lookback:]):
+        sessions = dates[first - lookback:]
+        if adjusted:
+            sessions = [day for day in dates if day >= 19970102]
+            if not sessions or sessions[0] != 19970102:
+                raise ReplayDifference('Missing initial historical quote session')
+        for i, day in enumerate(sessions):
             if i % 40 == 0 and (progress := _VALIDATION_PROGRESS.get()):
                 progress(f'trade/{key}/{day}')
             path = DB.DBPath.PathExact('trade', key, day)
@@ -281,10 +286,20 @@ def _verify_publications(root: Path, db: sqlite3.Connection, *, resume: bool = F
 def _check_adjusted_layer(root: Path, db: sqlite3.Connection, returns: dict, *, complete: bool) -> None:
     """Frozen originals cannot detect an extra override in the writable overlay."""
     recorded = {p for p, in db.execute('SELECT path FROM publications WHERE receipt IS NOT NULL AND pending IS NULL')}
-    for key in ('day', 'day_val', 'adjprice'):
+    if 'bse' in returns:
+        for key in ('day_moneyflow', 'min', '5min', '15min', '30min'):
+            source = DB.DBPath('trade', key)
+            for descriptor in (source, *source.alternatives()):
+                raw_dir = root / _upper_path(DB.DBPath.Parent(descriptor.src, key))
+                if any(raw_dir.glob(f'*/{key}.*')):
+                    raise ReplayDifference(f'Unexpected raw risk override: {descriptor.src}/{key}')
+    for key in ('day', 'day_val', 'adjprice', 'day_limit'):
         folder = root / _upper_path(DB.DBPath.Parent('trade', key))
         expected = {_upper_path(DB.DBPath.PathExact('trade', key, day))
                     for day in returns['targets'].get(f'trade/{key}', ())}
+        if key in ('day', 'day_val'):
+            expected.update(_upper_path(DB.DBPath.PathExact('trade', key, day))
+                            for day in returns.get('bse', {}).get('dates', ()))
         actual = {p.relative_to(root).as_posix() for p in folder.glob(f'*/{key}.*')}
         if actual != expected.intersection(recorded) or (complete and actual != expected):
             raise ReplayDifference(f'Unexpected or missing adjustment override: trade/{key}')
@@ -668,14 +683,18 @@ def _run_inside(root: Path, *, scan_only: bool = False, adjusted: bool = False) 
             step = None
             if original is not None:
                 from src.data.util.prices.supplement import AdjfactorBook
-                from src.ops.maintenance_jobs.financial_adjustments import make_step, review_scope, reviewed_quotes
+                from src.ops.maintenance_jobs.financial_adjustments import _original, make_step, review_scope, reviewed_quotes
+                from src.ops.maintenance_jobs.financial_price_history import PriceHistory
 
                 book = AdjfactorBook()
-                returns = review_scope(policy, book, original, quote_days)
-                for day in returns['targets']['trade/day']:
-                    guard(item=f'adjfactor/verify/{day}')
-                    reviewed_quotes(book, original, returns, day)
-                step = make_step(original, returns)
+                history = PriceHistory(book, original / 'first240.zip', policy['review_asof'], policy['through'])
+                returns = review_scope(policy, book, original, quote_days, history)
+                if scan_only:
+                    history.verify_published(lambda day: _original(original, day), guard)
+                    for day in returns['targets']['trade/day']:
+                        guard(item=f'adjfactor/verify/{day}')
+                        reviewed_quotes(book, original, returns, day, history)
+                step = make_step(original, returns, history)
             else:
                 returns = _return_scope(policy)
             frozen: dict = dict(source=policy['snapshot'], policy=sha256((root / 'comparison.json').read_bytes()).hexdigest(),
@@ -685,6 +704,17 @@ def _run_inside(root: Path, *, scan_only: bool = False, adjusted: bool = False) 
                                 quotes=_quote_digest(quote_days, original, adjusted=adjusted),
                                 st_source=STHistory.load(policy['through']).fingerprint(policy['through']),
                                 indicator_import=_verify_indicator_import(root))
+            if original is not None:
+                from src.ops.maintenance_jobs.financial_consensus import check_grids, report_digest
+
+                frozen['analyst_reports'] = report_digest(policy['through'], original)
+                if report_digest(policy['through']) != frozen['analyst_reports']:
+                    raise ReplayDifference('Analyst inputs differ from the frozen baseline')
+                if scan_only:
+                    from src.ops.maintenance_jobs import financial_bse_dependents
+
+                    check_grids(policy['through'], guard, policy)
+                    financial_bse_dependents.check_grids(policy['through'], guard)
             if scan_only:
                 proof = dict(scope=frozen, report=sha256((scan / 'report.json').read_bytes()).hexdigest(),
                              disclosures=sha256((scan / 'disclosures.json').read_bytes()).hexdigest())
@@ -771,6 +801,12 @@ def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: st
     adjusted = policy.get('adjfactor_mode') == 'reviewed'
     if adjusted:
         args.extend(['--ro-bind', str(baseline / 'data'), str(_ADJUSTED_BASE / 'data')])
+        if 'price_history' in policy:
+            args.extend(['--ro-bind', str(baseline / 'interim'), str(_ADJUSTED_BASE / 'interim')])
+            evidence = baseline / 'first240.zip'
+            if evidence.is_symlink() or not evidence.is_file():
+                raise ReplayDifference('Missing or linked price publication evidence')
+            args.extend(['--ro-bind', str(evidence), str(_ADJUSTED_BASE / 'first240.zip')])
     if scan_output is not None:
         args.extend(['--bind', str(scan_output), f'{_MOUNTED_ROOT}/pit-scan'])
     if receipts := indicator_import_receipts():
@@ -1002,6 +1038,12 @@ def _stage_checkout(checkout: Path, commit: str, head: str) -> None:
     Logger.info(f'Resuming isolated financial replay at {commit} under coordinator {head}')
 
 
+def _check_values_hold(root: Path) -> None:
+    for generation in {root, root.parent / 'v4'}:
+        if (generation / VALUES_HOLD).exists():
+            raise ReplayDifference(f'Financial replay held after values pending operator handoff: {generation}')
+
+
 def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = False, force: bool = False,
             adjusted: bool = False) -> None:
     """Run a pinned overlay while the parent holds the ordinary production compute gate."""
@@ -1020,6 +1062,8 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
     elif root.name == _ADJUSTED_GENERATION:
         raise ReplayDifference('Adjustment replay requires an explicit separate manual launch')
     with portalocker.Lock(root.parent / 'reviewed-replay.lock', timeout=0):
+        if not scan_only:
+            _check_values_hold(root)
         scan = root / 'pit-scan'
         if scan.is_symlink():
             raise ReplayDifference('Unexpected PIT scan link')
@@ -1090,6 +1134,7 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
             except ReplayDifference as exc:
                 atomic_bytes(root / 'paused.json', json.dumps(dict(at=time(), reason=str(exc))).encode())
                 raise
+            _check_values_hold(root)
             if adjusted and not (root / 'operator-start.json').exists():
                 policy = _policy(root)
                 atomic_bytes(root / 'operator-start.json', json.dumps(dict(
@@ -1108,6 +1153,8 @@ def run_managed(guard: Checkpoint, _slot: float) -> tuple[str, str]:
 
     root = PATH.lc_machine / 'financial_version_replays' / 'v4'
     baseline = PATH.lc_machine / 'financial_version_snapshots' / 'v4'
+    if (root / VALUES_HOLD).exists():
+        return 'paused', f'Financial replay held after values pending operator handoff: {root}'
     if (root / 'paused.json').exists():
         if (root / 'admission.sqlite').is_file():
             return 'paused', f'Financial replay awaiting review after admission: {root}'
@@ -1136,7 +1183,7 @@ def run_managed(guard: Checkpoint, _slot: float) -> tuple[str, str]:
     except portalocker.LockException:
         return 'waiting on data', f'Financial replay generation already has a coordinator: {root}'
     except ReplayDifference as exc:
-        if (root / 'paused.json').exists():
+        if (root / 'paused.json').exists() or (root / VALUES_HOLD).exists():
             return 'paused', str(exc)
         raise
     return 'waiting on data', f'Financial replay awaiting acceptance and production cutover: {root}'
@@ -1172,7 +1219,7 @@ def main():
         parser.error('A diagnostic scan cannot request replay priority')
     if args.prioritize:
         if not baseline_ready(PATH.lc_machine) or any((root / name).exists()
-                                                       for name in ('paused.json', 'computed.json', 'stop')):
+                                                       for name in (VALUES_HOLD, 'paused.json', 'computed.json', 'stop')):
             parser.error('An admitted, unpaused v4 generation is required for priority')
         atomic_bytes(root / PRIORITY_REQUEST, b'operator requested v4 priority\n')
     guard = _ManualCheckpoint()

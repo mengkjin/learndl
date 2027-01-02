@@ -26,13 +26,14 @@ from uuid import uuid4
 from src.proj import CALENDAR, DB, Save, Logger
 from src.proj.db.interface.db_path import DBPath
 from src.proj.db.io.snapshot import snapshot_active, snapshot_read_path
+from .factors import HISTORY_START, effective_factors
 
 __all__ = ['calc_adjprice', 'ensure_adjprice', 'publish_day', 'replace_day_chain', 'covers_day', 'ensure_adjprices']
 
 PRICE_COLS : tuple[str , ...] = ('open' , 'high' , 'low' , 'close' , 'vwap')
 
 
-START_DATE = 19970101
+START_DATE = HISTORY_START
 
 
 @lru_cache(maxsize=1)
@@ -105,20 +106,24 @@ def covers_day(adj: pd.DataFrame, day: pd.DataFrame, date: int) -> bool:
     """Check valid daily price cells, without requiring unavailable raw prices."""
     if day is None or day.empty or not {'secid', 'adjfactor'}.issubset(day.columns):
         return True
-    expected = exclude_inactive(day, date).set_index('secid')
+    expected = exclude_inactive(day, date)
     if expected.empty:
         return True
     if adj is None or adj.empty or 'secid' not in adj.columns or adj.secid.duplicated().any():
         return False
+    factors = effective_factors(expected, date).to_numpy()
+    expected = expected.set_index('secid')
     actual = adj.set_index('secid').reindex(expected.index)
-    factor = expected.adjfactor.fillna(1.)
     for column in PRICE_COLS:
         if column not in expected.columns:
             continue
-        raw = expected[column] * factor
+        raw = expected[column] * factors
         valid = np.isfinite(raw) & (raw > 0)
         if valid.any() and (column not in actual.columns or
                            not (np.isfinite(actual.loc[valid, column]) & (actual.loc[valid, column] > 0)).all()):
+            return False
+        carried = valid & expected.adjfactor.isna()
+        if carried.any() and not np.allclose(actual.loc[carried, column], raw[carried], rtol=1e-7, atol=1e-8):
             return False
     return True
 
@@ -128,7 +133,7 @@ def calc_adjprice(date : int, previous: pd.DataFrame | None = None) -> pd.DataFr
     """
     Adjusted OHLC/VWAP for the union of daily quotes and previous prices.
 
-    - Traded names: ``price * adjfactor`` from ``trade/day``.
+    - Traded names: multiply by the effective factor, looking behind the window for nulls.
     - Absent from day (halt): carry previous ``adjprice`` row.
     - Exclude only known pre-listing/delisted names; keep unknown metadata.
     - Still-all-NaN rows (e.g. IPO with no trade yet) are dropped.
@@ -143,8 +148,7 @@ def calc_adjprice(date : int, previous: pd.DataFrame | None = None) -> pd.DataFr
     if day.secid.duplicated().any():
         raise ValueError(f'Cannot calculate adjprice at {date}: duplicate daily securities')
 
-    day = day.copy()
-    adj = day['adjfactor'].fillna(1.0).to_numpy(float)
+    adj = effective_factors(day, date).to_numpy()
     traded = pd.DataFrame({'secid': day['secid'].to_numpy()})
     for c in PRICE_COLS:
         traded[c] = day[c].to_numpy(float) * adj
@@ -161,7 +165,10 @@ def calc_adjprice(date : int, previous: pd.DataFrame | None = None) -> pd.DataFr
     if (previous is None or previous.empty) and date != first_date():
         raise ValueError(f'Cannot calculate adjprice at {date}: previous trading day {prev} is missing')
     if previous is not None and not previous.empty:
-        previous = exclude_inactive(previous, date)
+        desc = listing_description()
+        previous = exclude_inactive(previous, date, description=desc)
+        newly_listed = desc.loc[desc.list_dt.gt(prev) & desc.list_dt.le(date), 'secid']
+        previous = previous.loc[~previous.secid.isin(newly_listed)]
         if previous.secid.duplicated().any():
             raise ValueError(f'Cannot calculate adjprice at {date}: duplicate previous securities')
         prior = previous.set_index('secid').reindex(columns=list(PRICE_COLS))
@@ -195,9 +202,19 @@ def stamp(path: Path) -> list[int] | None:
 
 def dependencies(date: int) -> dict[str, list[int] | None]:
     previous = int(CALENDAR.td(date, -1).as_int())
-    return {'day': stamp(DB.path('trade', 'day', date)),
+    deps = {'day': stamp(DB.path('trade', 'day', date)),
             'previous': None if date == first_date() else stamp(DB.path('trade', 'adjprice', previous)),
             'description': stamp(DB.path('information', 'description'))}
+    if deps['day'] is not None:
+        day = DB.load('trade', 'day', date, missing_ok=False, vb_level='never')
+        if day.empty or 'adjfactor' not in day:
+            raise ValueError(f'Missing factor column at {date}')
+        if day.adjfactor.isna().any():
+            observed: set[int] = set()
+            effective_factors(day, date, observe_day=observed.add)
+            for prior in sorted(observed):
+                deps[f'factor_day_{prior}'] = stamp(DB.path('trade', 'day', prior))
+    return deps
 
 
 def fresh(date: int) -> bool:
@@ -236,7 +253,7 @@ def validate_day(day: pd.DataFrame | None, date: int) -> None:
     if secid.duplicated().any():
         duplicates = secid[secid.duplicated()].unique()[:5].tolist()
         raise ValueError(f'Cannot calculate adjprice at {date}: duplicate daily securities {duplicates}')
-    factor = day.adjfactor.fillna(1.).to_numpy(float)
+    factor = effective_factors(day.assign(secid=secid), date).to_numpy()
     if not (np.isfinite(factor) & (factor > 0)).all():
         raise ValueError(f'Cannot calculate adjprice at {date}: invalid adjustment factor')
     values = day[list(PRICE_COLS)].to_numpy(float)

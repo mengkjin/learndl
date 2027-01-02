@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import Any , Literal , TypeAlias , get_args
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from src.proj import PATH , CALENDAR , Logger , Base , Load , DB , Dates
 from src.proj.db.basic.const import canonical_db_source
@@ -842,6 +842,40 @@ class DataBlock:
             self.flags.clear()
         return self
 
+    def price_factors(self, price_feat: Base.alias.NamesType = block_array.PRICE_FEATURES, *,
+                      observe_day: Callable[[int], None] | None = None) -> torch.Tensor:
+        """Return effective factors for priced rows, leaving the raw factor column intact."""
+        raw: torch.Tensor = self.values[..., list(self.feature).index('adjfactor')]
+        missing = torch.isnan(raw)
+        if not missing.any():
+            return raw.unsqueeze(-1)
+        # Never expand the unlisted/absent cells of the dense security grid into
+        # a long frame. Only affected names need their dated history resolved.
+        priced = torch.zeros_like(missing)
+        for i in np.flatnonzero(np.isin(self.feature, Base.ensure_name_list(price_feat, []))):
+            field = self.values[..., i]
+            priced |= torch.isfinite(field) & (field > 0)
+        missing &= priced
+        if not missing.any():
+            return raw.unsqueeze(-1)
+        from src.data.util.prices.factors import effective_factors
+
+        factors = raw.clone()
+        for slot in range(raw.shape[2]):
+            names = missing[:, :, slot].any(dim=1).nonzero().flatten()
+            if not names.numel():
+                continue
+            row, col = priced[names, :, slot].nonzero(as_tuple=True)
+            stock = names[row]
+            frame = pd.DataFrame({
+                'secid': self.secid[stock.cpu().numpy()],
+                'date': self.date[col.cpu().numpy()],
+                'adjfactor': raw[stock, col, slot].detach().cpu().double().numpy(),
+            })
+            resolved = effective_factors(frame, observe_day=observe_day)
+            factors[stock, col, slot] = torch.as_tensor(resolved.to_numpy(copy=True), dtype=raw.dtype, device=raw.device)
+        return factors.unsqueeze(-1)
+
     def adjust_price(
         self , adjfactor = True , multiply : Any = 1 , divide : Any = 1 ,
         price_feat : Base.alias.NamesType = block_array.PRICE_FEATURES , ffill = False
@@ -866,8 +900,8 @@ class DataBlock:
             return self
         v_price = self.values[...,i_price]
 
-        if adjfactor :  
-            v_price *= self.loc(feature=['adjfactor'] , fillna = 1)
+        if adjfactor:
+            v_price *= self.price_factors(price_feat)
         if multiply  is not None: 
             v_price *= multiply
         if divide    is not None: 

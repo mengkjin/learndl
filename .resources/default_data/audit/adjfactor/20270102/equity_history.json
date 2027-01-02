@@ -1,0 +1,547 @@
+{
+  "schema": 2,
+  "proofs_sha256": "781f89626488d95fb953c0350ad4f1770a4e6dfad847ba7ed003699a1b4beba8",
+  "source": "mengkjin-server/20270101_equity_history+20270101_jinpu2020",
+  "snapshot": "f4cfe6fda81108cdb80c6d786a3fcece4ffec57a5e3536d3a7fa586ddfc30fac",
+  "cases": [
+    {
+      "case": "equity-history-000736-20081205",
+      "secid": 736,
+      "raw_secid": 736,
+      "status": "confirmed",
+      "revision": 1,
+      "available_from": 20270102,
+      "decision": {
+        "approved_from": 20270102,
+        "reviewer": "Codex",
+        "reviewed_at": "2027-01-01T14:10:05+08:00",
+        "basis": "按核定权益反推历史，保留异常后的原因子锚点。原行与复权因子逐日列值。"
+      },
+      "evidence": {
+        "kind": "equity_history",
+        "list_dt": 19970425,
+        "recovery": 20081205,
+        "recovery_raw": 736,
+        "recovery_factor": 1.138,
+        "recovery_digest": "5fc3d0bf51de536649766420b1634571a36fe9664d60b25d986825411383045a",
+        "events": [
+          {
+            "prior_date": 19990827,
+            "date": 19990830,
+            "prior_close": 17.8,
+            "preclose": 17.4,
+            "ratio": 1.0229885057471266,
+            "source": "https://q.stock.sohu.com/cn/000736/fhsp.shtml"
+          },
+          {
+            "prior_date": 20001106,
+            "date": 20001107,
+            "prior_close": 27.82,
+            "preclose": 26.65,
+            "ratio": 1.0439024390243903,
+            "source": "https://stock.quote.stockstar.com/info/notice_000736_73.shtml"
+          },
+          {
+            "prior_date": 20020826,
+            "date": 20020827,
+            "prior_close": 18,
+            "preclose": 17.95,
+            "ratio": 1.0027855153203342,
+            "source": "https://q.stock.sohu.com/cn/000736/fhsp.shtml"
+          },
+          {
+            "prior_date": 20071019,
+            "date": 20081205,
+            "prior_close": 7.94,
+            "preclose": 7.94,
+            "ratio": 1.49414,
+            "source": "https://q.stock.sohu.com/cn/000736/bw_11.shtml"
+          }
+        ],
+        "quote_sha256": "d0fc55a0a374f47e0e0a2a57cdc0f162c9da59f3c6a1c92be6769e306adb9549",
+        "vendor_sha256": "ccadcdb8b11686b2eaa56601deb0564ba2d59b4d49be6a47480dd0a4e428d9ad",
+        "dividend_sha256": "8bae5b10b2196e56e08241ed5bc2b7c851bdb50f858bbe48f78b8e6b78c68e28",
+        "rows_count": 2257,
+        "rows_sha256": "176b92cb96c48f4a9f9f88f8571a6f2a1f4792af053f62e8e712948b9f98bcd7"
+      },
+      "ranges": [
+        {
+          "start": 19970425,
+          "end": 19990827,
+          "count": 569,
+          "value": 0.7112335765996303
+        },
+        {
+          "start": 19990830,
+          "end": 20001106,
+          "count": 282,
+          "value": 0.7275837737628403
+        },
+        {
+          "start": 20001107,
+          "end": 20020826,
+          "count": 427,
+          "value": 0.7595264760255992
+        },
+        {
+          "start": 20020827,
+          "end": 20071019,
+          "count": 979,
+          "value": 0.761642148660768
+        }
+      ]
+    },
+    {
+      "case": "equity-history-600610-20261106",
+      "secid": 600610,
+      "raw_secid": 600610,
+      "status": "confirmed",
+      "revision": 1,
+      "available_from": 20270102,
+      "decision": {
+        "approved_from": 20270102,
+        "reviewer": "Codex",
+        "reviewed_at": "2027-01-01T14:10:05+08:00",
+        "basis": "按核定权益反推历史，保留异常后的原因子锚点。原行与复权因子逐日列值。"
+      },
+      "evidence": {
+        "kind": "equity_history",
+        "list_dt": 19920805,
+        "recovery": 20261106,
+        "recovery_raw": 600610,
+        "recovery_factor": 72.136,
+        "recovery_digest": "8b9ca2929fc7fe2d82978013c04673ed3d3eb63618f779822102037f8e2a5f48",
+        "events": [
+          {
+            "prior_date": 19970606,
+            "date": 19970609,
+            "prior_close": 6.48,
+            "preclose": 5.89,
+            "ratio": 1.1001697792869272,
+            "source": "https://q.stock.sohu.com/cn/600610/fhsp.shtml"
+          },
+          {
+            "prior_date": 20140626,
+            "date": 20141125,
+            "prior_close": 25.97,
+            "preclose": 8.66,
+            "ratio": 4.198383371824479,
+            "source": "https://static.cninfo.com.cn/finalpage/2014-10-01/1200278825.PDF"
+          },
+          {
+            "prior_date": 20150707,
+            "date": 20151110,
+            "prior_close": 7.43,
+            "preclose": 7.43,
+            "ratio": 1.1,
+            "source": "https://static.cninfo.com.cn/finalpage/2015-10-27/1201727398.PDF#page=49"
+          },
+          {
+            "prior_date": 20261105,
+            "date": 20261106,
+            "prior_close": 6.85,
+            "preclose": 6.85,
+            "ratio": 1,
+            "source": "https://static.cninfo.com.cn/finalpage/2026-08-22/1225488868.PDF"
+          }
+        ],
+        "quote_sha256": "d0fc55a0a374f47e0e0a2a57cdc0f162c9da59f3c6a1c92be6769e306adb9549",
+        "vendor_sha256": "b0135e8ec1f10e64fb70022909fc2fbc25b87c2c64491de228ff59678c6c17e9",
+        "dividend_sha256": "21e7c423bd5214d7b26cdcd853b098909af586986243d2af44b5347e7e4118df",
+        "rows_count": 6255,
+        "rows_sha256": "5b9ad3ca105689e0a62460344341099eb93895b23c48341d1d2229436f9161e0"
+      },
+      "ranges": [
+        {
+          "start": 19970102,
+          "end": 19970606,
+          "count": 99,
+          "value": 14.197686005528386
+        },
+        {
+          "start": 19970609,
+          "end": 20140626,
+          "count": 3737,
+          "value": 15.619865079087258
+        },
+        {
+          "start": 20141125,
+          "end": 20150707,
+          "count": 139,
+          "value": 65.5781818181818
+        },
+        {
+          "start": 20151110,
+          "end": 20261105,
+          "count": 2280,
+          "value": 72.136
+        }
+      ]
+    },
+    {
+      "case": "equity-history-000545-20200102",
+      "secid": 545,
+      "raw_secid": 545,
+      "status": "confirmed",
+      "revision": 1,
+      "available_from": 20270102,
+      "decision": {
+        "approved_from": 20270102,
+        "reviewer": "Codex",
+        "reviewed_at": "2027-01-01T14:52:49+08:00",
+        "basis": "换年无公司行动，保持20200102原值锚点，按历次实施权益及复市参考价反推。2013年复市采用交易所6.60元参考价。"
+      },
+      "evidence": {
+        "kind": "equity_history",
+        "list_dt": 19931215,
+        "recovery": 20200102,
+        "recovery_raw": 545,
+        "recovery_factor": 4.5265,
+        "recovery_digest": "a5404ecc89ac7d7864052b6a7b51aa6007826966eae82f6d86bf3174318a3b6f",
+        "events": [
+          {
+            "prior_date": 20060707,
+            "date": 20060728,
+            "prior_close": 3.47,
+            "preclose": 3.47,
+            "ratio": 1.392,
+            "source": "https://static.cninfo.com.cn/finalpage/2016-08-24/1202607673.PDF#page=1"
+          },
+          {
+            "prior_date": 20120425,
+            "date": 20130726,
+            "prior_close": 6.2,
+            "preclose": 6.6,
+            "ratio": 0.9393939393939394,
+            "source": "https://static.cninfo.com.cn/finalpage/2013-07-26/62870248.PDF#page=2"
+          },
+          {
+            "prior_date": 20150325,
+            "date": 20150326,
+            "prior_close": 19.4,
+            "preclose": 14.92,
+            "ratio": 1.3,
+            "source": "https://static.cninfo.com.cn/finalpage/2016-04-26/1202239953.PDF#page=78"
+          },
+          {
+            "prior_date": 20150515,
+            "date": 20150928,
+            "prior_close": 21.34,
+            "preclose": 10.67,
+            "ratio": 2,
+            "source": "https://epaper.cs.com.cn/zgzqb/html/2015-08/19/nw.D110000zgzqb_20150819_3-B021.htm?div=-1"
+          },
+          {
+            "prior_date": 20160530,
+            "date": 20160531,
+            "prior_close": 6.34,
+            "preclose": 6.31,
+            "ratio": 1.0047543581616483,
+            "source": "https://stock.quote.stockstar.com/dividend_000545.shtml"
+          },
+          {
+            "prior_date": 20170314,
+            "date": 20170315,
+            "prior_close": 6.78,
+            "preclose": 6.75,
+            "ratio": 1.0044444444444445,
+            "source": "https://stock.quote.stockstar.com/dividend_000545.shtml"
+          },
+          {
+            "prior_date": 20180530,
+            "date": 20180531,
+            "prior_close": 3.58,
+            "preclose": 3.53,
+            "ratio": 1.0141643059490086,
+            "source": "https://stock.quote.stockstar.com/dividend_000545.shtml"
+          },
+          {
+            "prior_date": 20191231,
+            "date": 20200102,
+            "prior_close": 3.04,
+            "preclose": 3.04,
+            "ratio": 1,
+            "source": "https://static.cninfo.com.cn/finalpage/2021-04-29/1209853713.PDF#page=24"
+          }
+        ],
+        "quote_sha256": "9be5657cb7e07c32d92c2d730e0668f1a57fa94c2bd905ad422050975543788c",
+        "vendor_sha256": "13f1d514b72436317ad1dcd68c6b1f9f16b4165fa1f4535e81846e545bf48850",
+        "dividend_sha256": "e8989a4e8fdad0dbe01582a4d311c1edd439dddd4cf9669c0ba799db0b7451e7",
+        "rows_count": 4772,
+        "rows_sha256": "3a5cac97485644e863161b38a3feb79e1b039b5924715f762cccb28487f670f5",
+        "daily_sha256": "5179c85b54441dda4fd35d72c67fe2f47e36736d7dd0c0a2b968e404074c25f7",
+        "daily_basic_sha256": "bbbdb75796f4b5dadcc8d0178dcce4fe516a3a6ce9bab4f8dc61b2db0a0ff754"
+      },
+      "ranges": [
+        {
+          "start": 19970102,
+          "end": 20060707,
+          "count": 2265,
+          "value": 1.3007925669018605
+        },
+        {
+          "start": 20060728,
+          "end": 20120425,
+          "count": 1139,
+          "value": 1.8107032531273897
+        },
+        {
+          "start": 20130726,
+          "end": 20150325,
+          "count": 399,
+          "value": 1.70096366202876
+        },
+        {
+          "start": 20150326,
+          "end": 20150515,
+          "count": 35,
+          "value": 2.211252760637388
+        },
+        {
+          "start": 20150928,
+          "end": 20160530,
+          "count": 163,
+          "value": 4.422505521274776
+        },
+        {
+          "start": 20160531,
+          "end": 20170314,
+          "count": 191,
+          "value": 4.443531696494784
+        },
+        {
+          "start": 20170315,
+          "end": 20180530,
+          "count": 296,
+          "value": 4.463280726256983
+        },
+        {
+          "start": 20180531,
+          "end": 20191231,
+          "count": 284,
+          "value": 4.5265
+        }
+      ]
+    },
+    {
+      "case": "equity-history-000736-20081205",
+      "secid": 736,
+      "raw_secid": 736,
+      "status": "withdrawn",
+      "revision": 2,
+      "available_from": 20270103,
+      "decision": {
+        "reviewer": "Codex",
+        "reviewed_at": "2027-01-02T06:05:35+08:00",
+        "approved_from": 20270103,
+        "basis": "撤回四段历史反推。股改持股权益与日行情口径不同，不以理论持股收益覆盖早期复权因子。"
+      },
+      "ranges_from": 1,
+      "evidence": {
+        "kind": "equity_history",
+        "list_dt": 19970425,
+        "recovery": 20081205,
+        "recovery_raw": 736,
+        "recovery_factor": 1.138,
+        "recovery_digest": "5fc3d0bf51de536649766420b1634571a36fe9664d60b25d986825411383045a",
+        "events": [
+          {
+            "prior_date": 19990827,
+            "date": 19990830,
+            "prior_close": 17.8,
+            "preclose": 17.4,
+            "ratio": 1.0229885057471266,
+            "source": "https://q.stock.sohu.com/cn/000736/fhsp.shtml"
+          },
+          {
+            "prior_date": 20001106,
+            "date": 20001107,
+            "prior_close": 27.82,
+            "preclose": 26.65,
+            "ratio": 1.0439024390243903,
+            "source": "https://stock.quote.stockstar.com/info/notice_000736_73.shtml"
+          },
+          {
+            "prior_date": 20020826,
+            "date": 20020827,
+            "prior_close": 18,
+            "preclose": 17.95,
+            "ratio": 1.0027855153203342,
+            "source": "https://q.stock.sohu.com/cn/000736/fhsp.shtml"
+          },
+          {
+            "prior_date": 20071019,
+            "date": 20081205,
+            "prior_close": 7.94,
+            "preclose": 7.94,
+            "ratio": 1.49414,
+            "source": "https://q.stock.sohu.com/cn/000736/bw_11.shtml"
+          }
+        ],
+        "quote_sha256": "d0fc55a0a374f47e0e0a2a57cdc0f162c9da59f3c6a1c92be6769e306adb9549",
+        "vendor_sha256": "ccadcdb8b11686b2eaa56601deb0564ba2d59b4d49be6a47480dd0a4e428d9ad",
+        "dividend_sha256": "8bae5b10b2196e56e08241ed5bc2b7c851bdb50f858bbe48f78b8e6b78c68e28",
+        "rows_count": 2257,
+        "rows_sha256": "176b92cb96c48f4a9f9f88f8571a6f2a1f4792af053f62e8e712948b9f98bcd7"
+      }
+    },
+    {
+      "case": "equity-history-600610-20261106",
+      "secid": 600610,
+      "raw_secid": 600610,
+      "status": "withdrawn",
+      "revision": 2,
+      "available_from": 20270103,
+      "decision": {
+        "reviewer": "Codex",
+        "reviewed_at": "2027-01-02T06:05:35+08:00",
+        "approved_from": 20270103,
+        "basis": "撤回四段早期反推。20270102 Tushare 复查与前次存档一致，沿用原报并保留 20261106 风险记录。"
+      },
+      "ranges_from": 1,
+      "evidence": {
+        "kind": "equity_history",
+        "list_dt": 19920805,
+        "recovery": 20261106,
+        "recovery_raw": 600610,
+        "recovery_factor": 72.136,
+        "recovery_digest": "8b9ca2929fc7fe2d82978013c04673ed3d3eb63618f779822102037f8e2a5f48",
+        "events": [
+          {
+            "prior_date": 19970606,
+            "date": 19970609,
+            "prior_close": 6.48,
+            "preclose": 5.89,
+            "ratio": 1.1001697792869272,
+            "source": "https://q.stock.sohu.com/cn/600610/fhsp.shtml"
+          },
+          {
+            "prior_date": 20140626,
+            "date": 20141125,
+            "prior_close": 25.97,
+            "preclose": 8.66,
+            "ratio": 4.198383371824479,
+            "source": "https://static.cninfo.com.cn/finalpage/2014-10-01/1200278825.PDF"
+          },
+          {
+            "prior_date": 20150707,
+            "date": 20151110,
+            "prior_close": 7.43,
+            "preclose": 7.43,
+            "ratio": 1.1,
+            "source": "https://static.cninfo.com.cn/finalpage/2015-10-27/1201727398.PDF#page=49"
+          },
+          {
+            "prior_date": 20261105,
+            "date": 20261106,
+            "prior_close": 6.85,
+            "preclose": 6.85,
+            "ratio": 1,
+            "source": "https://static.cninfo.com.cn/finalpage/2026-08-22/1225488868.PDF"
+          }
+        ],
+        "quote_sha256": "d0fc55a0a374f47e0e0a2a57cdc0f162c9da59f3c6a1c92be6769e306adb9549",
+        "vendor_sha256": "b0135e8ec1f10e64fb70022909fc2fbc25b87c2c64491de228ff59678c6c17e9",
+        "dividend_sha256": "21e7c423bd5214d7b26cdcd853b098909af586986243d2af44b5347e7e4118df",
+        "rows_count": 6255,
+        "rows_sha256": "5b9ad3ca105689e0a62460344341099eb93895b23c48341d1d2229436f9161e0"
+      }
+    },
+    {
+      "case": "equity-history-000545-20200102",
+      "secid": 545,
+      "raw_secid": 545,
+      "status": "withdrawn",
+      "revision": 2,
+      "available_from": 20270103,
+      "decision": {
+        "reviewer": "Codex",
+        "reviewed_at": "2027-01-02T06:05:35+08:00",
+        "approved_from": 20270103,
+        "basis": "撤回八段早期反推。20270102 Tushare 复查与前次存档一致，沿用原报并保留 20200102 风险记录。独立 A4 往返不受影响。"
+      },
+      "ranges_from": 1,
+      "evidence": {
+        "kind": "equity_history",
+        "list_dt": 19931215,
+        "recovery": 20200102,
+        "recovery_raw": 545,
+        "recovery_factor": 4.5265,
+        "recovery_digest": "a5404ecc89ac7d7864052b6a7b51aa6007826966eae82f6d86bf3174318a3b6f",
+        "events": [
+          {
+            "prior_date": 20060707,
+            "date": 20060728,
+            "prior_close": 3.47,
+            "preclose": 3.47,
+            "ratio": 1.392,
+            "source": "https://static.cninfo.com.cn/finalpage/2016-08-24/1202607673.PDF#page=1"
+          },
+          {
+            "prior_date": 20120425,
+            "date": 20130726,
+            "prior_close": 6.2,
+            "preclose": 6.6,
+            "ratio": 0.9393939393939394,
+            "source": "https://static.cninfo.com.cn/finalpage/2013-07-26/62870248.PDF#page=2"
+          },
+          {
+            "prior_date": 20150325,
+            "date": 20150326,
+            "prior_close": 19.4,
+            "preclose": 14.92,
+            "ratio": 1.3,
+            "source": "https://static.cninfo.com.cn/finalpage/2016-04-26/1202239953.PDF#page=78"
+          },
+          {
+            "prior_date": 20150515,
+            "date": 20150928,
+            "prior_close": 21.34,
+            "preclose": 10.67,
+            "ratio": 2,
+            "source": "https://epaper.cs.com.cn/zgzqb/html/2015-08/19/nw.D110000zgzqb_20150819_3-B021.htm?div=-1"
+          },
+          {
+            "prior_date": 20160530,
+            "date": 20160531,
+            "prior_close": 6.34,
+            "preclose": 6.31,
+            "ratio": 1.0047543581616483,
+            "source": "https://stock.quote.stockstar.com/dividend_000545.shtml"
+          },
+          {
+            "prior_date": 20170314,
+            "date": 20170315,
+            "prior_close": 6.78,
+            "preclose": 6.75,
+            "ratio": 1.0044444444444445,
+            "source": "https://stock.quote.stockstar.com/dividend_000545.shtml"
+          },
+          {
+            "prior_date": 20180530,
+            "date": 20180531,
+            "prior_close": 3.58,
+            "preclose": 3.53,
+            "ratio": 1.0141643059490086,
+            "source": "https://stock.quote.stockstar.com/dividend_000545.shtml"
+          },
+          {
+            "prior_date": 20191231,
+            "date": 20200102,
+            "prior_close": 3.04,
+            "preclose": 3.04,
+            "ratio": 1,
+            "source": "https://static.cninfo.com.cn/finalpage/2021-04-29/1209853713.PDF#page=24"
+          }
+        ],
+        "quote_sha256": "9be5657cb7e07c32d92c2d730e0668f1a57fa94c2bd905ad422050975543788c",
+        "vendor_sha256": "13f1d514b72436317ad1dcd68c6b1f9f16b4165fa1f4535e81846e545bf48850",
+        "dividend_sha256": "e8989a4e8fdad0dbe01582a4d311c1edd439dddd4cf9669c0ba799db0b7451e7",
+        "rows_count": 4772,
+        "rows_sha256": "3a5cac97485644e863161b38a3feb79e1b039b5924715f762cccb28487f670f5",
+        "daily_sha256": "5179c85b54441dda4fd35d72c67fe2f47e36736d7dd0c0a2b968e404074c25f7",
+        "daily_basic_sha256": "bbbdb75796f4b5dadcc8d0178dcce4fe516a3a6ce9bab4f8dc61b2db0a0ff754"
+      }
+    }
+  ]
+}

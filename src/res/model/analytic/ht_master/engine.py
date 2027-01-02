@@ -150,7 +150,7 @@ def evaluate(start: int = 20170103, end: int = 0, *, builds: Mapping[str, Sequen
         bars = DB.load('trade', 'day', date, use_alt=True, vb_level='never')
         if bars.empty or bars.secid.duplicated().any():
             raise ValueError(f'Missing or duplicate daily quotes at {date}')
-        return execution(bars.set_index('secid'))
+        return execution(bars.set_index('secid'), date)
 
     for year, group in groupby(dates, key=lambda d: d // 10000):
         days = list(group)

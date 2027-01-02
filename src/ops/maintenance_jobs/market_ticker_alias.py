@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from src.data.util.prices.adjusted import PRICE_COLS, price_lock
+from src.data.util.prices.factors import effective_factors
 from src.ops.maintenance_stages import StageReports, namespace, progress, stage
 from src.ops.nightly_factor_repair import Repair
 from src.ops.nightly_maintenance import disk_reserve_gib
@@ -107,7 +108,11 @@ def _quote_prices(day: int) -> pd.Series:
     if len(matches) != 1 or (day != _ANCHOR and _OLD in quotes.index):
         raise ValueError(f'trade/day/{day}: expected one verified ticker quote')
     row = _row(quotes, int(matches[0]))
-    factor = 1.0 if pd.isna(row.adjfactor) else row.adjfactor
+    # The raw ticker is evidence above. Only use its canonical identity when
+    # looking for a factor from a prior trading session.
+    current = quotes.loc[matches, ['adjfactor']].reset_index()
+    current['secid'] = DB.secid2secid(current.secid)
+    factor = effective_factors(current, day).iloc[0]
     return row[list(PRICE_COLS)].astype(float) * float(factor)
 
 

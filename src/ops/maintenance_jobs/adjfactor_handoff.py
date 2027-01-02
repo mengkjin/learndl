@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from src.data.util.prices.supplement import AdjfactorBook
+from src.data.util.residual_labels import ResidualPolicy
 from src.ops.nightly_factor_repair import Repair
 
 __all__ = ['AdjfactorStep', 'after_values']
@@ -24,6 +25,8 @@ class AdjfactorStep:
     # Only an explicitly dated restatement may use evidence reviewed after the sample.
     review_asof: int | None = None
     original: Callable[[int], pd.DataFrame] | None = None
+    reviewed_delta: dict[str, list[int]] | None = None
+    residual_policy: ResidualPolicy = ResidualPolicy.LEGACY
 
 
 def after_values(step: AdjfactorStep | None, through: int, ledger_for, run_stage) -> bool:
@@ -58,11 +61,21 @@ def after_values(step: AdjfactorStep | None, through: int, ledger_for, run_stage
         if existing is None:
             progress.mark('scope', 'inputs', scope)
         changed: dict[int, tuple[int, ...]] = {}
-        for day in book.dates(asof=asof):
+        days = book.dates(asof=asof) if step.reviewed_delta is None else sorted(map(int, step.reviewed_delta))
+        for day in days:
             if day > through:
                 continue
             item = str(day)
             prior = progress.read('quote_delta', item)
+            if step.reviewed_delta is not None:
+                expected = step.reviewed_delta[item]
+                if prior is None:
+                    progress.guard(stage='adjfactor', item=item)
+                    progress.mark('quote_delta', item, expected)
+                elif prior != expected:
+                    raise ValueError(f'Changed reviewed price delta: {item}')
+                changed[day] = tuple(expected)
+                continue
             if prior is None:
                 progress.guard(stage='adjfactor', item=item)
                 result = (book.read(day, asof=asof) if step.original is None

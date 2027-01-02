@@ -30,12 +30,13 @@ from src.data.loader.financial_versions import active_financial_versions
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.res.derived.labels import ClassicLabelsUpdater
 from src.data.util import DataBlock
+from src.data.util.residual_labels import ResidualPolicy
 from src.proj import CALENDAR, Const, DB, Logger, MACHINE, PATH
 from src.res.factor.calculator import FactorCalculator
 from src.res.factor.calculator.factor_calc import existing_factor_inputs
 from src.res.factor.defs.stock.level1.behavior import momentum_umr_new
 from src.res.risk.cne5 import TuShareCNE5_Calculator
-from . import financial_returns
+from . import financial_consensus, financial_returns
 from .financial_archive import issuer_additions, replay_conflict_archive
 from .financial_journal import REPLAY_REVISION as _FULL_REVISION
 from .financial_conflicts import audit_conflicts, audit_focus, verify_focus
@@ -127,6 +128,38 @@ def _full_groups() -> dict[str, list[str]]:
     return groups
 
 
+def _inventory_groups(*, reviewed: bool, adjusted: bool) -> dict[str, list[str]]:
+    """Assign a single owner to each factor before freezing the factor-date inventory."""
+    groups = _full_groups()
+    if reviewed:
+        groups['values'] = sorted([*groups['values'], *financial_returns.MARKET_FACTORS])
+        groups['residuals'].extend(financial_returns.EVENT_FACTORS)
+    if adjusted:
+        from . import financial_bse_dependents
+        from .financial_adjustments import PRICE_FACTORS
+
+        if not reviewed:
+            raise ValueError('Adjusted factor inventory requires isolation')
+        groups['values'] = sorted(set(groups['values']).union(financial_consensus.FORECASTS).difference(PRICE_FACTORS))
+        groups['components'] = sorted(set(groups['components']).union(PRICE_FACTORS))
+        financial_bse_dependents.expand_groups(groups)
+        owners: dict[str, str] = {}
+        for phase, names in groups.items():
+            for name in names:
+                if name in owners:
+                    raise ValueError(f'Duplicate adjusted factor {name} in {owners[name]} and {phase}')
+                owners[name] = phase
+    return groups
+
+
+def _matches_adjusted_inventory(plan: dict) -> bool:
+    """Reject a stale or duplicate work list on resume and again before acceptance."""
+    groups = _inventory_groups(reviewed=True, adjusted=True)
+    values = plan['values']
+    return (plan['groups'] == groups and set(values) == set(chain.from_iterable(groups.values()))
+            and all(days == sorted(set(days)) for days in values.values()))
+
+
 def _full_inventory(ledger: Repair, *, adjusted: bool = False) -> None:
     """Freeze existing history and fill only interior calendar gaps with live trading inputs."""
     through = ledger.read('scope', 'cutoff')
@@ -140,18 +173,12 @@ def _full_inventory(ledger: Repair, *, adjusted: bool = False) -> None:
         raise RuntimeError('Financial replay requires a nonempty trading calendar')
     from src.ops.financial_version_replay import _IsolatedCheckpoint
 
-    groups = _full_groups()
     reviewed = isinstance(ledger.guard, _IsolatedCheckpoint)
-    if reviewed:
-        groups['values'] = sorted([*groups['values'], *financial_returns.MARKET_FACTORS])
-        groups['residuals'].extend(financial_returns.EVENT_FACTORS)
     if adjusted:
-        from .financial_adjustments import PRICE_FACTORS
+        from . import financial_bse_dependents
 
-        if not reviewed:
-            raise ValueError('Adjusted factor inventory requires isolation')
-        groups['values'] = sorted(set(groups['values']).difference(PRICE_FACTORS))
-        groups['components'] = sorted(set(groups['components']).union(PRICE_FACTORS))
+    groups = _inventory_groups(reviewed=reviewed, adjusted=adjusted)
+    inventory = financial_returns.statistics_inventory() if reviewed else {}
     values, gaps, absent = {}, {}, []
     for name in chain.from_iterable(groups.values()):
         ledger.guard(item=f'inventory/{name}')
@@ -160,8 +187,17 @@ def _full_inventory(ledger: Repair, *, adjusted: bool = False) -> None:
             factor = FactorCalculator.get(name)
             stored = set(map(int, factor.stored_dates(start=factor.init_date, end=through)))
             expected = set()
-            if stored and through <= factor.final_date:
+            if adjusted and name in financial_consensus.FORECASTS:
+                scheduled = factor.update_calendar.slice(factor.init_date, through)
+                historical = chain.from_iterable(inventory.get(name, {}).values())
+                expected = set(financial_consensus.planned_dates(through, scheduled, stored, historical, trades))
+                # A new security grid requires its own prior review. Never silently create it.
+                if expected - stored:
+                    raise ValueError(f'Unreviewed consensus partitions: {name} {sorted(expected - stored)[:5]}')
+            elif stored and through <= factor.final_date:
                 expected = set(map(int, factor.update_calendar.slice(min(stored), max(stored))))
+            if adjusted:
+                stored, expected = financial_bse_dependents.limit_dates(name, stored, expected)
             missing = expected - stored
             row = {'dates': sorted(stored | (missing & trades)), 'gaps': sorted(missing),
                    'missing_trade': sorted(missing - trades)}
@@ -180,7 +216,6 @@ def _full_inventory(ledger: Repair, *, adjusted: bool = False) -> None:
     extra = {}
     if reviewed:
         ledger.guard.verify_formula_carry(formula_carry_identity(through, stats, blocks))
-        inventory = financial_returns.statistics_inventory()
         for name in inventory:
             FactorCalculator.get(name)
         extra['return_stats'] = inventory
@@ -482,7 +517,24 @@ def _record_exposure(ledger: Repair, day: int, frame: pd.DataFrame, previous: pd
     ))
 
 
-def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_only=False,
+def _verify_residual_returns(day: int, exposure: pd.DataFrame, coef: pd.DataFrame, resid: pd.DataFrame) -> None:
+    """Read the effective day independently, bypassing the trade cache and validating mapped keys."""
+    quotes = DB.load('trade', 'day', day, missing_ok=False)
+    if (quotes.empty or quotes.secid.isna().any() or quotes.secid.duplicated().any()
+            or not resid.index.equals(exposure.index) or not exposure.index.is_unique):
+        raise ValueError(f'Invalid CNE5 return keys at {day}')
+    observed = quotes.set_index('secid').reindex(exposure.index)
+    actual = observed.pctchange.where(observed.volume.gt(0), 0.) / 100
+    params = coef.set_index('factor_name').coef
+    if not params.index.is_unique or set(params.index) != set(Const.Factor.RISK.common):
+        raise ValueError(f'Incomplete CNE5 coefficients at {day}')
+    implied = exposure[params.index].dot(params) + resid.resid
+    bad = ~np.isfinite(implied) | ~np.isfinite(actual) | (implied - actual).abs().gt(1e-10)
+    if bad.any():
+        raise ValueError(f'CNE5 residual return mismatch at {day}: {list(actual.index[bad][:5])}')
+
+
+def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_only=False, verify_returns=False,
                  handoff: ReplayHandoff | None = None, full_through: int | None = None):
     """Replay exposures and next-session regressions in causal date order."""
     model = TuShareCNE5_Calculator()
@@ -560,6 +612,9 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
                 coef, resid = model.calc_model(following, audit_sample=audit)
                 if not resid.index.equals(model.get_exposure(previous).index):
                     raise ValueError(f'Incomplete CNE5 residual coverage at {following}')
+                if verify_returns:
+                    _verify_residual_returns(following, model.get_exposure(previous), coef, resid)
+                    ledger.mark('residual_returns', str(following))
             else:
                 coef, resid = model.calc_model(following)
             ledger.mark('regression_writes', str(following))
@@ -799,7 +854,8 @@ def _labels(ledger, guard, regressions, *, handoff: ReplayHandoff | None = None,
     return True
 
 
-def _adjusted_labels(ledger: Repair, regressions: list[int], through: int) -> bool:
+def _adjusted_labels(ledger: Repair, regressions: list[int], through: int,
+                     residual_policy: ResidualPolicy = ResidualPolicy.LEGACY) -> bool:
     """Regenerate raw endpoints and residuals together, including new mature partitions."""
     calendar = list(map(int, CALENDAR.range(ClassicLabelsUpdater.START_DATE, through, 'td')))
     if not calendar or calendar[-1] != through or set(calendar).difference(regressions):
@@ -807,6 +863,11 @@ def _adjusted_labels(ledger: Repair, regressions: list[int], through: int) -> bo
     jobs = ClassicLabelsUpdater.label_jobs()
     plan = {key: [days, lag, calendar[:-(days + int(lag))]] for days, lag, _, key in jobs}
     previous = ledger.read('scope', 'labels')
+    frozen = ledger.read('scope', 'residual_policy')
+    if frozen is None and previous is None and not ledger.receipts('labels'):
+        ledger.mark('scope', 'residual_policy', {'version': residual_policy.value})
+    elif frozen != {'version': residual_policy.value}:
+        raise ValueError('Missing or changed residual policy during resume')
     if previous is None:
         ledger.mark('scope', 'labels', plan)
     elif previous != plan:
@@ -821,11 +882,11 @@ def _adjusted_labels(ledger: Repair, regressions: list[int], through: int) -> bo
             if end >= len(calendar) or item in done:
                 continue
             ledger.guard(item=item)
-            if price == 'close' and days >= 5:
+            if price == 'close' and days >= 5 and residual_policy == ResidualPolicy.LEGACY:
                 panel = DATAVENDOR.RISK.get_exret(calendar[i + int(lag)], calendar[end])
                 if len(panel) != days + 1:
                     return False
-            frame = ClassicLabelsUpdater.calculate(day, days, lag, price)
+            frame = ClassicLabelsUpdater.calculate(day, days, lag, price, residual_policy=residual_policy)
             if frame is None or frame.empty:
                 return False
             if (frame.secid.isna().any() or DB.secid2secid(frame.secid).duplicated().any()
@@ -992,10 +1053,16 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
         return 'waiting on data', 'financial disclosure baseline checks pending'
     if adjfactor is not None and not reviewed:
         raise ValueError('Adjusted replay requires the isolated launcher')
+    if adjfactor is not None:
+        from .financial_bse import prepare
+
+        prepare(ledger_for, run_stage, adjfactor.plan_digest)
     run_stage('inventory', _full_inventory if adjfactor is None else lambda book: _full_inventory(book, adjusted=True))
     manifest = ledger_for('inventory').read('scope', 'manifest')
     if manifest is None:
         raise RuntimeError('Missing independent financial replay inventory')
+    if adjfactor is not None and not _matches_adjusted_inventory(manifest):
+        raise ValueError('Combined factor inventory differs from the reviewed plan')
     groups, values, through = manifest['groups'], manifest['values'], manifest['through']
     required_blocks = ('style', 'indus', 'y', 'y_lag0')
     if reviewed:
@@ -1061,13 +1128,19 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
                     or set(plan['items']).difference(book.receipts(_EARNINGS_SCOPE))
                     or review.effective.keys() - book.receipts('earnings_disclosures_20261226').keys()):
                 raise RuntimeError('Sealed factor receipts predate the earnings review. Check the replay scope.')
-    _risk_stages(guard, run_stage, ledger_for, inherit_legacy=False, full_through=through)
+    if adjfactor is not None:
+        _risk_stages(guard, run_stage, ledger_for, inherit_legacy=False, full_through=through, verify_returns=True)
+    else:
+        _risk_stages(guard, run_stage, ledger_for, inherit_legacy=False, full_through=through)
     DATAVENDOR.RISK.clear_all()
     regressions = ledger_for('exposure').read('scope', 'regression')
     if not regressions:
         raise RuntimeError('Full financial replay lacks a regression scope')
     if adjfactor is not None:
-        if not run_stage('labels', lambda ledger: _adjusted_labels(ledger, regressions, through)):
+        if ledger_for('exposure').receipts('residual_returns') != dict.fromkeys(map(str, regressions), True):
+            raise RuntimeError('Incomplete adjusted CNE5 return checks')
+        policy = adjfactor.residual_policy
+        if not run_stage('labels', lambda ledger: _adjusted_labels(ledger, regressions, through, policy)):
             return 'waiting on data', 'incomplete adjusted return window'
         DATAVENDOR.clear_all()
     elif not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions, reviewed=reviewed)):
@@ -1154,6 +1227,10 @@ def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False,
                 continue
             if not rebuild_block(book, book.revision, frame, key, repair_dates=set(dates)):
                 return False
+        if adjfactor is not None:
+            from .financial_price_dependents import rebuild_norms
+
+            rebuild_norms(book, targets)
         return True
 
     if not run_stage('datablocks', blocks):

@@ -31,7 +31,7 @@ def _stamp(path: Path) -> tuple[int, int, int]:
     return stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
-def _load_bars(dates: Sequence[int]) -> DataBlock:
+def _load_bars(dates: Sequence[int], *, observe_day: Callable[[int], None] | None = None) -> DataBlock:
     """Bypass raw dumps so rollback and historical corrections read the current daily files."""
     raw = DB.loads_pl('trade', 'day', dates=list(dates), use_alt=True, vb_level='never')
     if raw.is_empty() or not {'date', 'secid', *_FIELDS}.issubset(raw.columns):
@@ -40,6 +40,7 @@ def _load_bars(dates: Sequence[int]) -> DataBlock:
     if not np.array_equal(block.date, dates):
         raise FileNotFoundError(f'Missing trade/day for Alpha158: {np.setdiff1d(dates, block.date)[:5]}')
     processor = PrePro_dayohlcv('fit', vb_level='never')
+    processor.observe_factor_day = observe_day
     bars = processor.process_blocks({'day': block})
     # A relaxed union of daily files can hide a day missing an entire input field.
     empty = ~torch.isfinite(bars.values).all(-1).any(dim=(0, 2))
@@ -131,6 +132,7 @@ class Alpha158Updater(BasicCustomUpdater):
     def _write_batch(
         cls, bars: DataBlock, dates: tuple[int, ...], overwrite: bool,
         sources: list[tuple[Path, tuple[int, int, int]]],
+        anchors: dict[Path, tuple[int, int, int]],
     ) -> None:
         for date, index, frame in cls._calculate_batch(bars, dates):
             path = DB.path(cls.DB_SRC, cls.DB_KEY, date)
@@ -139,7 +141,7 @@ class Alpha158Updater(BasicCustomUpdater):
                     continue
                 # A checkpoint can suspend a loaded year while a rollback revises the inputs.
                 # Never replace its result with a window from before that revision.
-                for source, stamp in sources[index - _LOOKBACK:index + 1]:
+                for source, stamp in (*sources[index - _LOOKBACK:index + 1], *anchors.items()):
                     if _stamp(source) != stamp:
                         raise FileNotFoundError(f'Original trade/day revision no longer available: {source}')
                 if not DB.save(frame, cls.DB_SRC, cls.DB_KEY, date, vb_level='never'):
@@ -183,11 +185,25 @@ class Alpha158Updater(BasicCustomUpdater):
                     dates_with_warmup = CALENDAR.range(first, pending[-1]).tolist()
                     paths = [DB.path('trade', 'day', d, use_alt=True) for d in dates_with_warmup]
                     sources = [(path, _stamp(path)) for path in paths]
-                    bars = _load_bars(dates_with_warmup)
+                    # A leading null can depend on a quote before the 61-session
+                    # window. Pin those inputs before lookup and across checkpoints.
+                    known = dict(zip(dates_with_warmup, sources, strict=True))
+                    anchors: dict[Path, tuple[int, int, int]] = {}
+
+                    def observe_day(day: int) -> None:
+                        if day in known:
+                            source, version = known[day]
+                            anchors[source] = version
+                        else:
+                            source = DB.path('trade', 'day', day)
+                            if source not in anchors:
+                                anchors[source] = _stamp(source)
+
+                    bars = _load_bars(dates_with_warmup, observe_day=observe_day)
                     for wave in batched(batched(pending, batch_days), concurrency):
                         if checkpoint:
                             checkpoint(wave[0][0])
-                        futures = [pool.submit(cls._write_batch, bars, batch, overwrite, sources) for batch in wave]
+                        futures = [pool.submit(cls._write_batch, bars, batch, overwrite, sources, anchors) for batch in wave]
                         for future in futures:
                             future.result()
                         for batch in wave:

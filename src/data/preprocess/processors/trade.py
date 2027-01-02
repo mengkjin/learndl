@@ -12,6 +12,8 @@ __all__ = [
     'PrePro_30mt',
     'PrePro_week',
 ]
+from collections.abc import Callable
+
 import numpy as np
 import torch
 from src.proj import CALENDAR
@@ -67,6 +69,7 @@ class PrePro_dayohlcv(PrePro_day):
 
     ENABLED = False  # Query the existing trade/day source, without another scheduled dump.
     columns = ('open', 'close', 'high', 'low', 'vwap', 'volume')
+    observe_factor_day: Callable[[int], None] | None = None
 
     def final_feat(self) -> list[str]:
         return list(self.columns)
@@ -76,13 +79,13 @@ class PrePro_dayohlcv(PrePro_day):
         missing = {'adjfactor', *self.columns} - set(block.feature)
         if missing:
             raise ValueError(f'dayohlcv missing trade/day columns: {sorted(missing)}')
-        factor = block.loc(feature=['adjfactor'])
+        factor = block.price_factors(observe_day=self.observe_factor_day)
         valid = torch.isfinite(factor) & (factor > 0)
         # adjust_price normally substitutes close for missing VWAP. Keep gaps
         # observable for the complete-window Alpha schedules.
         valid &= torch.isfinite(block.loc(feature=['vwap']))
         # trade/day stores volume in thousands of shares. Preserve VWAP × shares.
-        block.adjust_price().adjust_volume(
+        block.adjust_price(adjfactor=False, multiply=factor).adjust_volume(
             multiply=1000., divide=factor.masked_fill(~valid, 1.), vol_feat=['volume'],
         )
         block = block.align_feature(self.columns, inplace=True)

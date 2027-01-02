@@ -57,7 +57,7 @@ class Alpha158UpdaterTest(unittest.TestCase):
         index = np.searchsorted(self.days, date, side='right') - 1 + offset
         return SimpleNamespace(as_int=lambda: int(self.days[index]))
 
-    def bars(self, dates):
+    def bars(self, dates, *, observe_day=None):
         return DataBlock(self.x[:, np.searchsorted(self.days, dates)], self.ids, dates, list(updater.PrePro_dayohlcv.columns))
 
     def test_yearly_loads_batched_parity_and_resume(self):
@@ -139,6 +139,24 @@ class Alpha158UpdaterTest(unittest.TestCase):
 
             with self.assertRaisesRegex(FileNotFoundError, 'revision'):
                 list(Update.iter_backfill([last], overwrite=True, checkpoint=revise_after_loading))
+            self.assertFalse(DB.path('exposure', 'alpha158', last).exists())
+
+    def test_checkpoint_checks_anchor_before_window(self):
+        last = self.targets[-1]
+        before = int(self.days[0])
+
+        def bars(dates, *, observe_day):
+            self.assertLess(before, dates[0])
+            observe_day(before)
+            return self.bars(dates)
+
+        with patch.object(updater, '_load_bars', side_effect=bars) as load:
+            def revise(day):
+                if load.called:
+                    DB.path('trade', 'day', before).write_bytes(b'new factor anchor')
+
+            with self.assertRaisesRegex(FileNotFoundError, 'revision'):
+                list(Update.iter_backfill([last], overwrite=True, checkpoint=revise))
             self.assertFalse(DB.path('exposure', 'alpha158', last).exists())
 
     def test_training_rejects_a_mixed_snapshot_during_rollback(self):

@@ -102,6 +102,9 @@ class DataAPI:
         from src.data.update.schedule import UpdateStage
         from src.data.crawler.announcement.recovery import current_recovery
         from src.data.util.prices.quality import daily_review
+        from src.data.download.tushare.factor_daily import daily_adjustments
+        from src.proj.util.script.task_context import CURRENT_TASK
+        from src.proj.util.web.mail_notifications import retained_attachment
         from src.ops.maintenance_jobs.market_ticker_alias import prepare_daily
         from src.proj import CALENDAR
         from .data_schedule import update_plan
@@ -110,7 +113,11 @@ class DataAPI:
         recovery = current_recovery.get()
         target = CALENDAR.update_to() if recovery is not None else None
         repair_ready = target is None or prepare_daily(target, allow_missing_sources=True)
-        with daily_review(target), _financial_review(target):
+        failures: dict[int, list[str]] = {}
+        review = partial(daily_adjustments, failures=failures,
+                         notification_id=getattr(CURRENT_TASK.get(), 'task_run_id', None),
+                         retained=partial(retained_attachment, PATH.email_outbox))
+        with daily_review(target, failures=failures, review_history=review), _financial_review(target):
             wrap_update(CoreDataUpdater.update, 'download core data')
         if target is not None and not repair_ready:
             prepare_daily(target)

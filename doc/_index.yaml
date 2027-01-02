@@ -172,6 +172,109 @@
     - src/ops/terminal/
     - configs/preference/shell.yaml
 
+- doc: doc/workflows/history_governance.md
+  sources:
+    - src/ops/financial_version_replay.py
+    - src/ops/financial_replay_acceptance.py
+    - src/ops/factor_replay_worker.py
+    - src/ops/maintenance_jobs/financial_consensus.py
+    - src/ops/financial_replay_plan.py
+    - src/ops/maintenance_jobs/financial_price_sources.py
+    - diagnostics/history_202701/README.md
+    - src/ops/financial_replay_admission.py
+    - src/ops/maintenance_work.py
+    - diagnostics/history_202701/history_parity.py
+    - diagnostics/history_202701/check_history_parity.py
+    - doc/workflows/history_price_evidence.md
+    - doc/workflows/history_consensus_coverage.md
+    - doc/workflows/history_lineage.md
+    - doc/workflows/history_bse_sources.md
+    - doc/workflows/history_residual_audit.md
+- doc: doc/workflows/history_bse_sources.md
+  sources:
+    - src/ops/maintenance_jobs/financial_bse.py
+    - diagnostics/history_202701/history_bse_baseline.py
+    - diagnostics/history_202701/check_history_bse_baseline.py
+    - diagnostics/history_202701/history_bse_sources.py
+    - diagnostics/history_202701/check_history_bse_sources.py
+    - diagnostics/history_202701/history_bse_vendor.py
+    - diagnostics/history_202701/check_history_bse_vendor.py
+    - src/data/download/tushare/task/t01_daily.py
+    - src/data/download/tushare/basic/backup_data.py
+- doc: doc/workflows/history_bse_dependents.md
+  sources:
+    - src/ops/maintenance_jobs/financial_bse.py
+    - src/ops/maintenance_jobs/financial_bse_dependents.py
+    - src/ops/maintenance_jobs/financial_adjustments.py
+    - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/maintenance_jobs/financial_price_sources.py
+    - src/ops/financial_replay_acceptance.py
+    - src/proj/db/basic/code_mapper.py
+    - diagnostics/history_202701/check_financial_bse.py
+    - diagnostics/history_202701/check_financial_bse_dependents.py
+    - diagnostics/history_202701/history_bse_coverage.py
+- doc: doc/workflows/history_residual_audit.md
+  sources:
+    - src/data/util/residual_labels.py
+    - src/res/derived/labels.py
+    - src/res/model/data/operations.py
+    - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/financial_replay_acceptance.py
+    - tests/data/test_holding_labels.py
+    - diagnostics/history_202701/history_residual_audit.py
+    - diagnostics/history_202701/check_history_residual_audit.py
+- doc: doc/workflows/adjfactor_daily.md
+  sources:
+    - src/api/pkgs/data.py
+    - src/data/download/tushare/factor_review.py
+    - src/data/download/tushare/factor_daily.py
+    - src/data/util/prices/trial.py
+    - tests/data/test_factor_daily.py
+    - src/data/util/prices/
+    - src/data/transform/multi_kline.py
+    - src/data/preprocess/processors/trade.py
+    - src/data/containers/block_storage.py
+    - doc/workflows/daily_update.md
+- doc: doc/workflows/history_price_evidence.md
+  sources:
+    - .resources/default_data/audit/adjfactor/20270102/
+    - .resources/default_data/maintenance/adjfactor_published_20270102.csv
+    - .resources/default_data/supplement/adjfactor/
+    - src/data/util/prices/
+    - src/data/transform/multi_kline.py
+    - src/ops/maintenance_jobs/financial_adjustments.py
+    - src/ops/maintenance_jobs/financial_price_history.py
+    - src/ops/maintenance_jobs/adjfactor_handoff.py
+    - diagnostics/history_202701/check_adjustment_snapshot.py
+    - diagnostics/history_202701/check_financial_price_history.py
+    - tests/automation/test_financial_adjustments.py
+    - tests/data/test_adjfactor_quality.py
+    - diagnostics/history_202701/history_overlap_review.py
+    - diagnostics/history_202701/check_history_overlap_review.py
+    - diagnostics/history_202701/history_adjustment_scope.py
+    - diagnostics/history_202701/check_history_adjustment_scope.py
+- doc: doc/workflows/history_consensus_coverage.md
+  sources:
+    - src/ops/maintenance_jobs/financial_consensus.py
+    - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/nightly_factor_repair.py
+    - diagnostics/history_202701/consensus_coverage.py
+    - diagnostics/history_202701/check_consensus_coverage.py
+    - src/ops/maintenance_jobs/financial_roster.py
+    - src/ops/maintenance_jobs/financial_indicators.py
+    - src/ops/financial_replay_review.py
+    - tests/automation/test_financial_roster.py
+    - tests/automation/test_financial_consensus.py
+- doc: doc/workflows/history_lineage.md
+  sources:
+    - src/ops/maintenance_jobs/financial_price_dependents.py
+    - diagnostics/history_202701/check_financial_price_dependents.py
+    - src/ops/maintenance_jobs/financial_adjustments.py
+    - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/maintenance_jobs/financial_returns.py
+    - src/res/derived/
+    - src/res/risk/cne5.py
+    - src/data/preprocess/
 - doc: doc/workflows/consensus_repair.md
   sources:
     - src/data/loader/analyst.py
@@ -187,12 +290,17 @@
     - tests/data/test_consensus_formulas.py
 - doc: doc/modules/data_pipeline.md
   sources:
+    - src/data/util/prices/factors.py
+    - tests/data/test_factor_carry.py
+    - tests/data/test_direct_factor_carry.py
+    - tests/data/test_block_factor_carry.py
     - tests/data/test_forward_returns.py
     - tests/data/test_trade_returns.py
     - .resources/default_data/supplement/adjfactor/
     - tests/data/test_adjfactor_quality.py
     - src/data/util/prices/closed_listing.py
-    - tests/data/test_closed_listing.py
+    - diagnostics/history_202701/check_closed_listing.py
+    - diagnostics/history_202701/check_supplement.py
     - .resources/default_data/mapping/code/secid.json
     - .resources/default_data/supplement/financial/
     - configs/automation/nightly.yaml
@@ -714,6 +822,12 @@
 - doc: doc/workflows/daily_update.md
   sources:
     - src/data/util/prices/quality.py
+    - src/data/download/tushare/factor_review.py
+    - src/data/download/tushare/factor_daily.py
+    - src/data/util/prices/trial.py
+    - tests/data/test_factor_daily.py
+    - tests/data/test_factor_review.py
+    - tests/data/test_adjfactor_jumps.py
     - src/data/download/tushare/task/t01_daily.py
     - src/data/download/tushare/basic/backup_data.py
     - src/api/pkgs/data_schedule.py

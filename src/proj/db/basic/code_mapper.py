@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import re
-from typing import Any , TypeVar 
+from typing import Any, TypeVar, cast
 from collections.abc import Iterable
 
 from src.proj.env import MACHINE
@@ -27,8 +27,10 @@ def _from_series(output : pd.Series , input : T) -> T:
     if isinstance(input , pd.Series) and type(output) is type(input):
         output.index = input.index
         return output
+    elif isinstance(input, np.ndarray):
+        return cast(T, output.to_numpy())
     elif isinstance(input , Iterable):
-        assert isinstance(input , (np.ndarray , list , tuple))
+        assert isinstance(input , (list , tuple))
         return input.__class__([o for o in output])
     elif isinstance(input , (int , str)):
         return output.to_numpy().item()

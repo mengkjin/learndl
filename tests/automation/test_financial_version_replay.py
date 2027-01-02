@@ -140,6 +140,26 @@ class FinancialVersionReplayTest(unittest.TestCase):
                 self.assertEqual(state, 'paused')
                 launch.assert_not_called()
 
+    def test_operator_hold_blocks_replay_even_without_pause(self):
+        with TemporaryDirectory() as folder:
+            machine = Path(folder)
+            root = machine / 'financial_version_replays' / 'v4'
+            root.mkdir(parents=True)
+            hold = root / 'hold-after-values.json'
+            hold.touch()
+            with patch.object(replay, 'PATH', SimpleNamespace(lc_machine=machine)), patch.object(replay, '_launch') as launch:
+                state, reason = replay.run_managed(replay.Checkpoint(), 0.)
+                self.assertEqual(state, 'paused')
+                self.assertIn('held after values', reason)
+                launch.assert_not_called()
+            with patch.object(replay, 'preflight') as preflight:
+                with self.assertRaisesRegex(replay.ReplayDifference, 'held after values'):
+                    replay._launch(root, machine, replay.Checkpoint())
+                with self.assertRaisesRegex(replay.ReplayDifference, 'held after values'):
+                    replay._check_values_hold(root.parent / 'cne5_adj_v1')
+                preflight.assert_not_called()
+            self.assertTrue(hold.exists())
+
     def test_generation_rejects_missing_admission_or_recreated_overlay(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

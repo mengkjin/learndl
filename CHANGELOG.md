@@ -4,6 +4,15 @@
 
 历史版本　[v0.7.x](doc/changelog/v0.7.md)　·　[维护规则](doc/README.md#版本日志)
 
+## v0.8.29
+
+- **升级后保留财务 v4 原值停点。** 新版维护和计算入口单独识别 `hold-after-values.json`。保留 `paused.json` 保护旧进程。开启持续维护前先核对实际进程、`focus-v4` 独占和旧优先请求，见[下一阶段准备](doc/workflows/history_governance.md#下一阶段的-polars-合并准备)。升级不启动联合下游，不迁移历史产物。
+- [复权日检与日报](doc/workflows/adjfactor_daily.md)随服务器日更检查收益偏离、原报、前收、公告和涨跌停价。按个股限量复查供应商历史，隔离试算五价，跟踪后继报价与通知回执。仅有异常、进展或待查提醒时报告。无自动覆盖，部署后须实测日报与续查。
+- [有效复权因子](doc/modules/data_pipeline.md#复权因子补充与隔离读取)按同一上市期前填，统一价格、日周块及直接读取路径。全量日行情和显式因子读取绕开旧日期缓存。自 20270103 可见的活动补充仅保留云创退和旧上港集箱。旧簿、证据与已发清单分开保存，普通 DB 不回套事后修订。
+- [财务 PIT](doc/workflows/financial_pit_review.md)修正芭薇、天罡的披露版本，补齐暂停日上市名单复核、历史主体缓存与漏行恢复。新增[独立手动回放](doc/workflows/history_governance.md)的北交所基线、研报、价格、风险和严格持有期验收。未切换生产标签或替换 v4 回执。
+- [因子统计](doc/modules/factor_engine.md#forward-return-cutover)恢复旧表增量追加，保留历史版本边界。[模型详细评估](doc/workflows/training_run.md#resume-testing)可续用旧缓存并识别混合口径。FactorSeq 仍要求纯新版。历史收益及模型补测另行决定。
+- 本批历史取证脚本与旧口径检查移入[手动诊断目录](diagnostics/history_202701/README.md)，退出默认测试发现。保留日更、前填、换码、缓存和回放隔离等现行回归。Polars 分支合并前核验列入下一阶段。
+
 ## v0.8.28
 
 - **生产切换需单独验收。** [前瞻收益](doc/modules/factor_engine.md#forward-return-cutover)按简单日收益复利计算，采用 `simple-compound-v2`。新版拒绝混用旧版日周统计和模型详细报告。已开启 [master 自动更新](configs/automation/README.md#automatic-master-updates)的主机可能先拉到新代码，相关日更读取旧产物时会报错。保留旧代码及配套产物，在独立目录重建统计、核验[模型评估](doc/workflows/training_run.md#resume-testing)和 FactorSeq，获准后再成套切换。旧结果不能直接补版本号。

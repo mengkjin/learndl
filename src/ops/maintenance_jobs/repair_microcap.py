@@ -15,6 +15,7 @@ from src.proj import CALENDAR, DB, PATH, Logger, Save, Load
 from src.data.loader import DATAVENDOR
 from src.data.util import DataBlock
 from src.data.util.prices.adjusted import exclude_inactive
+from src.data.util.prices.factors import effective_factors
 from src.res.derived.custom_index import MicroCap_400
 from src.data.preprocess.processors.market import PrePro_market
 
@@ -37,6 +38,16 @@ def diagnose_missing_returns(holdings, previous, date, reports=None):
             except Exception as exc:
                 frames[key] = pd.DataFrame()
                 errors[key] = f"{type(exc).__name__}: {exc}"
+        factors = pd.Series(dtype=float)
+        factor_error = ""
+        day = frames["day"]
+        if day is not None and {"secid", "adjfactor"}.issubset(day.columns):
+            unique = day.loc[day.secid.isin(holdings.secid) & ~day.secid.duplicated(keep=False)]
+            if not unique.empty:
+                try:
+                    factors = effective_factors(unique, int(price_date)).set_axis(pd.Index(unique.secid))
+                except Exception as exc:
+                    factor_error = f"{type(exc).__name__}: {exc}"
         for holding in holdings.to_dict("records"):
             row: dict[str, Any] = dict(secid=holding["secid"], weight=holding["weight"],
                        returned_ret=holding["ret"], return_row_present=holding["return_row_present"],
@@ -54,11 +65,12 @@ def diagnose_missing_returns(holdings, previous, date, reports=None):
                 for column in columns:
                     row[f"{key}_{column}"] = (matched.iloc[0][column]
                         if len(matched) == 1 and column in matched.columns else None)
-            factor = row["day_adjfactor"]
-            row["effective_adjfactor"] = 1.0 if pd.isna(factor) else factor
+            factor = factors.get(holding["secid"])
+            row["effective_adjfactor"] = factor
+            row["factor_read_error"] = factor_error
             close = row["day_close"]
-            row["raw_adjusted_close"] = (float(close) * float(row["effective_adjfactor"])
-                                         if close is not None else None)
+            row["raw_adjusted_close"] = (float(close) * float(factor)
+                                         if pd.notna(close) and factor is not None else None)
             status = row["day_status"]
             row["suspension_evidence"] = ("day.status=0 (suspension flag)"
                 if pd.notna(status) and status == 0 else
@@ -116,13 +128,12 @@ def check_prices(date):
         raise ValueError(f"{date}: missing or malformed daily quotes")
     # Match calc_adjprice's listed universe; raw day files can contain names
     # that the adjusted-price writer intentionally excludes.
-    day = exclude_inactive(day, int(date)).set_index("secid")
+    day = exclude_inactive(day, int(date))
     if day.empty:
         raise ValueError(f"{date}: no listed securities in daily quotes")
+    factor = effective_factors(day, int(date)).set_axis(pd.Index(day.secid))
+    day = day.set_index("secid")
     close = day.close.astype(float)
-    # Both calc_adjprice and the raw-quote return fallback use 1 for a missing
-    # adjustment factor. Validate against that same production convention.
-    factor = day.adjfactor.astype(float).fillna(1.0)
     raw = close * factor
     invalid = (~np.isfinite(close) | (close <= 0) |
                ~np.isfinite(factor) | (factor <= 0) | ~np.isfinite(raw) | (raw <= 0))

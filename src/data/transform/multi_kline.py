@@ -16,6 +16,7 @@ from typing import Any
 
 from src.proj import CALENDAR , DB , Base , Dates
 from src.data.update.basic import BasicCustomUpdater
+from src.data.util.prices.factors import effective_factors
 
 __all__ = ['MultiKlineUpdater', 'nday_kline']
 
@@ -77,7 +78,7 @@ def nday_kline(date : int , n_day : int) -> pd.DataFrame:
         return pd.DataFrame()
     with np.errstate(invalid='ignore' , divide = 'ignore'):
         data = pd.concat(datas , axis = 0).sort_values(['secid','date'])
-        data.loc[:,'adjfactor'] = data.groupby('secid')['adjfactor'].ffill().fillna(1)
+        data['adjfactor'] = effective_factors(data).to_numpy()
         data.loc[:,price_feat] = data.loc[:,price_feat] * data.loc[:,'adjfactor'].to_numpy(float)[:,None]
         data['pctchange'] = data['pctchange'] / 100 + 1
         data['vwap'] = data['vwap'] * data['volume']

@@ -19,8 +19,10 @@
 ## 工作流与参考
 
 - [真实故障经验库与历史盲测](debug/README.md)、[每日自动 Debug 计划](debug/plan.md)、[旁路观察和隔离试修](debug/shadow.md)和[财务 PIT 取证手册](debug/pit.md)
-- [每日更新](workflows/daily_update.md)、[训练运行](workflows/training_run.md)与 [策略开发](workflows/strategy_dev.md)
+- [每日更新](workflows/daily_update.md)、[复权收益日检与日报](workflows/adjfactor_daily.md)、[训练运行](workflows/training_run.md)与 [策略开发](workflows/strategy_dev.md)
 - [前瞻收益版本、生产切换与回退](modules/factor_engine.md#forward-return-cutover)
+- [下一阶段的 Polars 合并准备](workflows/history_governance.md#下一阶段的-polars-合并准备) · [历史治理手动诊断](../diagnostics/history_202701/README.md)
+- [统一历史重算的启动决策及 Polars 对照基准](workflows/history_governance.md) · [北交所定向重取及取证](workflows/history_bse_sources.md) · [北交所下游准入](workflows/history_bse_dependents.md) · [残差持有期](workflows/history_residual_audit.md)
 - [分析师一致预期审计与历史修复](workflows/consensus_repair.md)
 - [财务数据冲突处理与 PIT 补充](workflows/financial_pit_review.md)
 - [v4 完算、生产切换与退役归档](workflows/financial_v4_acceptance.md)

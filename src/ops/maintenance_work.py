@@ -19,7 +19,7 @@ from typing import NamedTuple, NotRequired, TYPE_CHECKING, TypedDict
 
 import yaml
 
-from src.ops.financial_replay_admission import JOB_KEY, WAITING_FOR_BASELINE, baseline_ready
+from src.ops.financial_replay_admission import JOB_KEY, VALUES_HOLD, WAITING_FOR_BASELINE, baseline_ready
 from src.ops.mail_policy import routine_maintenance
 from src.ops.paths import ROOT
 from src.ops.scheduling.config import read_yaml, runtime_dir
@@ -126,17 +126,18 @@ def _states(db, channel):
 def _remaining(jobs, states):
     done = {job.identity for job in jobs if states.get(job.key, ('',))[0] == 'complete'}
     replay = next((job for job in jobs if job.key == JOB_KEY), None)
-    exclusive = resumed = False
+    exclusive = resumed = held = False
     if replay and replay.identity not in done and set(replay.after) <= done:
         from src.proj import PATH
 
         root = PATH.lc_machine / 'financial_version_replays' / 'v4'
+        held = (root / VALUES_HOLD).exists()
         exclusive = ((root / 'focus-v4').is_file() and baseline_ready(PATH.lc_machine)
                      and not (root / 'computed.json').exists() and not (root / 'stop').exists())
         resumed = exclusive and not (root / 'paused.json').exists()
 
     def retry_at(job):
-        if exclusive and job.key != JOB_KEY:
+        if (held and job.key == JOB_KEY) or (exclusive and job.key != JOB_KEY):
             return float('inf')
         if not set(job.after) <= done:
             return float('inf')

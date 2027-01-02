@@ -125,15 +125,19 @@ def load_raw(
     """
     Load a block from the database, with smart caching for frequent DB keys.
 
-    Quote caches are extended by date. A historical CNE5 partition can
-    be replaced without changing its date, so read exposures through DB
-    on every request and align them after the standard security mapping.
+    Date-only caches cannot prove freshness after historical changes to
+    adjustment factors or CNE5. Read these inputs through DB.
     """
     dates = Dates(dates , start , end)
     db_src = canonical_db_source(db_src)
     source = f'{db_src}.{db_key}'
-    if _raw_sources.get() or source == _CNE5_EXPOSURE:
+    current_factors = source == 'trade.day' and (
+        feature is None or 'adjfactor' in Base.ensure_name_list(feature, [])
+    )
+    if _raw_sources.get() or source == _CNE5_EXPOSURE or current_factors:
         block = cls.load_from_db(db_src, db_key, dates=dates, use_alt=use_alt, vb_level=vb_level)
+        if current_factors and not block.empty and 'adjfactor' not in block.feature:
+            raise ValueError('Missing adjfactor column in trade.day')
         return block.align(date=dates.dates, feature=feature, inplace=True)
     if source in FREQUENT_DBS:
         if dates.size >= cache_min_dates:

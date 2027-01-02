@@ -90,20 +90,26 @@ class HandoffTest(TestCase):
 
     def test_reviewed_only_after_values_before_components(self):
         # Stop at the handoff. No factor calculator or real downstream is run.
+        groups = replay._inventory_groups(reviewed=True, adjusted=True)
         self.ledger('inventory').mark('scope', 'manifest', dict(
-            groups=dict(values=[], components=[]), values={}, through=20261231, gaps={}))
+            groups=groups, values={name: [] for group in groups.values() for name in group},
+            through=20261231, gaps={}))
         order = []
 
         def stage(name, action):
             order.append(name)
             return True
 
-        with (patch.object(replay.DataBlock, 'path_preprocess') as path,
+        with (patch('src.ops.maintenance_jobs.financial_bse.prepare',
+                    side_effect=lambda *_: order.append('bse')) as baseline,
+              patch.object(replay.FactorCalculator, 'get'),
+              patch.object(replay.DataBlock, 'path_preprocess') as path,
               patch.object(replay.DataBlock, 'preprocess_dates', return_value=[20250217]),
               patch.object(replay.ClassicLabelsUpdater, 'LABEL_TYPES', ()),
               patch.object(handoff, 'after_values', return_value=False) as hook):
             path.return_value.exists.return_value = True
             state, _ = replay._full_outputs(self.guard, stage, self.ledger, reviewed=True, adjfactor=self.step)
         self.assertEqual(state, 'waiting on data')
-        self.assertEqual(order, ['inventory', 'values'])
+        self.assertEqual(order, ['bse', 'inventory', 'values'])
+        baseline.assert_called_once_with(self.ledger, stage, self.step.plan_digest)
         hook.assert_called_once()

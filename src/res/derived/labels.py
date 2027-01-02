@@ -11,6 +11,7 @@ Fixed-next-day open/VWAP returns use ``retN_open`` / ``retN_vwap`` and fields
 """
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 from typing import Literal , TypeAlias
 
@@ -18,6 +19,7 @@ from src.proj import CALENDAR , DB , Base , Dates
 from src.proj.db.io.output_lock import output_lock
 from src.data.loader import TRADE , RISK
 
+from src.data.util.residual_labels import ACTIVE_RESIDUAL_POLICY, ResidualPolicy
 from src.data.update.basic import BasicCustomUpdater
 from src.data.update.schedule import UpdateStage
 
@@ -86,12 +88,13 @@ class ClassicLabelsUpdater(BasicCustomUpdater):
         return flags.summarize()
 
     @staticmethod
-    def calculate(date: int, days: int, lag1: bool, price_type: PriceType = 'close') -> pd.DataFrame | None:
+    def calculate(date: int, days: int, lag1: bool, price_type: PriceType = 'close', *,
+                  residual_policy: ResidualPolicy = ACTIVE_RESIDUAL_POLICY) -> pd.DataFrame | None:
         """Calculate one forward label without changing stored labels."""
         if price_type != 'close' and not lag1:
             raise ValueError('Open/VWAP labels must start on the next trading day')
         if price_type == 'close':
-            return calc_classic_labels(date, days, lag1)
+            return calc_classic_labels(date, days, lag1, residual_policy=residual_policy)
         return calc_price_labels(date, days, price_type)
 
     @classmethod
@@ -128,8 +131,22 @@ def get_period_ret(d0 : int , d1 : int , price_type : PriceType = 'close') -> pd
     """
     return TRADE.period_return(d0 , d1 , price_type)
 
+def _holding_residuals(d0: int, d1: int, days: int) -> pd.Series:
+    """Daily residual t is earned from t-1 to t. Never average duplicate observations."""
+    first = CALENDAR.td(d0, 1).as_int()
+    sessions = list(map(int, CALENDAR.range(first, d1, 'td')))
+    data = RISK.get_exret(first, d1, mask=True, pivot=False)
+    if (data.empty or not data.index.is_unique or data.index.to_frame(index=False).isna().any().any()
+            or len(sessions) != days or sorted(set(data.index.get_level_values('date'))) != sessions):
+        raise ValueError(f'Invalid residual sessions or keys in ({d0}, {d1}]')
+    panel = data['resid'].unstack('secid')
+    if np.isinf(panel.to_numpy(dtype=float)).any():
+        raise ValueError(f'Infinite residual in ({d0}, {d1}]')
+    return panel.sum(min_count=days)
+
+
 def calc_classic_labels(
-    date : int , days : int , lag1 : bool
+    date : int , days : int , lag1 : bool, *, residual_policy: ResidualPolicy = ACTIVE_RESIDUAL_POLICY
 ) -> pd.DataFrame | None:
     """
     Compute forward return labels for a single date.
@@ -161,6 +178,11 @@ def calc_classic_labels(
         if label_ret is None:
             return
         label_ret = label_ret.rename(columns={'ret':f'rtn_lag{int(lag1)}_{days}'}).reset_index('secid')
+        if ResidualPolicy(residual_policy) == ResidualPolicy.HOLDING:
+            # Keep all endpoint returns, even for a stock outside the residual universe.
+            residuals = _holding_residuals(d0, d1, days)
+            label_ret[f'res_lag{int(lag1)}_{days}'] = label_ret['secid'].map(residuals)
+            return label_ret
         res1 = RISK.get_res(d1)
         if res1.empty:
             return

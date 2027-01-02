@@ -30,6 +30,8 @@ intentional completion hook does not import or invoke CustomUpdater classes.
 
 ### 复权异常
 
+[日常隔离补算及日报](adjfactor_daily.md)已接入服务器日更，实机交付待验。复权候选及附件独立于财务变更，不改变日更发布、调度或其他任务的执行。
+
 日更在核心下载结束后、Custom 之前按日期去重检查本次发布的行情和已存在的目标日，包含备份导入。
 检测直接看原始报价，不使用补充值。无异常不新增日志、报告或成功回执。
 有疑点时查日志中的 `Adjfactor review`，其中含日期、原因计数、样本代码和
@@ -44,6 +46,47 @@ intentional completion hook does not import or invoke CustomUpdater classes.
 读取此前一年内无歧义的告警证据，匹配原值恢复或延迟补调时用 related_date 标出此前日期。
 possible_recovery 和 possible_catchup 仅供串联取证，不核销、不覆盖恢复日。
 报警只提供线索，没有前次有效报价时不能凭空确认断点。处置见[复权补充](../modules/data_pipeline.md#复权因子补充与隔离读取)。
+
+**普通交易日的复权收益偏差与价格区间**
+
+[日行情](https://tushare.pro/document/2?doc_id=27)的 `pctchange` 是百分数，按除权前收计算。
+每个合格证券日均对照 `pctchange / 100`、`close / preclose - 1`、两日原价乘各自因子推算的收益，
+以及只读两日已存 adjprice 收盘得到的收益。推算使用[有效因子](../modules/data_pipeline.md#缺失复权因子的处理)，前日缺失先回查自己的历史。原报缺失仍保留在证据里。
+绝对差超过 0.1 个百分点时，按价格分区、因子连续性和日行情分别提示核查。这个容差用于过滤
+因子取整和行情小数误差，不能直接据此核定补充值。
+
+独立使用 [stk_limit](https://tushare.pro/document/2?doc_id=183) 存入 `trade/day_limit` 的逐日逐股
+`up_limit` 和 `down_limit`，据此适配不同板块、风险警示和历史规则。原收盘直接与两端价格比较。
+各收益用 `preclose × (1 + 收益)` 还原为同一价格口径。收盘允许半分误差，原报另含涨跌幅末位舍入误差，
+两种复权口径的容差取半分和前收的 0.1% 中较大者。缺行、重复或无效区间单独提示，
+不套用固定比例。整个分区不可用会记录检查不完整，其余核验照常进行。
+
+两项检查均跳过上市起前 10 个交易日、无可用上市日期、缺上一交易日报价、任一端标记停牌或
+无成交，以及涨停价至少 99999 且跌停价不超过 0.01 的特殊报价。前 10 日是本项目的保守过滤窗口。
+按相邻交易日判断，周末、节假日不算停牌。报价缺行也可能来自缺数，不能据此确认复牌。
+独立的因子缺失、归 1、除权衔接检查仍然保留。
+
+日志 `return_alerts` 为两项检查合并去重后的证券数，`outside_limits` 为其中越界的证券数。
+同一证券日沿用原有原因，JSON 的 `return_check` 保存四种收益（小数）、与原报之差
+`deviation_pp`（百分点）、当日上下限和越界的字段。如 adjprice 分区不可读，记录检查不完整，
+改用推算收益记录偏差。诊断不创建或修复生产价格分区，不触发下游。另用同一计算入口在内存核对日表五价及缺行。检查失败同样进入待补查清单。
+
+**按报警证券核对长周期版本**
+
+按开发版服务器日更流程（部署及实机续查待验），普通交易日推算或已存复权收益与原报相差超过 0.1 个百分点时，
+[历史比对](../../src/data/download/tushare/factor_review.py)按代码和本次上市日隔离，从 1997 年与本次上市日中较晚者查到报警日。
+只调用 Tushare adj_factor，按最多 15 个自然年分段。每次日更最多处理两个证券日，北京自然日最多四次请求，请求间隔至少四秒。
+同一证券日去重，余项下次日更续查，已校验的分段不重抓。连续三次失败移入 incomplete 待人工核对。
+无报警且无积压时不查询、不另写日志。检查不调用大模型，失败只告警。
+
+证据在 results/custom/adjfactor_governance/factor_history 下。archives 存放带摘要的逐股版本，按截止日取更早的最近存档，
+仅比较重叠日期。reviews/日期/代码 的 comparison.csv 和 summary.json 记录原始行情按同股前填、仅换当日、整段重取三种收益与原报的差，
+区分历史变动区间、当日是否变化、存档差异、新增偏离与覆盖缺失。历史部分按相邻实报计算，复牌及换码边界仍须核实。
+因子数值差、收益差和材料不全须分开看。当天因子相同也要查历史，整段套用造成更早异常时不得直接采纳。
+
+**日更原邮件中的复权结果**
+
+任务结论列中文摘要。异常变更或待补交时附 `adjfactor-daily-YYYYMMDD.json`，项目日报先读 changes，再按 events 中的交易日、原码、偏差、历史变化、后继及证据位置复核。等待两个交易日仍未查清时提醒一次。原日期复查通过和历史核准分开。无变化且上次附件已留存则静默。下轮实际日更核验任务通知 ID 和原件摘要，漏交复用事件补投，不额外发邮件。回执异常只隔离该份，未决项继续在服务器保留。详见[状态与证据](adjfactor_daily.md#现行实现和处理入口)。
 
 Announcement requests run independently by exchange. The crawler refreshes
 unfinished exchanges under the [configured retry limits](#announcement-recovery).
@@ -145,7 +188,7 @@ daily update resumes the same repair from its shared partition receipts. Each
 old row must match the known carry and the current row must match its source
 before publication. An absent target partition remains with its normal updater.
 If the 2025-09-30 adjusted price is absent, the repair verifies the carry
-against the single matching raw quote times its adjustment factor in memory.
+against the single matching raw quote times its effective adjustment factor in memory.
 This leaves earlier price files untouched. Daily update can fetch a missing
 quote for a colliding predecessor before publishing
 newer sessions. It checks other missing sources again after core downloads and

@@ -6,12 +6,20 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from src.data.util.prices.factors import effective_factors
+
 __all__ = ['Book', 'execution']
 
 
-def execution(day: pd.DataFrame) -> pd.DataFrame:
-    price = day.close * day.adjfactor
-    valid = price.gt(0) & np.isfinite(price) & day.volume.gt(0) & day.status.eq(1)
+def execution(day: pd.DataFrame, date: int | None = None) -> pd.DataFrame:
+    tradable = day.close.gt(0) & np.isfinite(day.close) & day.volume.gt(0) & day.status.eq(1)
+    factor = day.adjfactor.astype(float)
+    missing = tradable & factor.isna()
+    if missing.any():
+        rows = day.loc[missing].rename_axis('secid').reset_index()
+        factor.loc[missing] = effective_factors(rows, date).to_numpy()
+    price = day.close * factor
+    valid = tradable & price.gt(0) & np.isfinite(price)
     return pd.DataFrame({'price': price.where(valid), 'buy': valid & day.limit.le(0),
                          'sell': valid & day.limit.ge(0)})
 

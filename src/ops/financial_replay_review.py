@@ -179,5 +179,9 @@ def require_review(guard: object) -> None:
     summary = verify_review(guard.root, guard.admission, progress=lambda item: guard(item=f'value-review/{item}'))
     pending = summary['pending']
     atomic_bytes(guard.root / 'value-review.json', json.dumps(summary, sort_keys=True).encode())
+    if _policy(guard.root).get('adjfactor_mode') == 'reviewed':
+        from src.ops.maintenance_jobs.financial_roster import require
+
+        require(guard)
     if pending:
         raise ReviewPending(f'Isolated calculation finished with {len(pending)} factor dates pending value review')

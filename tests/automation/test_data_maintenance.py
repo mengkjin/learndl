@@ -38,6 +38,30 @@ class DataMaintenanceTest(unittest.TestCase):
             states[JOB_KEY] = ('paused', WAITING_FOR_BASELINE, 900.)
             self.assertEqual(work._remaining([parent, v4, other], states)[JOB_KEY], 900.)
 
+    def test_values_hold_blocks_v4_and_priority_independently_of_focus_and_pause(self):
+        from src.proj import PATH
+
+        root = self.root / 'financial_version_replays' / 'v4'
+        snapshot = self.root / 'financial_version_snapshots' / 'v4'
+        root.mkdir(parents=True)
+        snapshot.mkdir(parents=True)
+        (snapshot / 'snapshot-id').touch()
+        for name in ('comparison.json', 'hold-after-values.json', 'focus-v4', PRIORITY_REQUEST):
+            (root / name).touch()
+        identity, revision = JOB_KEY.split('/')
+        v4 = work.Job(identity, revision, '')
+        other = work.Job('ht_master_backfill', 'v1', '')
+        dependent = work.Job('dependent', 'v1', '', (identity,))
+        with patch.object(PATH, 'lc_machine', self.root):
+            self.assertFalse(priority_requested(self.root))
+            jobs = [v4, other, dependent]
+            self.assertEqual(work._remaining(jobs, {}), {job.key: float('inf') for job in jobs})
+            (root / 'focus-v4').unlink()
+            self.assertEqual(work._remaining(jobs, {}), {
+                JOB_KEY: float('inf'), other.key: 0., dependent.key: float('inf')})
+            (root / 'hold-after-values.json').unlink()
+            self.assertTrue(priority_requested(self.root))
+
     def test_v4_focus_keeps_other_work_parked_during_review_until_completion(self):
         from src.proj import PATH
 

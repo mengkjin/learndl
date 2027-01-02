@@ -36,6 +36,16 @@ Before project initialization/code-lock admission, use the lightweight standard-
   English. Daily runs reuse verified financial windows, check actual filings,
   then run the scoped serial PIT check before sellside updates. Inspect the
   saved storage summary without launching a scan.
+- Follow [data quality governance](../../../doc/modules/data_pipeline.md#数据质量治理).
+  Monitor returns and financial statements continuously and review their history in batches.
+  Handle secondary feeds on demand. For market quotes and adjustment factors only,
+  requery the original vendor first, rate-limit requests and verify both boundaries
+  of targeted repairs. Retire matching supplements after acceptance.
+  Keep only confirmed instructions and their quote evidence in the active
+  adjfactor directory. Bind publication manifests separately. Use archived
+  editions only for explicit [historical review](../../../doc/workflows/history_price_evidence.md).
+  Keep the existing [financial PIT workflow](../../../doc/workflows/financial_pit_review.md#取证与回放约束).
+  Vendor backfills alone never justify overwriting financial history or retiring supplements.
 - Check active, paused and sealed continuous maintenance logs for financial
   conflicts. Use complete segments and the actual disclosure day to deduplicate.
   From v0.8.13, use the [single v4 generation](../../../configs/automation/README.md#财务版本隔离回放).
@@ -46,8 +56,18 @@ Before project initialization/code-lock admission, use the lightweight standard-
   Reuse a confirmed PIT scan on resume and keep post-admission pauses for review.
   Keep CNE5 estimation eligibility in the existing risk pass and preserve the
   original pause and admission records. Exclude portfolio and backtest repairs.
+  Preserve both paused.json and hold-after-values.json at the values handoff.
+  Check the loaded worker version, focus-v4 and prioritize-v4 before resuming
+  independent maintenance. See the [handoff checklist](../../../doc/workflows/history_governance.md#下一阶段的-polars-合并准备).
   Keep the [reviewed adjustment generation](../../../doc/workflows/financial_v4_acceptance.md#可选复权衔接)
   manual only. Never attach it to v4 or export its quote shadows as candidates.
+  Check [BSE inputs and dependents](../../../doc/workflows/history_bse_dependents.md)
+  before values. Verify the repaired snapshot without applying a BSE supplement.
+  Bind the manual generation to holding_complete_v1, preserve both
+  day and day_val shadows across adjfactor, and require separate risk receipts.
+  For [daily adjustment trials](../../../doc/workflows/adjfactor_daily.md), keep
+  candidate prices outside production. Check the task notification ID and
+  retained attachment before retrying. Never run downstream repairs from an alert.
   Follow the [v4 acceptance package](../../../doc/workflows/financial_v4_acceptance.md)
   after computation. Reconcile live changes before separately approved cutover.
   Require verified rollback and installed Baidu exclusions for `PATH.data/archive`

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 from src.proj import DB, Logger
 from .adjusted import price_lock, atomic_frame, stamp
+from .factors import effective_factors
 
 __all__ = ['build_listing_prices', 'update_listing_prices']
 
@@ -43,7 +44,7 @@ def build_listing_prices(refresh_date=None, rebuild=False, refresh_dates=(), *, 
         ids = pending.index[pending.list_dt == date]
         day = day.loc[~day.secid.duplicated(keep=False)].set_index('secid').reindex(ids)
         price = pd.to_numeric(day.preclose, errors='coerce')
-        factor = pd.to_numeric(day.adjfactor, errors='coerce').fillna(1.)
+        factor = effective_factors(day.reset_index(), int(date)).set_axis(day.index)
         valid = np.isfinite(price) & (price > 0) & np.isfinite(factor) & (factor > 0) & np.isfinite(price * factor)
         if path.exists() and not rebuild:
             existing = old.reindex(ids).adj_list_price.notna()

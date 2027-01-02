@@ -1,5 +1,7 @@
 """Verify the maintenance repair removes only the documented stale carry."""
 
+from __future__ import annotations
+
 from contextlib import closing, nullcontext
 from pathlib import Path
 import sqlite3
@@ -8,14 +10,17 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import numpy as np
 import pandas as pd
 
 from src.data.loader import TRADE
 from src.data.util.prices import adjusted
 from src.ops.maintenance_jobs import market_ticker_alias as repair
 from src.ops.maintenance_work import _continuous, _remaining
-from src.proj import Dates
+from src.proj import DB, Dates
 from tests.calendar_fixture import historical_calendar
+
+__all__ = []
 
 
 class MarketTickerAliasTest(unittest.TestCase):
@@ -27,6 +32,12 @@ class MarketTickerAliasTest(unittest.TestCase):
         ).set_index('secid')
         self.current = pd.Series({'close': 33.9612})
         self.stale = pd.Series({'close': 121.38378})
+
+    def test_minute_array_mapping_preserves_values_and_shape(self):
+        ids = np.array([837821, 920821, 430198, 832317], dtype=np.int32)
+        np.testing.assert_array_equal(DB.secid2secid(ids), [920821, 920821, 920198, 832317])
+        self.assertEqual(DB.secid2secid(ids[:0]).shape, (0,))
+        self.assertEqual(ids.tolist(), [837821, 920821, 430198, 832317])
 
     def test_price_repair_precedes_financial_jobs_without_changing_their_dependencies(self):
         jobs = _continuous()
@@ -85,8 +96,12 @@ class MarketTickerAliasTest(unittest.TestCase):
         with TemporaryDirectory() as directory, closing(sqlite3.connect(':memory:')) as db:
             root = Path(directory)
 
-            def path(source, key, day):
+            def path(source, key, day=None):
                 return root / f'{source}-{key}-{day}.feather'
+
+            def load(source, key, day=None, **kwargs):
+                frame = pd.read_feather(path(source, key, day))
+                return frame.assign(secid=repair.DB.secid2secid(frame.secid))
 
             def prices(ids, values):
                 return pd.DataFrame({'secid': ids, **{col: values for col in repair.PRICE_COLS}})
@@ -95,10 +110,15 @@ class MarketTickerAliasTest(unittest.TestCase):
             old = prices([837821, 920821], [10., 11.])
             old.to_feather(path('trade', 'adjprice', day))
             prices([920821], [10.]).to_feather(path('trade', 'adjprice', 20250930))
-            prices([920821], [11.]).assign(adjfactor=float('nan')).to_feather(path('trade', 'day', day))
+            pd.DataFrame({'secid': [920821], 'list_dt': [20250930], 'delist_dt': [99991231]}).to_feather(
+                path('information', 'description'))
+            prices([837821], [5.]).assign(adjfactor=2.).to_feather(path('trade', 'day', 20250930))
+            prices([920821], [5.5]).assign(adjfactor=float('nan')).to_feather(path('trade', 'day', day))
             ledger = repair.Repair(db, lambda **_: None, 0, revision='test_alias')
             with (
                 patch.object(repair.DB, 'path', side_effect=path),
+                patch.object(repair.DB, 'load', side_effect=load),
+                patch.object(repair.DB, 'dates', return_value=Dates([20250930, day])),
                 patch.object(repair.DB.DBPath, 'PathExact', side_effect=path),
                 patch.object(repair, '_sessions', return_value=[day]),
                 patch.object(repair, 'price_lock', return_value=nullcontext()),

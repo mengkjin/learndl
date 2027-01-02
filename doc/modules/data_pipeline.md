@@ -218,11 +218,11 @@ TRADE.get_market_amount(start, end)
 
 Open and VWAP returns use the same DB-mapped security on the immediately
 preceding exchange session, including for the first requested date. Each
-quote uses its own adjustment factor once (missing factor defaults to one).
+quote uses its [effective factor](../../src/data/util/prices/factors.py) once.
 A missing row, nonpositive or nonfinite price breaks the pair. An IPO or
 resumption without a prior quote has no return. A partial suspension with
 valid quotes can form a pair. This query does not carry halted prices like
-the portfolio panel. Long output retains the quote, source factor, adjusted
+the portfolio panel. Long output retains the quote, effective factor, adjusted
 price `adjp` and `pctchange` in decimal units. Wide output pivots the return.
 The optional 21-session listing mask applies after calculation.
 Close uses reported percentage change divided by 100. Intraday and overnight
@@ -309,6 +309,22 @@ listed on the Beijing exchange on 2022-07-06. The shared DB reader aligns the
 security ID in historical factors, trades and filings while preserving the
 original source ticker. Check the old and new listing records before adding a mapping.
 
+### 缺失复权因子的处理
+
+[有效因子](../../src/data/util/prices/factors.py)只处理有行情行的空值。按映射证券和本次上市期，
+沿交易日向前查最近已知的正有限因子。查询窗首、跨年和稀疏日期都要查窗外或中间省略的报价。
+项目历史起点为 19970101，首个交易日为 19970102。到达起点或上市日仍无锚时取 1。
+无该证券的日期可跳过，所需历史分区缺失或映射重键时报错。非空的 1 保留，非正及无穷值不作为锚。
+前填不能补造除权事件。除权日缺失仍告警。隔离回放先把已可见、逐键核准且原行和控制行吻合的补充应用到行情副本，随后才解析有效因子。先取当日核准值，其次取当日原报非空值，仍空才沿本次上市期前填（含历史核准锚），无锚才取 1。原报已追平或变化时停止覆盖并列入核对。普通 DB 不加载事后修订。新鲜原报无需另加补充。
+
+`TRADE.get_adjfactor`、`get_trd` 与 `get_quotes(adj_price=False)` 保留原报。
+复权的 `get_quotes` 同时请求因子时返回生效值。五价生成、多日 K 线、日周块、dayohlcv、
+华泰面板与实验快照共用这一规则。停牌缺行由 adjprice 按列沿用上日价格，不能跨上市期。
+adjprice 回执对查过的历史日增加 `factor_day_日期` 输入，Alpha158 写入前复核窗外锚点。
+DataBlock 读取 trade.day 全列或显式请求 adjfactor 时绕开只按日期判断的磁盘缓存，
+从 DB 读当前行情。非空源完全缺少因子列时中止，列内缺值仍按同主体规则处理。已发布价格、
+预处理块、训练快照和进程内存不会因本规则自动更新。历史切换须核对新旧输入版本。
+
 Daily quote publication checks for duplicate securities after applying ticker aliases.
 When a historical rebuild passes the previous panel directly to `calc_adjprice`,
 the function maps its security IDs before filtering listings and carrying halted
@@ -325,9 +341,21 @@ directories. See the [daily verification steps](../workflows/daily_update.md).
 
 ### 复权因子补充与隔离读取
 
-[存量补充](../../.resources/default_data/supplement/adjfactor/records.json)按证券、事件、交易日显式记录。首批为服务器
+[存量补充](../../.resources/default_data/supplement/adjfactor/records.json)按证券、事件、交易日显式记录。2027-01-01 复核后以首批 240 股实发的供应商修订为准。按映射证券和交易日比对，删除完整重合的 253 案、2,299 个证券日，包括同案的旧待审版，审阅清单同步去掉 32 项 B2/M。历史版本见 `db6b6acc` 和[逐键复核](../workflows/history_price_evidence.md)。不得再次把旧绝对值叠到已换基的行情上。首批历史影响仍计入所有下游窗口。
+
+现行目录从北京审阅日 20270103 起只收录两项核准补充。主簿仅余 920305 的 20251031，另一份为旧上港集箱首个锚点。见[后续实发与撤销](../workflows/history_price_evidence.md#核定样本与独立补充)。[旧版审计包](../../.resources/default_data/audit/adjfactor/20270102/)保存三份旧簿、原报、审阅表和摘要。复核旧日期须显式指定该版本及其证据，禁止运行时自动回退。原主簿在 20270101 可见 173 个证券日，20270102 含金浦 A4 共 507 个证券日。
+
+历史审阅中，A5 记录前收连续且有两端报价支持的异常往返。B3 记录停牌期间除息且复牌后延迟调整，逐次核对实施公告、登记和除息日、每股现金、前收及后来实际观察到的因子。多次分红分别核定，不从最后一个因子倒推全部历史。两类均校验明细摘要、前序报价、恢复报价及其后两份佐证，最后一份不得越过冻结截止日。只覆盖明确列出的实存行，恢复日保持原报。
+
+**按单日、区间和锚点计数。** 两项补充合计覆盖 801 个证券日，其中 2 个键直接覆盖，799 个键仅沿用此前锚点。证据行不计作指令。待核、撤销和被替代的修订存入独立审计包，发布记录单列在[实发清单](../../.resources/default_data/maintenance/adjfactor_published_20270102.csv)。[日更隔离补算及日报](../workflows/adjfactor_daily.md)独立取证，禁止由告警自动产生补充值。
+
+- schema 2 的非空错值用 ranges。单日只写 date 和 value。连续相同核定值用 start、end、count、value，首尾均含，count 为实存报价数。现行版必须自含核准值。旧版可按 ranges_from 查同案历史修订，金浦 334 笔属已撤补的历史例。
+- 每簿的 proofs_sha256 绑定 [evidence 目录](../../.resources/default_data/supplement/adjfactor/evidence/)下同名 CSV 原件。每个 case 和 trade_date 唯一，另存 original、digest，不含补充值。只按已取证的实际报价日匹配，停牌空档不生成报价，新增供应商行不外推。区间缺失、重叠、行数或摘要不符均拒绝。历史 schema 1 的逐日报价仍供旧主簿取证。
+- 连续空值采用事件日锚点，仅在权益或核准值改变时另设锚。后续空值走正常的同上市期前填。非空原报会终止前填，遇到供应商已补或改报，应复核证据。原始行情、常规日更和已封存快照不改写。
+
+以下为删除前的取证过程。首批为服务器
 20261231_v1 样本中的 303 件，涉及 302 只证券、29 个交易日、404 个证券日。
-保留 revision 1 待核原文，revision 2 为 2026 年 12 月 31 日核定版，北京时间 2027 年 1 月 1 日起可见。
+原始版本保留 revision 1 待核原文，revision 2 为 2026 年 12 月 31 日核定版，北京时间 2027 年 1 月 1 日起可见。
 snapshot 对应该批 inventory.json 的 digest。取证文件位于本机
 `results/custom/adjfactor_governance/20261231_supplement_v3/`，按 files.sha256 核对
 cases.csv 和 observations.csv，后者另含 303 个恢复日对照。
@@ -345,8 +373,8 @@ review_snapshot 为前一文件的 SHA-256。逐事件核对前两次、恢复�
 
 首批证据最早可用日设为恢复日的下一日历日，核定还受实际审阅时间限制。
 
-[第二批审阅清单](../../.resources/default_data/supplement/adjfactor/review.csv)保留原 279 项的观察边界和原因。
-review 与 conclusion 为复核结论。原 confirmed 的 32 项另在 records.json 逐日列值。
+[第二批审阅清单](../../.resources/default_data/audit/adjfactor/20270102/review.csv)现存 247 项。原 279 项的观察边界和原因可在上述提交复核。
+review 与 conclusion 为复核结论。原 confirmed 的 32 项曾在 records.json 逐日列值，现已全部由供应商修订覆盖。
 原两批合计 2,472 个证券日，覆盖 321 只证券、271 个交易日。
 第二批的可见下限还晚于恢复后两次非空报价。取证目录为本机
 `results/custom/adjfactor_governance/20261231_review_279/`。review_279 记录各证据文件摘要。
@@ -364,8 +392,8 @@ review 与 conclusion 为复核结论。原 confirmed 的 32 项另在 records.j
 金浦钛业的两条 D 观察已合并为一次 A4 往返核定。2021-01-07 至 2022-05-27 逐笔指定
 334 个供应商重取值 4.5595。2021-01-06 原值同为 4.5595，2022-05-30 退出日保留原值 4.56。
 只在 A4 核定材料中检查三位小数舍入关系，读取时仍精确匹配退出日原值和摘要。不得仅凭舍入差自动选行。
-另核逐日清单摘要、首尾前收和重取文件出处。2020-01-02 的基准跳变另由历史复权补充处理。
-北京时间 2027-01-02 起主表共 2,806 个证券日、605 个交易日、322 只证券，独立旧主体补充另计。
+另核逐日清单摘要、首尾前收和重取文件出处。A4 已按供应商实发撤销。2020-01-02 的基准跳变另案待核，早期反推补充已撤销。
+按删除前的清单，北京时间 2027-01-02 起主表共 2,806 个证券日、605 个交易日、322 只证券，独立旧主体补充另计。
 服务器隔离验收目录为 `results/custom/adjfactor_governance/20270101_jinpu/`。其中的预演文件
 基于服务器已有版本，仅核对新增案例，不能替换工作区完整补充或沿用其他批次的冻结摘要。
 
@@ -374,10 +402,10 @@ review 与 conclusion 为复核结论。原 confirmed 的 32 项另在 records.j
 默认仅选择当时已核定的记录。`preview=True` 仅供隔离审阅，仍受证据可见日限制。
 保持原始行情、常规 DB 读取、adjprice 和生产下游不变。两批共用以下约束。
 
-- 在 rows 中逐日列出 trade_date、original、value、digest。每个证券日同一 revision 唯一。
+- 校验时将单日和区间与原报证据对齐为 trade_date、original、value、digest。每个证券日同一 revision 唯一。
   逐行核对物理代码、映射代码及来源摘要。摘要依次连接两种代码、日期和因子、前收、收盘、状态的
   Python float.hex 表示，分隔符为竖线，使用 ASCII 字节的 SHA-256。核定版另核前序与恢复日的原码、映射与原行摘要。
-- 核对实际挂牌身份、公司行动和逐值出处后，在同一事件保留旧版并追加更高 revision。
+- 核对实际挂牌身份、公司行动和逐值出处后，在审计包保留旧版与后续决定。历史审阅记录按 revision 递增。
   confirmed 或 withdrawn 需 decision 中的 reviewer、basis、approved_from。
   confirmed 还须提供含时区的 reviewed_at，核定可见日须晚于审阅当日。前序报价须在同一上市期。
   决策可见日起点取 available_from 与 approved_from 的较晚者。withdrawn 终止覆盖，旧版不再接替。
@@ -387,35 +415,33 @@ review 与 conclusion 为复核结论。原 confirmed 的 32 项另在 records.j
 
 **旧上市主体没有恢复因子时的独立补充**
 
-[旧上港集箱逐日补充](../../.resources/default_data/supplement/adjfactor/closed_listing.json)只适用于
+[旧上港集箱权益锚点](../../.resources/default_data/supplement/adjfactor/closed_listing.json)只适用于
 `T600018.SH` 的旧上市期。供应商两个代码均未返回这段历史的非空因子。按 1 起步，2003-04-10
 按送转与每股派现 0.40 元核对 9.99 元的除权参考价。2005-08-22 复牌不计算除权参考价，
-按每原股持有 1.22 股并获现金 1 元核定。现金按税前理论除权价再投资。其他小额分红不调整。
-逐条指定 800 笔实存报价，末笔为 2006-09-25，不跨入新主体，不按日期范围推导补充值。
+原审阅版按每原股持有 1.22 股并获现金 1 元再投资。20270103 起撤销 20050822 理论锚点。保留 20030410 的 2.04004004，含后续沿用共 800 笔实存报价，末笔为 20060925。按同一上市期前填，不跨入 20061026 的新主体。
 
 在独立审阅中显式使用 [ClosedListingBook](../../src/data/util/prices/closed_listing.py)。
-`dates(asof=...)` 从北京时间 2027-01-02 起可见，`read(date, asof=..., reader=...)`
-传入同一冻结快照的物理行读取器，默认使用 read_quotes。整份文件摘要、两次事件及各自前序、
+现行版从北京审阅日 20270103 起使用。向 read 传入日期、审阅日 asof 与同一冻结快照的物理行读取器 reader，
+默认使用 read_quotes。dates 仅返回首锚，coverage 返回 800 个核验键。20050727 及 20050822 仍为控制报价。显式指定旧版可重现 20270102 的两个锚点。整份文件摘要、前序、
 末次报价和目标原行均受校验。出现 issues 时不得消费该批。此补充早于现有风险回放起点，
 与要求供应商恢复日的 AdjfactorBook 分开绑定，常规行情、复权价和 v4 不自动加载。
 服务器验收记录在 `results/custom/adjfactor_governance/20270101_second/accepted.json`。
-000921 的 8 个交易日沿用原 B1，不能重复补充。
+000921 的 8 个交易日曾沿用原 B1，后续实发已替代。
 
 **保存期末锚点的历史复权补充**
 
-[历史复权补充](../../.resources/default_data/supplement/adjfactor/equity_history.json)从 2027-01-02 起可见。
+[历史复权补充](../../.resources/default_data/audit/adjfactor/20270102/equity_history.json)在 20270102 可见。20270103 起三案全部撤销，原报优先，旧审阅证据另存，独立 A4 也已由实发替代。以下为撤销前的计算口径。
 重庆实业以 2008-12-05 的 1.138 为锚，按股改及先前权益回推 2,257 笔。中毅达以 2026-11-06 的
 72.136 为锚，保留 2014 年股改和 2015 年追送，回推 6,255 笔。金浦钛业以 2020-01-02 的 4.5265
 为锚，回推 1997-01-02 至 2019-12-31 共 4,772 笔，恢复上市日沿用 6.60 元开盘参考价的收益口径。
-与 2021—2022 年 A4 的覆盖日期无交集。各案逐日保存原值、核定值与原行摘要，也保存锚点、权益日期、
-前序报价日期和比率。比率用于核验清单，读取时使用逐日值。
+与 2021—2022 年 A4 的覆盖日期无交集。各案按固定值区间保存核定值，原报和原行摘要逐日取证，另保存锚点、权益日期、
+前序报价日期和比率。比率只用于核验，禁止自动套用倍率。
 
 以 `AdjfactorBook(path=...)` 显式绑定这份文件及其摘要，首笔原始报价允许是项目已有历史起点。
 读取时逐笔核对目标原行和保留的锚点。服务器逐日验收目录为
 `results/custom/adjfactor_governance/20270101_equity_history/` 和
 `results/custom/adjfactor_governance/20270101_jinpu2020/`。后者记录合并后的历史补充摘要。
-该文件包含 2005 年以前的记录，
-适用于覆盖完整价格历史的独立重建。风险回放沿用原主表；接入价格重建时另行核对停牌价格延续及上市参考价。
+新手动代次拒绝在现行目录中保留已退役的早期股权簿。完整价格链仍从 19970102 初始化，另核对停牌价格延续及上市参考价。
 
 Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.
 
@@ -621,6 +647,20 @@ This boundary loads blocks for fit or prediction, aligns features and labels,
 and manages input caches. Label references use the configured source and
 feature. An omitted source refers to the default `y` source. See
 [neural model configuration](nn_models.md) for the training-side callers.
+
+## 数据质量治理
+
+涨跌幅、复权收益、财务报表等核心数据既要有日常发现机制，也要集中排查存量。日常检查保留异常键、首次发现时间和复查结果，历史排查覆盖同类证券、日期及上下游。其他数据按影响和使用频率处理，默认不增加专项监测、全历史扫描或长期补充表。
+
+财务数据沿用[财务 PIT 取证与回放机制](../workflows/financial_pit_review.md#取证与回放约束)。供应商事后补数可能改变历史可见版本和因子值。沿用缺期与冲突监测、披露取证、逐版补充和回放验收，不因供应商补回数据就覆盖历史或撤销补充。
+
+以下流程适用于行情和复权数据。
+
+1. **定位异常。** 对比复权收盘价计算的收益率与日表涨跌幅，统一单位，核对次日前收、停复牌、除权和换码。偏差用于筛查，不能直接推导复权因子。
+2. **复查原供应商。** 先向 Tushare 等原来源按证券和区间限速查询，复用同机有效响应。比较原始行、最新返回和已有补充。接口失败或缺少权限时标记待查，不能判定供应商尚未修复。
+3. **优先修原始数据。** 已修订的部分按证券、日期、字段定向回补。保留备份、原始响应与落盘回执。验证区间两端连续性、关联字段、派生量和范围外不变，评估受影响的下游窗口。多机修复各自下载并核验。
+4. **控制补充范围。** 仅对供应商仍有错误或缺失且证据充分的部分补充，记录适用区间、依据及复查条件。计算可复现的派生量按明确公式维护。证据不足时留待核查。
+5. **验收后撤销。** 在隔离环境移除对应覆盖，确认原始数据独立满足要求，核实前后边界和下游结果后撤销已解决部分。部分修复仅撤对应键，保留历史证据、旧版本和回退路径。冻结中的回放不换输入。
 
 ## 9. Data Download Layer
 
@@ -900,7 +940,7 @@ This means adding a short-history block will trim dates from all other blocks. B
 `DataBlock.blocks_ffill(blocks, fillna='guess')` forward-fills factor blocks (non-OHLCV, non-y) by default. Return blocks (`y`) and intraday blocks are not filled.
 
 ### `FREQUENT_DBS` caching
-The date-incremental raw mmap cache applies to `trade.day` and `trade.day_val`. Reads of 500+ dates reuse the dump and fetch missing dates. The dump keeps all source columns. The `raw_sources_only()` context bypasses raw dumps.
+The date-incremental raw mmap cache applies to `trade.day` and `trade.day_val`. Reads of 500+ dates normally reuse the dump and fetch missing dates. Explicit daily factor requests bypass it. A full daily quote request also bypasses a cached block containing `adjfactor`. The dump keeps all source columns. The `raw_sources_only()` context bypasses raw dumps.
 
 `models.tushare_cne5_exp` stays in `FREQUENT_DBS` for rollback cleanup. Normal reads bypass its historical raw dump and use DB security mapping once. An in-memory extension rechecks overlapping source files and reloads the block when a partition changes. Old raw files can remain on disk. Existing fit and predict blocks need a separate rebuild.
 

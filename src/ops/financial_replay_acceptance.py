@@ -14,7 +14,7 @@ import pandas as pd
 import portalocker
 
 from src.ops import financial_version_replay as replay
-from src.ops.financial_replay_admission import REVIEWED_REPLAY
+from src.ops.financial_replay_admission import REVIEWED_REPLAY, VALUES_HOLD
 from src.ops.financial_replay_plan import acceptance_batch
 from src.ops.financial_replay_review import verify_review
 from src.ops.financial_version_replay import ReplayDifference
@@ -68,17 +68,31 @@ def _identity(root: Path, baseline: Path, db: sqlite3.Connection) -> dict:
         supplement = git(PATH.main, 'show', f'{commit}:.resources/default_data/supplement/adjfactor/records.json')
         if adjusted:
             from src.data.util.prices.supplement import AdjfactorBook, read_quotes
-            from src.ops.maintenance_jobs.financial_adjustments import review_scope, reviewed_quotes
+            from src.ops.maintenance_jobs.financial_adjustments import _original, review_scope, reviewed_quotes
+            from src.ops.maintenance_jobs.financial_bse import verify_visible
+            from src.ops.maintenance_jobs.financial_bse_dependents import verify_risks
+            from src.ops.maintenance_jobs.financial_consensus import report_digest
+            from src.ops.maintenance_jobs.financial_price_history import PriceHistory
 
+            if scope.get('analyst_reports') != report_digest(scope['through'], baseline):
+                raise ReplayDifference('Analyst reports differ from frozen admission')
             replay._check_adjusted_layer(root, db, returns, complete=True)
             book = AdjfactorBook(content=supplement)
-            if review_scope(policy, book, baseline, _frozen_dates(baseline, scope['through'])) != returns:
+            history = PriceHistory(book, baseline / 'first240.zip', policy['review_asof'], scope['through'])
+            content = git(PATH.main, 'show', f'{commit}:.resources/default_data/supplement/adjfactor/closed_listing.json')
+            if sha256(content).hexdigest() != history.sources['closed']:
+                raise ReplayDifference('Historical price evidence changed since the frozen commit')
+            verify_visible(baseline, root / 'data-upper')
+            verify_risks(baseline, root / 'data-upper')
+            if review_scope(policy, book, baseline, _frozen_dates(baseline, scope['through']), history) != returns:
                 raise ReplayDifference('Frozen adjustment evidence or dependent dates changed')
+            history.verify_published(lambda day: _original(baseline, day), lambda **_: None)
             for day in returns['targets']['trade/day']:
                 path = root / replay._upper_path(DB.DBPath.PathExact('trade', 'day', day))
                 actual = read_quotes(day, path=real_tree(path))
                 try:
-                    pd.testing.assert_frame_equal(actual, reviewed_quotes(book, baseline, returns, day), check_exact=True)
+                    expected = reviewed_quotes(book, baseline, returns, day, history)
+                    pd.testing.assert_frame_equal(actual, expected, check_exact=True)
                 except AssertionError as exc:
                     raise ReplayDifference(f'Invalid reviewed quote shadow: {day}') from exc
         elif (returns.get('return_version') != RETURN_VERSION or returns.get('adjfactor_mode') != 'frozen_raw'
@@ -143,6 +157,16 @@ def _downstream(ledger: Path, publications: set[str], plan: dict, dates: list[in
                 or records('adjfactor', 'quote_delta') != adjustment['delta']
                 or not set(PRICE_FACTORS) <= set(plan['groups']['components'])):
             raise ReplayDifference('Incomplete adjustment scope, quote deltas or price factors')
+        if 'bse' in adjustment:
+            from src.ops.maintenance_jobs.financial_bse import DAYS, TABLES
+
+            if records('bse', 'scope') != {'inputs': adjustment['bse']}:
+                raise ReplayDifference('BSE input scope differs from frozen admission')
+            completed('bse', 'complete', {'bse'})
+            completed('bse', 'installed', {f'{key}/{day}' for day in DAYS for key in TABLES})
+            for day in DAYS:
+                for key in TABLES:
+                    require('trade', key, day)
         completed('adjfactor', 'complete', {'adjfactor'})
         required_outputs = set()
         for src, key, day in outputs(adjustment):
@@ -166,6 +190,8 @@ def _downstream(ledger: Path, publications: set[str], plan: dict, dates: list[in
     completed('exposure', 'chronology', exposures | regressions | {'complete'})
     completed('exposure', 'regression_writes', regressions)
     completed('exposure', 'regression_done', regressions)
+    if adjustment is not None:
+        completed('exposure', 'residual_returns', regressions)
     completed('risk', 'risk', risk | {'complete'})
     changed = completed('exposure', 'exposure_writes')
     if full_cne5:
@@ -191,7 +217,11 @@ def _downstream(ledger: Path, publications: set[str], plan: dict, dates: list[in
             for key in keys:
                 require('models', f'tushare_cne5_{key}', int(day))
 
-    labels = records('labels', 'scope')['labels']
+    label_scope = records('labels', 'scope')
+    if adjustment is not None and (not adjustment.get('residual_policy')
+                                   or label_scope.get('residual_policy') != {'version': adjustment['residual_policy']}):
+        raise ReplayDifference('Adjusted residual label policy differs from admission')
+    labels = label_scope['labels']
     if full_cne5:
         from src.res.derived.labels import ClassicLabelsUpdater
 
@@ -298,15 +328,20 @@ def _check_frozen_dependents(baseline: Path, through: int, panels: dict, blocks:
     if adjusted:
         from src.ops.maintenance_jobs.financial_adjustments import PRICE_BLOCKS
 
-        keys.extend((*PRICE_BLOCKS, 'momentum', 'volatility', 'correlation', 'liquidity'))
+        keys.extend((*PRICE_BLOCKS, 'forecast', 'momentum', 'volatility', 'correlation', 'liquidity'))
     for frame in ('fit', 'predict'):
         for key in keys:
             item = f'{frame}/{key}'
             target = DataBlock.path_preprocess(key, frame, find_if_not_exists=False)
             path = baseline / 'interim' / target.relative_to(PATH.interim)
-            source = DataBlock.find_existing_dump_path(path)
-            if not source.exists() and key != 'y':
-                source = DataBlock.find_existing_dump_path(path.with_name(f'X_{key}{path.suffix}'))
+            if key == 'y' or key.startswith('y_'):
+                source = DataBlock.find_existing_dump_path(path)
+                if not source.exists() and key != 'y':
+                    source = DataBlock.find_existing_dump_path(path.with_name(f'X_{key}{path.suffix}'))
+            else:
+                # Production may have changed from X_trade_day to X_day since the snapshot.
+                aliases = [path.with_name(f'X_{alias}{path.suffix}') for alias in DataBlock.data_type_alias(key)]
+                source = DataBlock.find_existing_dump_path(next((p for p in aliases if p.exists()), aliases[-1]))
             if not source.exists():
                 if item in blocks:
                     raise ReplayDifference(f'Missing frozen label block: {item}')
@@ -349,6 +384,14 @@ def _coverage(root: Path, baseline: Path, through: int, db: sqlite3.Connection) 
         if int(day) not in plan['values'].get(name, ()):
             raise ReplayDifference(f'Roster receipt is outside the factor inventory: {item}')
     changes |= roster
+    if root.name == replay._ADJUSTED_GENERATION:
+        from src.ops.maintenance_jobs.financial_roster import verify
+
+        corrected = verify(root, baseline, db)
+        if corrected & roster or any(int(item.split('/')[1]) not in plan['values'].get(item.split('/')[0], ())
+                                     for item in corrected):
+            raise ReplayDifference('Overlapping or out-of-plan adjusted roster changes')
+        changes |= corrected
     counts = {}
     for phase in _PHASES:
         expected = {f'{name}/{day}' for name in plan['groups'][phase] for day in plan['values'][name]}
@@ -378,13 +421,29 @@ def _coverage(root: Path, baseline: Path, through: int, db: sqlite3.Connection) 
         from src.res.factor.defs.stock.level1.behavior import momentum_umr_new
         from src.shared.numeric.return_version import require_current_returns
 
+        market_phases = set(plan['groups']['values'])
+        if adjustment and 'bse' in adjustment:
+            market_phases.update(plan['groups']['components'])
         if (not {*momentum_umr_new.__all__, *_RESIDUALS, *EVENT_FACTORS} <= set(plan['groups']['residuals'])
-                or not set(MARKET_FACTORS) <= set(plan['groups']['values'])):
+                or not set(MARKET_FACTORS) <= market_phases):
             raise ReplayDifference('Missing CNE5 or market return dependencies')
         _check_frozen_dependents(baseline, through, receipt(f'{REVIEWED_REPLAY}_datablocks/scope', 'ht_panels'), blocks,
                                  adjusted=adjustment is not None)
         if plan.get('return_stats') != statistics_inventory(baseline):
             raise ReplayDifference('Statistics inventory differs from frozen history')
+        if adjustment is not None:
+            from src.ops.maintenance_jobs.financial_consensus import verify_plan
+            from src.ops.maintenance_jobs.financial_price_dependents import verify_norms
+
+            verify_plan(plan, baseline, dates)
+            if 'bse' in adjustment:
+                from src.ops.maintenance_jobs import financial_bse_dependents
+                from src.ops.maintenance_jobs.financial_replay import _matches_adjusted_inventory
+
+                if not _matches_adjusted_inventory(plan):
+                    raise ReplayDifference('Combined factor ownership differs from the reviewed plan')
+                financial_bse_dependents.verify_plan(plan, baseline, dates)
+            verify_norms(blocks, receipt(f'{REVIEWED_REPLAY}_datablocks/scope', 'price_norms'), publications)
         for name in plan['values'].keys() | plan['return_stats'].keys() | plan.get('pending_stats', {}).keys():
             periods = receipt(f'{REVIEWED_REPLAY}_statistics/stats-plan', name)
             for period, days in periods.items():
@@ -436,7 +495,8 @@ def _candidates(root: Path, db: sqlite3.Connection) -> tuple[int, bytes]:
                 or (root / relative).resolve() != root.resolve() / relative):
             raise ReplayDifference(f'Invalid or pending publication: {path}')
         # Quote shadows are inputs, never candidates for replacing vendor data.
-        if relative.is_relative_to(replay._upper_path(DB.DBPath.Parent('trade', 'day'))):
+        if any(relative.is_relative_to(replay._upper_path(DB.DBPath.Parent('trade', key)))
+               for key in ('day', 'day_val', 'day_limit')):
             continue
         records.extend((json.dumps(dict(path=path, receipt=json.loads(raw)), sort_keys=True) + '\n').encode())
         count += 1
@@ -461,14 +521,22 @@ def _verify(root: Path, baseline: Path, export: str | None) -> dict:
     summary = dict(status='verified', full_cne5='full_cne5_v1' in scope, scope=review['scope'], commit=scope['commit'], snapshot=scope['source'],
                    through=scope['through'], publications=count, publications_sha256=sha256(manifest).hexdigest(),
                    batches=review['batches'], rows=review['rows'], factor_dates=coverage, cutover_authorized=False)
+    chain = None
     if 'returns' in scope:
         returns = scope['returns']
         summary['returns'] = {k: v for k, v in returns.items() if k not in ('delta', 'targets')}
+        if 'sources' in returns:
+            from src.ops.maintenance_jobs.financial_price_sources import source_chain
+
+            chain = source_chain(root, baseline, returns)
+            summary['price_sources_sha256'] = sha256(chain).hexdigest()
         if 'delta' in returns:
             summary['adjusted_rows'] = sum(map(len, returns['delta'].values()))
             summary['adjusted_dates'] = {k: len(v) for k, v in returns['targets'].items() if v}
     if export is not None:
         target = acceptance_batch(export, create=True)
+        if chain is not None:
+            atomic_bytes(target / 'price-sources.jsonl', chain, replace=False)
         atomic_bytes(target / 'publications.jsonl', manifest, replace=False)
         atomic_bytes(target / 'summary.json', json.dumps(summary, indent=2).encode(), replace=False)
         Logger.stdout(f'Candidate inventory: {target}')
@@ -486,7 +554,7 @@ def main() -> int:
     try:
         if not root.is_dir() or root.is_symlink():
             raise ReplayDifference(f'Missing or linked {generation} generation: {root}')
-        blocked = [name for name in ('paused.json', 'stop', 'failure-sample.json') if (root / name).exists()]
+        blocked = [name for name in (VALUES_HOLD, 'paused.json', 'stop', 'failure-sample.json') if (root / name).exists()]
         if blocked or not (root / 'computed.json').is_file():
             for name, keys in [('progress.json', ('stage', 'status', 'work_progress')),
                                ('value-review.json', ('batches', 'rows', 'pending'))]:
@@ -501,7 +569,7 @@ def main() -> int:
             return 2
         with portalocker.Lock(root.parent / 'reviewed-replay.lock', mode='rb', timeout=0,
                               flags=portalocker.LOCK_SH | portalocker.LOCK_NB):
-            for name in ('paused.json', 'stop', 'failure-sample.json', 'mmap-publication.json'):
+            for name in (VALUES_HOLD, 'paused.json', 'stop', 'failure-sample.json', 'mmap-publication.json'):
                 if (root / name).exists():
                     raise ReplayDifference(f'Resolve {name} before acceptance')
             summary = _verify(root, baseline, args.export)

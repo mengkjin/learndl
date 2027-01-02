@@ -38,8 +38,9 @@ class MasterOhlcvTest(TestCase):
         with patch.object(CALENDAR, 'updated', return_value=int(self.dates[-1])):
             processor = PrePros.get_processor('dayohlcv', 'fit')
         columns = ['adjfactor', *self.fields]
-        for field in ('adjfactor', 'volume', 'vwap'):
-            for invalid in (0., -1., torch.nan, torch.inf):
+        invalid_prices = (0., -1., torch.nan, torch.inf)
+        for field, cases in (('adjfactor', (0., -1., torch.inf)), ('volume', invalid_prices), ('vwap', invalid_prices)):
+            for invalid in cases:
                 with self.subTest(field=field, invalid=invalid):
                     values = torch.ones(1, 2, 1, len(columns))
                     values[0, 0, 0, columns.index(field)] = invalid

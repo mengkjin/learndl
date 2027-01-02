@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import numpy as np
@@ -27,7 +29,10 @@ class TradeReturnTest(unittest.TestCase):
         ], columns=['date', 'secid', 'open', 'vwap', 'adjfactor'])
         self.rows['secid'] = DB.secid2secid(self.rows.secid)
         self.rows = self.rows.assign(close=12., preclose=8., pctchange=50.).set_index('date')
+        root = Path(self.enterContext(TemporaryDirectory()))
         for mock in (patch.object(TRADE, 'gets', side_effect=self._read),
+                     patch.object(DB, 'path', side_effect=lambda src, key, day=None: root / f'{src}-{key}-{day}'),
+                     patch.object(DB, 'load', side_effect=self._factor_history),
                      patch.object(INFO, 'ensure_initiation'),
                      patch.object(INFO, 'get_list_dt', return_value=pd.DataFrame(
                          {'list_dt': [20240101, 20240101, 20241205]}, index=[920821, 2, 3]))):
@@ -36,6 +41,13 @@ class TradeReturnTest(unittest.TestCase):
 
     def _read(self, dates, data_type, field, **kwargs):
         return self.rows.loc[self.rows.index.isin(dates.dates), field]
+
+    def _factor_history(self, source, key, day=None, **kwargs):
+        if key == 'description':
+            return pd.DataFrame({'secid': [2], 'list_dt': [20241129], 'delist_dt': [99991231]})
+        if key == 'day':
+            return self.rows.loc[[day]]
+        raise AssertionError((source, key, day))
 
     def test_all_types_and_windows(self):
         for kind, first in zip(_TYPES, (0.2, 28 / 22 - 1, 0.5, 1., -0.25)):

@@ -1,0 +1,94 @@
+{
+  "schema": 2,
+  "proofs_sha256": "86e4fe418b1a401c704496c64e4f2153a8e0e853065a8d957328b41adcc51c32",
+  "kind": "closed_listing",
+  "status": "confirmed",
+  "revision": 1,
+  "ts_code": "T600018.SH",
+  "secid": 600018,
+  "raw_secid": 600018,
+  "list_dt": 20000719,
+  "delist_dt": 20061020,
+  "last": {
+    "date": 20060925,
+    "preclose": 16.48,
+    "close": 16.37,
+    "status": 1.0,
+    "digest": "8267585bf0093d512a854ba28792f9811dcc9269d1c04ee55009790f18ea2a44"
+  },
+  "source": {
+    "T600018.SH_20000719_20061020.csv": "b2c5602d3236f6a73a82420b463313e1e7bb3a6a1047fe8bcc5a2d9e4b787c28",
+    "600018.SH_20000719_20061020.csv": "b2c5602d3236f6a73a82420b463313e1e7bb3a6a1047fe8bcc5a2d9e4b787c28"
+  },
+  "source_rows_sha256": "25a82a74872d17ccb7553e775ab2554735f5bebad5502633f3029eb7b478a54c",
+  "events": [
+    {
+      "day": 20030410,
+      "notice": 20030405,
+      "record": 20030409,
+      "prior": {
+        "date": 20030409,
+        "preclose": 19.98,
+        "close": 20.38,
+        "status": 1.0,
+        "digest": "9bcfd2418245cbe6e1134701017bcbd88e6d46efbfd1da842102b0e9a63b0aa0"
+      },
+      "quote": {
+        "date": 20030410,
+        "preclose": 9.99,
+        "close": 10.53,
+        "status": 1.0,
+        "digest": "7f0e9203713026423a86e164ca74defba3c020de16856f7bdd19e9a9e8ed7242"
+      },
+      "shares": 2.0,
+      "cash": 0.4,
+      "value": 2.04004004004004,
+      "reference": "ex_price",
+      "source": "https://data.eastmoney.com/stockcalendar/600018.html"
+    },
+    {
+      "day": 20050822,
+      "notice": 20050817,
+      "record": 20050818,
+      "prior": {
+        "date": 20050727,
+        "preclose": 16.14,
+        "close": 16.62,
+        "status": 1.0,
+        "digest": "897b96d30f57716268a9d0a68c4c4d87256ebec15badf9ff0f219f9cba2fedae"
+      },
+      "quote": {
+        "date": 20050822,
+        "preclose": 16.62,
+        "close": 12.43,
+        "status": 1.0,
+        "digest": "05c4f6845b319a6fef97497eeae4981ff8c1d6a2f85da3e08166b6f933047f90"
+      },
+      "shares": 1.22,
+      "cash": 1.0,
+      "value": 2.6481861631157413,
+      "reference": "theoretical",
+      "source": "https://finance.sina.com.cn/stock/shannounce/20050817/0632267938.shtml"
+    }
+  ],
+  "decision": {
+    "reviewer": "Codex",
+    "approved_from": 20270102,
+    "basis": "人工核定两次流通股权益。旧主体首因子按 1，税前现金按理论除权价再投资。2005 年交易所不计算除权参考价。其余小额分红保持原状，禁止跨主体延续。",
+    "reviewed_at": "2027-01-01T13:41:20+08:00"
+  },
+  "withdrawals": [
+    {
+      "day": 20050822,
+      "revision": 2,
+      "status": "withdrawn",
+      "decision": {
+        "reviewer": "Codex",
+        "reviewed_at": "2027-01-02T06:05:35+08:00",
+        "approved_from": 20270103,
+        "basis": "撤销 2005 年股改理论再投资锚点。保留 20030410 除权锚点，后续原报空值沿同一上市期前填。"
+      }
+    }
+  ],
+  "digest": "5f5f7cb8544147660d7f3a93c2f8a6461f87e1d98d12399cdace2a04ad471cd3"
+}

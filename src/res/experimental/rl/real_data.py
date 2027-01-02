@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from src.data import DATAVENDOR
+from src.data.util.prices.factors import effective_factors
 from src.proj import CALENDAR, DB
 
 from .data import PANEL_SCHEMA_VERSION, PanelData, date_split
@@ -271,6 +272,12 @@ def prepare_real_data(config: RealDataConfig, *, dry_run: bool = False) -> dict[
             delisted = int(np.asarray(row.delist_dt).item())
             alive[:, col] |= (history_dates >= listed) & (history_dates < delisted)
     raw_closes = _pivot(day, 'close', history_dates, stock_ids).to_numpy(dtype=float)
+    # Resolve on the actual stock rows before pivoting creates synthetic gaps.
+    # The same effective factor drives valuation and next-open execution.
+    focus = day.secid.isin(stock_ids)
+    if day.adjfactor.loc[focus].isna().any():
+        day = day.copy()
+        day.loc[focus, 'adjfactor'] = effective_factors(day.loc[focus]).to_numpy()
     factors = _pivot(day, 'adjfactor', history_dates, stock_ids).to_numpy(dtype=float)
     statuses = _pivot(day, 'status', history_dates, stock_ids).to_numpy(dtype=float)
     valuations = build_valuations(history_dates, stock_ids, raw_closes, factors, statuses,

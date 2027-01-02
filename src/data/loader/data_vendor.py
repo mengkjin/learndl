@@ -21,6 +21,7 @@ from typing import Literal , TypeAlias
 
 from src.proj import CALENDAR , Proj , DB , Const , Base , Dates
 from src.data.util import DataBlock , INFO
+from src.data.util.prices.factors import effective_factors
 
 from .financial_data import BS , IS , CF , INDI , FINA , FinData , DiffMethod
 from .analyst import ANALYST
@@ -322,8 +323,7 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
             return adj.rename(columns = {price: 'price'}).loc[: , ['secid' , 'price']]
         df = self.TRADE.get_trd(date , ['secid' , 'adjfactor' , price])
         if not df.empty:
-            df['price'] = df[price] * df['adjfactor'].fillna(1)
-            return df.loc[:,['secid' , 'price']]
+            return df[['secid']].assign(price=df[price] * effective_factors(df, date))
         else:
             return pd.DataFrame(columns = ['secid' , 'price'])
     
@@ -411,7 +411,7 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
             quotes = DB.loads('trade' , 'day' , dates , vb_level = 'never').filter(
                 items = ['secid' , 'date' , ret_type , 'adjfactor'] ,
             )
-            quotes[ret_type] = quotes[ret_type] * quotes['adjfactor'].fillna(1)
+            quotes[ret_type] = quotes[ret_type] * effective_factors(quotes)
             price_col = ret_type
 
         q0 = df.merge(quotes , left_on = ['secid' , 'prev'] , right_on = ['secid' , 'date'] , how = 'left')[price_col]

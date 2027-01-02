@@ -9,6 +9,7 @@ import pandas as pd
 import torch
 
 from src.data.preprocess.alpha158 import read_alpha158_day
+from src.data.util.prices.factors import effective_factors
 from src.proj import CALENDAR, DB, Const, Logger
 from src.proj.db.io.output_lock import output_lock
 from src.shared.numeric.qlib import ALPHA158, alpha158
@@ -93,12 +94,21 @@ def _year(days: list[int]) -> dict[str, pd.DataFrame]:
     quotes = DB.loads('trade', 'day', dates=dates, use_alt=True, vb_level='never')
     if quotes.empty or set(dates) - set(quotes.date):
         raise FileNotFoundError(f'Incomplete day bars including warmup {first}..{days[-1]}')
-    adj = quotes.adjfactor.where(quotes.adjfactor > 0)
+    if quotes.duplicated(['date', 'secid']).any():
+        raise ValueError('Duplicate daily bars')
+    adj = quotes.adjfactor.astype(float)
+    missing = adj.isna()
+    if missing.any():
+        gaps = quotes.loc[missing, ['secid', *_PRICES]]
+        priced = gaps[list(_PRICES)].replace(np.inf, np.nan).gt(0).any(axis=1)
+        if priced.any():
+            history = quotes.secid.isin(gaps.secid[priced])
+            history.loc[missing] = priced
+            adj.loc[history] = effective_factors(quotes.loc[history, ['secid', 'date', 'adjfactor']])
+    adj = adj.where(np.isfinite(adj) & adj.gt(0))
     quotes['cash'] = quotes.amount * 1000.
     quotes['volume'] = quotes.volume * 1000. / adj
     quotes[list(_PRICES)] = quotes[list(_PRICES)].mul(adj, axis=0)
-    if quotes.duplicated(['date', 'secid']).any():
-        raise ValueError('Duplicate daily bars')
     quotes = quotes.set_index(['date', 'secid'])
     fields = [*_PRICES, 'volume', 'cash', 'turn_fl']
     return {k: quotes[k].unstack().reindex(dates) for k in fields}

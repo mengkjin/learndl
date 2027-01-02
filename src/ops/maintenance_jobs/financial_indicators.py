@@ -166,7 +166,16 @@ def _repair(ledger, factor, day, targets, *, allow_create=False, reconcile_listi
             ledger.mark('values', item, True)
             return
         original = factor.load_factor(day)
-        compare_values(ledger.guard, name, day, original.set_index('secid')[name], current)
+        before = original.set_index('secid')[name]
+        if targets is None and reconcile_listings and len(before.index) != 0:
+            from .financial_roster import record
+
+            if record(ledger.guard, name, day, before, current):
+                ledger.mark('writes', item, {'roster': True})
+                ledger.publish(calculated, factor.db_src, factor.db_key, day, guard=False)
+                ledger.mark('values', item, True)
+                return
+        compare_values(ledger.guard, name, day, before, current)
         # Only ranks and standardized composites can transmit a change to peers.
         cross_section = targets is None or name.endswith('_rank_delta') or name in _AUGMENT
         changes = {}

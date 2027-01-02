@@ -20,6 +20,7 @@ from torch.utils.data import BatchSampler
 
 from src.proj import Base , CALENDAR
 from src.shared.numeric.tensor import nanmedian , standardize , rank_pct
+from src.data.util import residual_labels
 from src.data.preprocess import PrePros , PreProHistNorm
 from src.res.model.config.config import ModelConfig
 from src.res.model.config.label_spec import LabelSpec
@@ -212,8 +213,12 @@ class DataOperator:
         res_univ_cache : dict[int , np.ndarray] = {}
 
         for li , name in enumerate(label_names):
-            if LabelSpec.parse(name).source == 'y_raw5':
-                # An absent observed close-to-close return must not become a zero target.
+            spec = LabelSpec.parse(name)
+            if spec.source == 'y_raw5' or (
+                residual_labels.ACTIVE_RESIDUAL_POLICY == residual_labels.ResidualPolicy.HOLDING
+                and spec.feature.startswith('res_lag')
+            ):
+                # Membership on the last date cannot establish a complete holding window.
                 continue
             parsed = self.parse_label_horizon(name)
             if parsed is None:

@@ -442,6 +442,8 @@ def _launch(root: Path, baseline: Path, apply: bool) -> int:
 
     with (portalocker.Lock(root.parent / 'reviewed-replay.lock', timeout=0),
           business_lease(runtime_dir(), root=PATH.main), TemporaryDirectory(dir=root.parent) as temp):
+        if apply:
+            replay._check_values_hold(root)
         raw = _pause(root)
         name, day = '', 0
         if apply:
@@ -479,6 +481,7 @@ def _launch(root: Path, baseline: Path, apply: bool) -> int:
             proof = json.loads((root / f'reviewed-universe-{name}-{day}.json').read_bytes())
             _require(proof['status'] == 'verified' and proof['scope'] == _SCOPE and proof['factor'] == name
                      and proof['day'] == day, 'Missing trigger receipt')
+            replay._check_values_hold(root)
             move_no_replace(root / 'paused.json', archive)
         return code
 

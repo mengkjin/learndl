@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 __all__ = [
-    'REVIEWED_REPLAY', 'REPLAY_GENERATION_ENV', 'JOB_KEY', 'WAITING_FOR_BASELINE', 'PRIORITY_REQUEST',
+    'REVIEWED_REPLAY', 'REPLAY_GENERATION_ENV', 'JOB_KEY', 'WAITING_FOR_BASELINE', 'PRIORITY_REQUEST', 'VALUES_HOLD',
     'baseline_ready', 'priority_requested',
 ]
 
@@ -13,6 +13,7 @@ REPLAY_GENERATION_ENV = 'LEARNDL_FINANCIAL_REPLAY_GENERATION'
 JOB_KEY = f'financial_history_replay/{REVIEWED_REPLAY}'
 WAITING_FOR_BASELINE = 'Financial replay requires an admitted production baseline and comparison policy'
 PRIORITY_REQUEST = 'prioritize-v4'
+VALUES_HOLD = 'hold-after-values.json'
 
 
 def baseline_ready(machine: Path) -> bool:
@@ -26,4 +27,4 @@ def priority_requested(machine: Path) -> bool:
     """Keep a request effective only while this admitted generation can advance."""
     replay = machine / 'financial_version_replays' / 'v4'
     return ((replay / PRIORITY_REQUEST).is_file() and baseline_ready(machine)
-            and not any((replay / name).exists() for name in ('paused.json', 'computed.json', 'stop')))
+            and not any((replay / name).exists() for name in (VALUES_HOLD, 'paused.json', 'computed.json', 'stop')))

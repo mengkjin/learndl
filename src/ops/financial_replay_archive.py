@@ -10,6 +10,7 @@ from pathlib import Path
 
 import portalocker
 
+from src.ops.financial_replay_admission import VALUES_HOLD
 from src.ops.financial_replay_plan import acceptance_batch
 from src.ops.scheduling import backup_service, maintenance_gate
 from src.ops.scheduling.autofix_store import state_dir
@@ -114,7 +115,7 @@ def _draft(batch: Path) -> None:
 
 
 def _check_closeout(batch: Path, replay: Path) -> None:
-    if any((replay / name).exists() for name in ('paused.json', 'stop', 'failure-sample.json', 'mmap-publication.json')):
+    if any((replay / name).exists() for name in (VALUES_HOLD, 'paused.json', 'stop', 'failure-sample.json', 'mmap-publication.json')):
         raise ValueError('Replay still blocked')
     computed = json.loads(real_tree(replay / 'computed.json').read_bytes())
     summary = json.loads(real_tree(batch / 'summary.json').read_bytes())

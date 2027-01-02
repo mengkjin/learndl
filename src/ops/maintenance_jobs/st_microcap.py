@@ -18,6 +18,7 @@ from src.data.maintenance.transaction import digest
 from src.data.preprocess.processors.market import PrePro_market
 from src.res.derived.custom_index import MicroCap_400
 from src.data.util import DataBlock
+from src.data.util.prices.factors import effective_factors
 from src.ops.maintenance_stages import namespace, progress, rebuild_data_block, stage
 from src.ops.nightly_factor_repair import Repair
 from src.ops.scheduling.data_maintenance import checkpoint_item, show_progress
@@ -47,12 +48,19 @@ def _sources(day: int, previous: int, signal: int) -> list[Path]:
 
 def _endpoint(date: int, ids: pd.Index, carry: dict[str, list[int]]) -> tuple[pd.Series, list[int]]:
     """Verify held prices, including the opening session before adjusted storage starts."""
+    def observe_day(day: int) -> None:
+        path = DB.path('trade', 'day', day)
+        version = _stamp(path)
+        if carry.setdefault(str(path), version) != version:
+            raise RuntimeError(f'Microcap input changed during replay: {path}')
+
     def raw(day: int) -> pd.Series:
         frame = DB.load('trade', 'day', day, missing_ok=False)
         if frame.empty or frame.secid.duplicated().any():
             raise ValueError(f'{day}: invalid daily quotes')
-        frame = frame.set_index('secid')
-        return frame.close.astype(float) * frame.adjfactor.fillna(1.).astype(float)
+        frame = frame.loc[frame.secid.isin(ids)]
+        prices = frame.close.astype(float) * effective_factors(frame, day, observe_day=observe_day)
+        return prices.set_axis(pd.Index(frame.secid))
 
     prices = raw(date).reindex(ids)
     adjusted = DB.load('trade', 'adjprice', date, missing_ok=True, vb_level='never')
@@ -77,8 +85,7 @@ def _endpoint(date: int, ids: pd.Index, carry: dict[str, list[int]]) -> tuple[pd
         if (date >= MicroCap_400.START_DATE or prior >= cursor or not missing.isin(listings.index).all()
                 or not missing.isin(listings.index[listings.list_dt.le(prior)]).all()):
             raise ValueError(f'{date}: no verified opening price for {missing.tolist()[:10]}')
-        path = DB.path('trade', 'day', prior)
-        carry[str(path)] = _stamp(path)
+        observe_day(prior)
         prices = prices.fillna(raw(prior))
         cursor = prior
     if not np.isfinite(prices).all() or prices.le(0).any():

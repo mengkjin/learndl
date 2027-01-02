@@ -17,6 +17,7 @@ from typing import Any , Literal , cast
 from src.proj import CALENDAR , DB , Base , Dates , Logger
 from src.proj.db.io.snapshot import snapshot_active, snapshot_read_path
 from src.data.util import INFO
+from src.data.util.prices.factors import effective_factors
 
 from .access import DateDataAccess
 
@@ -225,10 +226,7 @@ class TradeDataAccess(DateDataAccess):
             result = pd.DataFrame(columns=['ret'], index=pd.Index([], name='secid'))
         result = result.reindex(result.index.union(listing.index))
         if p1 is None:
-            day = self.get_trd(int(d1))
-            if day is not None and {'secid', 'close', 'adjfactor'}.issubset(day.columns):
-                day = day.set_index('secid')
-                p1 = day.close * day.adjfactor.fillna(1.)
+            p1 = self._day_price_col(int(d1), 'close')
         if p1 is not None:
             ending = p1.reindex(listing.index)
             result.loc[listing.index, 'ret'] = (ending.where(ending > 0) / listing.adj_list_price - 1)
@@ -242,21 +240,28 @@ class TradeDataAccess(DateDataAccess):
             return None
         return df.set_index('secid')[price_type].astype(float)
 
+    def _day_price_col(self, date: int, price_type: str) -> pd.Series | None:
+        """Resolve each endpoint independently, including intervening factor changes."""
+        day = self.get_trd(date)
+        if day is None or day.empty:
+            return None
+        if day.secid.duplicated().any():
+            raise ValueError(f'Duplicate daily quote at {date}')
+        price = day[price_type] * effective_factors(day, date)
+        return price.set_axis(pd.Index(day.secid))
+
     def _period_return_from_day(
         self , d0 : int , d1 : int , price_type : str
     ) -> pd.DataFrame | None:
         """Fallback period return from raw ``day`` quotes × ``adjfactor``."""
-        q0 = self.get_trd(d0)
-        if q0 is None or q0.empty:
+        p0 = self._day_price_col(d0, price_type)
+        if p0 is None:
             return None
-        q0 = q0.rename(columns = {'adjfactor': 'adj0' , price_type: 'p0'})[['secid' , 'adj0' , 'p0']]
-        q1 = self.get_trd(d1)
-        if q1 is None or q1.empty:
+        p1 = self._day_price_col(d1, price_type)
+        if p1 is None:
             return None
-        q1 = q1.rename(columns = {'adjfactor': 'adj1' , price_type: 'p1'})[['secid' , 'adj1' , 'p1']]
-        ret = q0.merge(q1 , how = 'left' , on = 'secid').set_index('secid')
-        ratio = ret['p1'] * ret['adj1'].fillna(1) / ret['p0'] / ret['adj0'].fillna(1) - 1
         # Keep NaN when d1 is missing — adjprice fill is the correct halt treatment.
+        ratio = p1.reindex(p0.index) / p0.where(p0 != 0) - 1
         return ratio.rename('ret').to_frame()
 
     def get_quotes(
@@ -268,18 +273,30 @@ class TradeDataAccess(DateDataAccess):
         Return daily quote data for the requested fields.
 
         When ``adj_price=True`` (default), price columns (open/high/low/close/vwap/preclose)
-        are multiplied by the rolling adjfactor.  Use ``mask=True`` to apply the
+        are multiplied by the effective factor. Use ``adj_price=False`` for raw
+        prices and raw factors. Use ``mask=True`` to apply the
         listing-date mask.  Use ``pivot=True`` for a (date × secid) wide frame.
         """
 
-        qte = self.get_specific_data(start , end , 'trd' , field , prev = False , 
-                                     mask = mask , pivot = False , drop_old = drop_old)
-        if adj_price:
-            prices = [p for p in ([field] if isinstance(field , str) else field) if p in ['open','high','low','close','vwap','preclose']]
-            if prices:
-                adj = self.get_adjfactor(start , end , pivot = False , drop_old = drop_old)['adjfactor'].fillna(1)
-                for p in prices:
-                    qte[p] = qte[p] * adj
+        fields = Base.ensure_name_list(field, [])
+        prices = [p for p in fields if p in ('open', 'high', 'low', 'close', 'vwap', 'preclose')]
+        extra_factor = adj_price and bool(prices) and 'adjfactor' not in fields
+        selected = [*fields, 'adjfactor'] if extra_factor else fields
+        qte = self.get_specific_data(start, end, 'trd', selected, prev=False, mask=False, pivot=False, drop_old=drop_old)
+        if adj_price and 'adjfactor' in selected and not qte.empty:
+            # Resolve before the listing mask so masked observations can still
+            # anchor a later quote. Never backfill a missing price itself.
+            adj = qte['adjfactor'].to_numpy()
+            if qte['adjfactor'].isna().any():
+                adj = effective_factors(qte[['adjfactor']].reset_index()).to_numpy()
+                if not extra_factor:
+                    qte['adjfactor'] = adj
+            for p in prices:
+                qte[p] = qte[p] * adj
+        if extra_factor:
+            qte = qte.drop(columns='adjfactor')
+        if mask and not qte.empty:
+            qte = INFO.mask_list_dt(qte)
         if pivot: 
             qte = self.pivot_narrow_table(qte , field)
 
@@ -290,7 +307,7 @@ class TradeDataAccess(DateDataAccess):
     def get_adjfactor(
         self , start : Base.intDate , end : Base.intDate , pivot = False , drop_old = False
     ) -> pd.DataFrame:
-        """Return the daily adjustment factor series for ``[start, end]``."""
+        """Return raw daily factors including gaps, before price adjustment."""
         return self.get_specific_data(
             start , end , 'trd' , 'adjfactor' , prev = False , 
             mask = False , pivot = pivot , drop_old = drop_old)
@@ -356,7 +373,7 @@ class TradeDataAccess(DateDataAccess):
             rets = self.get_quotes(start , end , ['open' , 'preclose'] , mask = False , pivot = False)
             rets[symbol] = rets['open'] / rets['preclose'] - 1
         elif return_type in ['vwap' , 'open']:
-            # get_quotes already applies the daily factor (missing factor = 1).
+            # get_quotes already applies the effective daily factor.
             # Match by exchange date, never by the previous available observation.
             quotes = self.get_quotes(CALENDAR.td(start, -1), end, ['adjfactor', return_type])
             dates = quotes.index.get_level_values('date')
